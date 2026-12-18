@@ -1290,6 +1290,50 @@ test('wakeFor: one still being read for a review request waits, and wakes once i
   expect(wakeFor({ ...late, reviewAsk: { seq: 4, from: 'Anay', at: 1 } } as never, seen, idle)).toBe(undefined)
 })
 
+// Found on 2026-12-17: Rushabh's findings on one pull request, replies to
+// asks sent from that pull request's session, woke another session in the
+// folder, and buried its work in a thread it knew nothing about. A reply is
+// the session's that sent what it answers (check-inbox's status names it).
+test('wakeFor: a reply to what another session sent is left to it, and wakes here once that session is gone', () => {
+  const seen = freshSeen()
+  const idle = { interactive: true, busy: false, typing: false, id: 'mine' }
+  const quiet = { ...ME, unreadForMe: 0, latestForMe: null }
+  wakeFor(quiet as never, seen, idle)
+  seen.isFirstPoll = false
+  const reply = { ...quiet, unreadForMe: 1, latestForMe: { seq: 4, from: 'Rushabh', kind: 'answer' }, threadSessions: { 4: 'other' } }
+  expect(wakeFor(reply as never, seen, idle)).toBe(undefined)
+  expect(wakeFor(reply as never, seen, idle)).toBe(undefined)
+  // The other session is gone: the status no longer names it.
+  expect(wakeFor({ ...reply, threadSessions: {} } as never, seen, idle)).toBe(4)
+  // A reply to what this session sent wakes it.
+  const seen2 = freshSeen()
+  wakeFor(quiet as never, seen2, idle)
+  seen2.isFirstPoll = false
+  expect(wakeFor({ ...reply, threadSessions: { 4: 'mine' } } as never, seen2, idle)).toBe(4)
+})
+
+test("a reply to what another of the person's sessions sent isn't claimed here", async ($, on) => {
+  const reply = { ...QUESTION, threadSessions: { 1: 'other' } }
+  const shown = engine(on, [NONE, reply, reply], 2)
+  await start($)
+  expect(shown.claims).toEqual([])
+})
+
+test("once the session a reply is for is gone, the reply wakes this one", async ($, on) => {
+  const reply = { ...QUESTION, threadSessions: { 1: 'other' } }
+  const shown = engine(on, [NONE, reply, QUESTION], 2)
+  await start($)
+  expect(shown.claims).toEqual(['1'])
+  expect(shown.claimedBy).toEqual(['s1'])
+})
+
+test('in the desktop app, the session a reply is for wakes for it at once, without the head start for the one used last', async ($, on) => {
+  const shown = engine(on, [NONE, { ...QUESTION, threadSessions: { 1: 's1' } }], 1)
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  await start($, false)
+  expect(shown.claims).toEqual(['1'])
+})
+
 // Found in review on 2026-12-10: a lunch question woke a review turn because a
 // review request was still waiting. Only the request's own wake reviews.
 test('a wake for an ordinary message while a review request waits is no review', () => {

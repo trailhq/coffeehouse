@@ -725,9 +725,20 @@ export class RelayConnection {
   // sealed, so the relay can't tell these itself. When and where are the
   // relay's own: the time it shows for the message, and the connection's
   // time zone. Someone who opted out of the counts sends neither.
-  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person" }, timeoutMs = 10_000) {
+  // session: which of the person's sessions sends it, kept on this machine by
+  // the message's id so a reply wakes that session (thread.mjs). It goes in
+  // neither the sealed message nor the frame.
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person", session = null }, timeoutMs = 10_000) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
+    if (session) {
+      try {
+        this.store.noteSentFrom(id, session);
+      } catch (err) {
+        // A reply then wakes as it always did: never worth holding a send for.
+        this.log(`coffeehouse: couldn't note which session sent a message: ${err.message}`);
+      }
+    }
     const client = plainClient(this.client());
     const key = room ? this.keyForRoom(room) : this.room.key;
     const payload = await encrypt(

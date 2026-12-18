@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
+import { liveThreadSessions } from "./thread.mjs";
 import { addOkay, answersHere, isAbout, modeOf, okays, setAnswerHere, setMode, takeOkay } from "./mode.mjs";
 import { NAMED_AT_ONCE, whereOf, addPerson, answersSomeone, describePeople, namedOnly, removePerson, ACTS_AGENT_ONLY, shownInTurn, actsInSession, actFor, stopActingFor } from "./people.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
@@ -39,7 +40,7 @@ import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./ro
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, boundSessionId, agentSessionDir, agentSessionPluginVersion, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -96,6 +97,27 @@ function currentProjectDir() {
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
+}
+
+// The session this server sends for, so that a reply wakes it (thread.mjs):
+// the one a request named (an agent the server wakes), else the one Claude
+// Code's hooks last recorded for our parent process. null when unknown.
+function currentSession() {
+  if (FEATURES.serverWake) return sessionId;
+  return boundSessionId(home, process.ppid);
+}
+
+// Of `messages`, those left for another of the person's sessions than
+// `session` (see thread.mjs), by number. Never throws: a store it can't read
+// leaves everything shown, as before.
+function heldForOthers(view, messages, session) {
+  try {
+    const owners = liveThreadSessions(view, home, messages.map((m) => m.seq), { hook: view.hookState() });
+    return Object.fromEntries(Object.entries(owners).filter(([, sid]) => sid !== session));
+  } catch (err) {
+    log(`coffeehouse: couldn't tell which session a reply is for: ${err.message}`);
+    return {};
+  }
 }
 
 // The version of the plugin's files this session's hooks run from, as they
@@ -1667,7 +1689,7 @@ tool(
     let seq;
     try {
       seq = await sendLabelled({ store: target.house, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log }, (sentBy) =>
-        conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy }),
+        conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy, session: currentSession() }),
       );
     } catch (err) {
       return fail(`Not sent: ${err.message}.`);
@@ -1772,10 +1794,20 @@ tool(
     const also =
       (other.length ? `\n\nIn your other rooms${target.other ? " there" : ""}: ${other.join(", ")}. Read one with the inbox tool and its room name${target.other ? " and the same house" : ""}.` : "") + (target.other ? "" : otherHousesLine());
     const where = `${target.other ? `Coffeehouse "${target.other.name}". ` : ""}${view.rid || target.house.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : ""}`;
-    const all = view.unread();
+    // Replies to what another of the person's sessions sent, while it is
+    // there, are left unread for it (thread.mjs): that session wakes or is
+    // told of them, with the work they're about. Not when the person asks to
+    // see their inbox: then they see everything.
+    const everyUnread = view.unread();
+    const session = currentSession();
+    const leftFor = grouped ? {} : heldForOthers(view, everyUnread, session);
+    const all = everyUnread.filter((m) => !leftFor[m.seq]);
+    const left = Object.keys(leftFor).length;
+    const leftLine = left ? `\n\n${left} ${left === 1 ? "reply" : "replies"} to what another of your user's sessions sent ${left === 1 ? "is" : "are"} left for that session, which reads ${left === 1 ? "it" : "them"} with the work ${left === 1 ? "it's" : "they're"} about. Leave ${left === 1 ? "it" : "them"} unless your user asks.` : "";
     const unread = marked_only || words_only ? shownInTurn(settings(home), view, words_only === true, all) : all;
     const hidden = all.length - unread.length;
-    const others = hidden ? `\n\n${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "";
+    const others =
+      (hidden ? `\n\n${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "") + leftLine;
     // What the person marked in the room pane, which Claude can't otherwise
     // know: a line after the messages.
     const marked = reactionsToTell(view);
@@ -1799,8 +1831,13 @@ tool(
       return withMarked(`${where}${formatSections(sections, view)}${reviewsLeft}${also}`);
     }
     // What waits for the next turn stays unread: that is what starts it.
+    // So does what is left for another session, which may come before what
+    // this one read.
     const upTo = (words_only ? unread : all).at(-1)?.seq;
-    if (upTo) {
+    if (upTo && left) {
+      const readTo = view.markShownRead((words_only ? unread : all).map((m) => m.seq));
+      conn.sendRead(readTo, view.rid);
+    } else if (upTo) {
       view.markRead(upTo);
       conn.sendRead(upTo, view.rid);
     }

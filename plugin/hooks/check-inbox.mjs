@@ -88,6 +88,7 @@ import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
+import { heldForAnother, liveThreadSessions } from "../server/src/thread.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
@@ -196,7 +197,9 @@ const house = looking ? looking.house : folderHouse;
 const store = looking ? looking.store : house.room() ? house.current() : house;
 // With the version of the plugin these hooks run from: the session's local
 // server tells the relay which code made each event (see bindSession).
-if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE);
+// And with the session the process runs now, so that the server can say
+// which session sent each message (server/src/thread.mjs).
+if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE, input.session_id);
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();
@@ -647,13 +650,37 @@ function noteTold(seq, which = ["toldFor"]) {
   });
 }
 const readUpTo = store.state().readSeq;
+const unreadSeqs = new Set(unread.map((m) => m.seq));
+// The session these hooks run for, as the agent names it; null when it doesn't.
+const hookSession = typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+// Replies to what another of the person's sessions sent, while it is there,
+// are that session's (server/src/thread.mjs): this one's agent isn't told of
+// them, or kept going for them, and its inbox leaves them unread. Hooks that
+// can't say which session they run for, or a store that can't say whose a
+// reply is, leave today's rule.
+const owners = new Map();
+function leftForAnother(m) {
+  if (!hookSession) return false;
+  if (!owners.has(m.seq)) {
+    let owner = null;
+    try {
+      owner = liveThreadSessions(store, homeDir(), [m.seq], { hook: store.hookState() })[m.seq] ?? null;
+    } catch {}
+    owners.set(m.seq, owner);
+  }
+  const owner = owners.get(m.seq);
+  return Boolean(owner) && owner !== hookSession;
+}
 // What this session's agent hasn't been told of yet (by `which` mark), meant
 // for me: unread, or addressed to me and read in another session.
 function newForMe(which) {
   if (!askCtx) return [];
   const from = toldUpTo(which);
   const addressed = store.messages().filter((m) => m.seq > from && store.forMe(m, { ...askCtx, followAll: false }));
-  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()].filter(inThisTurn).sort((a, b) => a.seq - b.seq);
+  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()]
+    .filter(inThisTurn)
+    .filter((m) => !leftForAnother(m))
+    .sort((a, b) => a.seq - b.seq);
 }
 const forYou = newForMe("toldFor");
 const asks = forYou.filter((m) => store.askedOfMe(m, askCtx));
@@ -686,7 +713,7 @@ function asksLater(text) {
   return [...new Set([...store.state().members, ...store.messages().map((m) => m.from)])].some((n) => isPlainName(n) && n !== room.name && said.includes(n.toLowerCase()));
 }
 const elsewhereNote = (list) => {
-  const read = list.filter((m) => m.seq <= readUpTo);
+  const read = list.filter((m) => !unreadSeqs.has(m.seq));
   return read.length ? ` ${read.map((m) => `#${m.seq}`).join(" and ")} ${read.length === 1 ? "was" : "were"} read in another of your user's sessions, so the inbox tool won't show ${read.length === 1 ? "it" : "them"} as new: read ${read.length === 1 ? "it" : "them"} with the history tool.` : "";
 };
 // A session seen for the first time starts from the shared read mark: what
@@ -920,7 +947,7 @@ if (event === "session") {
   } else {
     // A question read earlier and left: said once, so that being read (or
     // judged already covered) doesn't leave whoever asked with nothing.
-    const left = input.stop_hook_active ? [] : [...asksToAnswer(store, settings(homeDir())), ...namedAsksToAnswer(store, settings(homeDir()))].filter((m) => inThisTurn(m) && !(store.hookState().leftOpenTold ?? []).includes(m.seq));
+    const left = input.stop_hook_active ? [] : [...asksToAnswer(store, settings(homeDir())), ...namedAsksToAnswer(store, settings(homeDir()))].filter((m) => inThisTurn(m) && !leftForAnother(m) && !(store.hookState().leftOpenTold ?? []).includes(m.seq));
     if (left.length) {
       store.updateHookState((h) => ({ leftOpenTold: [...(h.leftOpenTold ?? []), ...left.map((m) => m.seq)].slice(-100) }));
       emit({
@@ -1540,6 +1567,16 @@ function otherHousesLine() {
   return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise mention them in a line.`;
 }
 
+// { threadSessions } for the status, or nothing: never fails the status.
+function threadSessionsOf(messages) {
+  try {
+    const found = liveThreadSessions(store, homeDir(), messages.map((m) => m.seq), { hook: store.hookState() });
+    return Object.keys(found).length ? { threadSessions: found } : {};
+  } catch {
+    return {};
+  }
+}
+
 function printStatus() {
   if (!room) {
     // Outside a room the line says Coffeehouse is here: the folder (what a
@@ -1734,6 +1771,11 @@ function printStatus() {
     // The newest message for me that may wake the session now: not one still
     // being read for a review request (see wakeable in store.mjs). 0: none.
     wakeSeq: store.wakeable().at(-1)?.seq ?? 0,
+    // Of the messages a wake may be for, the replies to what one of the
+    // person's sessions sent, with that session, while it is there
+    // (server/src/thread.mjs): only it wakes for them, so another session's
+    // module leaves them. Absent when there are none.
+    ...threadSessionsOf([...forMe, ...waitingReviews, ...(leftOpen ? [leftOpen] : [])]),
     toAnswer: pending.toAnswer.length,
     // How many of those need me, set-aside ones left out: `questions`
     // and `later` carry only the first few, so the pane can't count them.
@@ -2406,6 +2448,18 @@ function claimWake(seq, sid = args[3] ?? "") {
   if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: wake needs a message number, got ${args[1]}`);
   // Refused before anything is written: the person's own session still wakes.
   if (!room || nobodyThere(homeDir(), sid)) {
+    emit({ claimed: false, review: false });
+    return;
+  }
+  // A reply to what another of the person's sessions sent is that session's
+  // while it is there (server/src/thread.mjs): refused before anything is
+  // written, so that it can still claim it. A store that can't say leaves
+  // today's rule.
+  let owner = null;
+  try {
+    owner = heldForAnother(store, homeDir(), seq, sid, { hook: store.hookState() });
+  } catch {}
+  if (owner) {
     emit({ claimed: false, review: false });
     return;
   }

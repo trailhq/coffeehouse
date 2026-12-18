@@ -14,6 +14,7 @@
 import { agentName } from "./agent.mjs";
 import { reviewAsksWaiting } from "./review.mjs";
 import { claimMemberWake } from "./store.mjs";
+import { liveThreadSessions } from "./thread.mjs";
 
 // Every wake prompt says this, and only a turn whose text carries it is held
 // to Coffeehouse's tools. Claude Code's module uses the same words.
@@ -258,7 +259,15 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, people
   const late = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
   if (late) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
   if (!latest) return null;
-  if (!idleSession(hook, now, agent)) return null;
+  // A reply to what one of this agent's sessions sent is that session's while
+  // it is there (thread.mjs): it wakes when that session is idle, and waits,
+  // unmarked, while it runs a turn (whose hooks tell it). A store that can't
+  // say leaves today's rule.
+  // One of another agent's (a Claude Code session's) is left to it.
+  const owner = threadOwner(store, latest.seq, hook, now);
+  if (owner && !agentSessions(hook, now, agent).includes(owner)) return null;
+  const pick = (h) => (owner ? (idleSessions(h, now, agent).includes(owner) ? owner : null) : idleSession(h, now, agent));
+  if (!pick(hook)) return null;
   seen.lastWakeSeq = Math.max(latest.seq, seen.lastWakeSeq ?? 0);
   const mode = autoAnswer ? "answer" : "draft";
   // Whether the message this wake is for is a review request still waiting:
@@ -278,7 +287,7 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, people
   store.updateHookState((h) => {
     if (!late && latest.seq <= (h.wakeSeq ?? 0)) return null;
     const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);
-    const idle = idleSession(h, now, agent);
+    const idle = pick(h);
     if (!idle) return null;
     if (!roomId || !claimMemberWake(store.home, roomId, latest.seq, now)) return { wakeSeq };
     session = idle;
@@ -328,10 +337,31 @@ export function dropSession(hook, id) {
 // when its hooks gave the same name (see agent.mjs); hooks and a server that
 // give none match each other.
 export function idleSession(hook, now = Date.now(), agent = null) {
+  return idleSessions(hook, now, agent)[0] ?? null;
+}
+
+// Every one of this agent's sessions not mid-turn, the one used last first.
+function idleSessions(hook, now = Date.now(), agent = null) {
   const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
+  return agentSessions(hook, now, agent).filter((id) => !running(hook.turns?.[id]));
+}
+
+// This agent's sessions that are there, the one used last first.
+function agentSessions(hook, now, agent) {
   const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
-  const newestFirst = Object.entries(liveSessions(hook.sessions, now))
+  return Object.entries(liveSessions(hook.sessions, now))
     .filter(([id]) => mine(id))
-    .sort(([, a], [, b]) => b - a);
-  return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
+    .sort(([, a], [, b]) => b - a)
+    .map(([id]) => id);
+}
+
+// The session message `seq` is a reply to, while it is there, or null (see
+// thread.mjs). This agent's is woken here; another's (a Claude Code session
+// wakes itself) is left to it.
+function threadOwner(store, seq, hook, now) {
+  try {
+    return liveThreadSessions(store, store.home, [seq], { hook, now })[seq] ?? null;
+  } catch {
+    return null;
+  }
 }

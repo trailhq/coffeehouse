@@ -3268,8 +3268,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path11) {
-      let input2 = path11;
+    function removeDotSegments(path12) {
+      let input2 = path12;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3343,11 +3343,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path11) {
-      if (path11 === "" || path11[0] === "/") {
-        return removeDotSegments(path11);
+    function removeDotSegmentsRelative(path12) {
+      if (path12 === "" || path12[0] === "/") {
+        return removeDotSegments(path12);
       }
-      const segments = path11.split("/");
+      const segments = path12.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3710,8 +3710,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0;
+        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs9, exportName) {
+    function addFormats(ajv, list, fs10, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs9[f]);
+        ajv.addFormat(f, fs10[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -11428,8 +11428,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path11, errorMaps, issueData } = params;
-  const fullPath = [...path11, ...issueData.path || []];
+  const { data, path: path12, errorMaps, issueData } = params;
+  const fullPath = [...path12, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -11544,11 +11544,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path11, key) {
+  constructor(parent, value, path12, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path11;
+    this._path = path12;
     this._key = key;
   }
   get path() {
@@ -15503,10 +15503,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path11) {
-  if (!path11)
+function getElementAtPath(obj, path12) {
+  if (!path12)
     return obj;
-  return path11.reduce((acc, key) => acc?.[key], obj);
+  return path12.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -15846,11 +15846,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path11, issues) {
+function prefixIssues(path12, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path11);
+    iss.path.unshift(path12);
     return iss;
   });
 }
@@ -16312,16 +16312,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path11 = []) => {
+  const processError = (error63, path12 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -16360,17 +16360,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path11 = []) => {
+  const processError = (error63, path12 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -16409,8 +16409,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path11 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path11) {
+  const path12 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path12) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -31961,11 +31961,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path11) {
-  if (path11.length === 0) {
+function getDotPath(path12) {
+  if (path12.length === 0) {
     return "object root";
   }
-  return path11.reduce((acc, seg, index) => {
+  return path12.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -34192,13 +34192,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path11 = ref.slice(1).split("/").filter(Boolean);
-  if (path11.length === 0) {
+  const path12 = ref.slice(1).split("/").filter(Boolean);
+  if (path12.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path11[0] === defsKey) {
-    const key = path11[1] === void 0 ? void 0 : decodeJSONPointerSegment(path11[1]);
+  if (path12[0] === defsKey) {
+    const key = path12[1] === void 0 ? void 0 : decodeJSONPointerSegment(path12[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -40456,7 +40456,7 @@ var StdioServerTransport = class {
 // src/server.mjs
 import { execFileSync as execFileSync3, spawn as spawn4 } from "node:child_process";
 import { createHash as createHash5, randomBytes as randomBytes4 } from "node:crypto";
-import path10 from "node:path";
+import path11 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/crypto.mjs
@@ -41025,6 +41025,43 @@ function realOrResolved(dir) {
 function sessionFile(home2, pid) {
   return path2.join(home2, "sessions", `${pid}.json`);
 }
+var BOUND_FRESH_MS = 10 * 60 * 1e3;
+var PLAIN_SESSION = /^[A-Za-z0-9_-]{1,128}$/;
+function readBound(home2, pid) {
+  try {
+    return JSON.parse(fs2.readFileSync(sessionFile(home2, pid), "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw new Error(`coffeehouse: ${sessionFile(home2, pid)} is unreadable: ${err.message}`);
+  }
+}
+function boundSessionId(home2, pid) {
+  try {
+    const id = readBound(home2, pid)?.sessionId;
+    return typeof id === "string" && PLAIN_SESSION.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+function boundSessions(home2) {
+  let names;
+  try {
+    names = fs2.readdirSync(path2.join(home2, "sessions"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names) {
+    const m = /^(\d+)\.json$/.exec(name);
+    if (!m) continue;
+    try {
+      const b = readBound(home2, m[1]);
+      if (b) out.push({ pid: Number(m[1]), sessionId: typeof b.sessionId === "string" ? b.sessionId : null, at: Number.isFinite(b.at) ? b.at : null });
+    } catch {
+    }
+  }
+  return out;
+}
 function boundPluginVersion(home2, pid) {
   try {
     const v = JSON.parse(fs2.readFileSync(sessionFile(home2, pid), "utf8")).pluginVersion;
@@ -41327,7 +41364,10 @@ function isRoomId(id) {
   return typeof id === "string" && ROOM_ID2.test(id);
 }
 var HOOK_SEQ_MARKS = ["wakeSeq", "notifiedSeq", "toolNotifiedSeq", "toldFor", "stopToldFor", "lookedSeq", "repliesReadSeq", "pendingWake", "wakeReview", "wakeRulesText"];
-var ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
+var ROOM_STATE = ["lastSeq", "readSeq", "readAhead", "receiptSeq", "reads", "unreadable", "reactionsTold"];
+var SENT_FROM_FILE = "sent-from.json";
+var SENT_FROM_KEEP = 500;
+var SENT_SESSION = /^[A-Za-z0-9_-]{1,128}$/;
 var Store = class _Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
   // room's: its messages, read marks and hook state live in rooms/<rid>/
@@ -41558,6 +41598,32 @@ var Store = class _Store {
   hookState() {
     return { notifiedSeq: 0, ...this.readJson("hook-state.json", {}) };
   }
+  // Which of the person's sessions sent each of their messages, by the
+  // message's id: on this machine only, never in a message or a frame (see
+  // thread.mjs). One file for the coffeehouse, its rooms' messages and all,
+  // the newest SENT_FROM_KEEP.
+  noteSentFrom(id, session, now = Date.now()) {
+    if (this.rid) return this.house().noteSentFrom(id, session, now);
+    if (typeof id !== "string" || !id || typeof session !== "string" || !SENT_SESSION.test(session)) return;
+    this.ensureDir();
+    this.withLock("sent-from.lock", () => {
+      const kept = { ...this.readJson(SENT_FROM_FILE, {}), [id]: { session, at: now } };
+      const newest = Object.entries(kept).filter(([, v]) => v && typeof v.session === "string" && Number.isFinite(v.at)).sort((a, b) => b[1].at - a[1].at).slice(0, SENT_FROM_KEEP);
+      this.writeJson(SENT_FROM_FILE, Object.fromEntries(newest));
+    });
+  }
+  // The session message `id` was sent from, or null when none was recorded.
+  sentFrom(id) {
+    if (this.rid) return this.house().sentFrom(id);
+    let kept;
+    try {
+      kept = this.readJson(SENT_FROM_FILE, {});
+    } catch {
+      return null;
+    }
+    const s = typeof id === "string" ? kept?.[id]?.session : null;
+    return typeof s === "string" && SENT_SESSION.test(s) ? s : null;
+  }
   // Every session's hooks and every server's wake check in this folder write
   // this one file, so a change is made under its lock, from what the file
   // holds at that moment: pass a function of the current state that returns
@@ -41668,7 +41734,15 @@ var Store = class _Store {
     const room = this.room();
     if (!room) return [];
     const { readSeq } = this.state();
-    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name);
+    const ahead = this.readAhead(readSeq);
+    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name && !ahead.has(m.seq));
+  }
+  // The messages past readSeq that were read out of turn (see markShownRead).
+  // A plugin before them never writes the list, and moving readSeq past one
+  // drops it.
+  readAhead(readSeq = this.state().readSeq) {
+    const list = this.state().readAhead;
+    return new Set(Array.isArray(list) ? list.filter((n) => Number.isInteger(n) && n > readSeq) : []);
   }
   // Whether a teammate's message is meant for me, which decides what wakes my
   // session, pops up, and waits on my answer. It is when it names me in `to`,
@@ -41809,7 +41883,27 @@ var Store = class _Store {
     return out;
   }
   markRead(seq) {
-    if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
+    const { readSeq, readAhead } = this.state();
+    if (seq <= readSeq) return;
+    if (!Array.isArray(readAhead) || !readAhead.length) return void this.updateState({ readSeq: seq });
+    this.markShownRead(this.messages().filter((m) => m.seq > readSeq && m.seq <= seq).map((m) => m.seq));
+  }
+  // Marks read the messages one session was shown, when another's were left
+  // unread among them (see thread.mjs): readSeq moves up to the first message
+  // still unread, and those shown past it are kept in readAhead. Returns the
+  // new readSeq, for the relay's read receipt.
+  markShownRead(seqs) {
+    const me = this.room()?.name;
+    const { readSeq } = this.state();
+    const ahead = this.readAhead(readSeq);
+    for (const n of seqs) if (Number.isInteger(n) && n > readSeq) ahead.add(n);
+    let upTo = readSeq;
+    for (const m of this.messages().filter((x) => x.seq > readSeq).sort((a, b) => a.seq - b.seq)) {
+      if (m.from !== me && !ahead.has(m.seq)) break;
+      upTo = m.seq;
+    }
+    this.updateState({ readSeq: upTo, readAhead: [...ahead].filter((n) => n > upTo).sort((a, b) => a - b) });
+    return upTo;
   }
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
   // room's own store: forgets only that room's local copy.
@@ -42133,6 +42227,70 @@ Nothing needed a decision. Merging is still yours to do.`;
   ].join("\n");
 }
 
+// src/attended.mjs
+import fs4 from "node:fs";
+import path4 from "node:path";
+var FILE2 = "typed-sessions.json";
+var NOT_TYPED = /* @__PURE__ */ new Set(["scheduled-trigger", "peer", "peer-send-message", "coordinator", "projects-relay", "observer", "observer-activity"]);
+var DESKTOP_NOT_TYPED = /* @__PURE__ */ new Set(["sdk", "unclassified", "task-notification", "auto-continuation", ...NOT_TYPED]);
+function readAll(home2) {
+  try {
+    const all = JSON.parse(fs4.readFileSync(path4.join(home2, FILE2), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+var plainId = (session) => typeof session === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(session);
+function nobodyThere(home2, session, env = process.env) {
+  const kept = plainId(session) ? readAll(home2)[session] : void 0;
+  if (kept?.typed === true) return false;
+  if (env.CLAUDE_CODE_SESSION_ATTENDED === "0" || env.CLAUDE_CODE_HOST_SCHEDULED_RUN === "1") return true;
+  return kept?.typed === false;
+}
+
+// src/thread.mjs
+var MAX_DEPTH = 50;
+function threadSession(store2, seq, messages = store2.messages()) {
+  const me = store2.room()?.name;
+  if (!me) return null;
+  const bySeq = new Map(messages.map((m) => [m.seq, m]));
+  let at = bySeq.get(seq);
+  const seen = /* @__PURE__ */ new Set();
+  for (let depth = 0; at && depth < MAX_DEPTH; depth++) {
+    const parentSeq = at.reply_to;
+    if (!Number.isInteger(parentSeq) || parentSeq >= at.seq || seen.has(parentSeq)) return null;
+    seen.add(parentSeq);
+    const parent = bySeq.get(parentSeq);
+    if (!parent) return null;
+    if (parent.from === me) {
+      const session = store2.sentFrom(parent.id);
+      if (session) return session;
+    }
+    at = parent;
+  }
+  return null;
+}
+function sessionLive(home2, sid, { hook = null, now = Date.now() } = {}) {
+  if (typeof sid !== "string" || !sid) return false;
+  if (nobodyThere(home2, sid, {})) return false;
+  if (liveSessions(hook?.sessions, now)[sid] !== void 0) return true;
+  return boundSessions(home2).some((b) => b.sessionId === sid && Number.isFinite(b.at) && now - b.at < STALE_SESSION_MS && isAlive(b.pid));
+}
+function liveThreadSessions(store2, home2, seqs, { hook = null, now = Date.now() } = {}) {
+  const messages = store2.messages();
+  const live = /* @__PURE__ */ new Map();
+  const out = {};
+  for (const seq of new Set(seqs)) {
+    if (!Number.isInteger(seq)) continue;
+    const sid = threadSession(store2, seq, messages);
+    if (!sid) continue;
+    if (!live.has(sid)) live.set(sid, sessionLive(home2, sid, { hook, now }));
+    if (live.get(sid)) out[seq] = sid;
+  }
+  return out;
+}
+
 // src/wake.mjs
 var WAKE_MARK2 = "arrived while this session was idle";
 var AUTOMATIC_NOTE_MS = 10 * 60 * 1e3;
@@ -42217,7 +42375,10 @@ function nextWake({ store: store2, seen, autoAnswer = false, agent = null, peopl
   const late2 = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
   if (late2) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
   if (!latest) return null;
-  if (!idleSession(hook, now, agent)) return null;
+  const owner = threadOwner(store2, latest.seq, hook, now);
+  if (owner && !agentSessions(hook, now, agent).includes(owner)) return null;
+  const pick2 = (h) => owner ? idleSessions(h, now, agent).includes(owner) ? owner : null : idleSession(h, now, agent);
+  if (!pick2(hook)) return null;
   seen.lastWakeSeq = Math.max(latest.seq, seen.lastWakeSeq ?? 0);
   const mode = autoAnswer ? "answer" : "draft";
   const review = reviews.some((m) => m.seq === latest.seq);
@@ -42226,7 +42387,7 @@ function nextWake({ store: store2, seen, autoAnswer = false, agent = null, peopl
   store2.updateHookState((h) => {
     if (!late2 && latest.seq <= (h.wakeSeq ?? 0)) return null;
     const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);
-    const idle = idleSession(h, now, agent);
+    const idle = pick2(h);
     if (!idle) return null;
     if (!roomId || !claimMemberWake(store2.home, roomId, latest.seq, now)) return { wakeSeq };
     session = idle;
@@ -42253,22 +42414,34 @@ function dropSession(hook, id) {
   };
 }
 function idleSession(hook, now = Date.now(), agent = null) {
+  return idleSessions(hook, now, agent)[0] ?? null;
+}
+function idleSessions(hook, now = Date.now(), agent = null) {
   const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
+  return agentSessions(hook, now, agent).filter((id) => !running(hook.turns?.[id]));
+}
+function agentSessions(hook, now, agent) {
   const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
-  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a);
-  return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
+  return Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a).map(([id]) => id);
+}
+function threadOwner(store2, seq, hook, now) {
+  try {
+    return liveThreadSessions(store2, store2.home, [seq], { hook, now })[seq] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // src/rooms.mjs
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 import os2 from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 
 // src/repo.mjs
 import { execFileSync } from "node:child_process";
 import { createHash as createHash4 } from "node:crypto";
-import fs4 from "node:fs";
-import path4 from "node:path";
+import fs5 from "node:fs";
+import path5 from "node:path";
 
 // src/codes.mjs
 import { scrypt as scryptCb } from "node:crypto";
@@ -42415,17 +42588,17 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
   if (published2) {
     const { invite, file: file2, roomName, code, ...credentials } = published2;
     const how = code ? invite : credentials;
-    add(published2.relayUrl, published2.room, { source: "file", label: roomName ?? path4.basename(top), visibility: "public", joinable: true, ...code && { room: published2.room }, invite: how });
+    add(published2.relayUrl, published2.room, { source: "file", label: roomName ?? path5.basename(top), visibility: "public", joinable: true, ...code && { room: published2.room }, invite: how });
   }
   for (const marker of privateMarkers(top)) {
     add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
   }
   const ours = new Set(commits);
   for (const room of roomsOnThisMachine(home2)) {
-    if (path4.resolve(room.projectDir) === path4.resolve(projectDir)) continue;
+    if (path5.resolve(room.projectDir) === path5.resolve(projectDir)) continue;
     if (!rootCommits(room.projectDir).some((c) => ours.has(c))) continue;
     const { relayUrl, room: id, token, key } = room;
-    add(relayUrl, id, { source: "mine", label: room.label ? cleanLabel(room.label) : path4.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
+    add(relayUrl, id, { source: "mine", label: room.label ? cleanLabel(room.label) : path5.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
   }
   let opened = 0;
   for (const commit of commits) {
@@ -42472,24 +42645,24 @@ function plainNames(list) {
 function privateMarkers(top) {
   let parsed;
   try {
-    parsed = JSON.parse(fs4.readFileSync(path4.join(top, REPO_ROOM_FILES[0]), "utf8"));
+    parsed = JSON.parse(fs5.readFileSync(path5.join(top, REPO_ROOM_FILES[0]), "utf8"));
   } catch {
     return [];
   }
-  return (Array.isArray(parsed?.rooms) ? parsed.rooms : []).filter((r) => r?.private === true && typeof r.room === "string" && relayUrlOrNull(r.relay)).map((r) => ({ relay: relayUrlOrNull(r.relay), room: r.room, label: typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 60) : path4.basename(top), ask: plainNames(r.ask) }));
+  return (Array.isArray(parsed?.rooms) ? parsed.rooms : []).filter((r) => r?.private === true && typeof r.room === "string" && relayUrlOrNull(r.relay)).map((r) => ({ relay: relayUrlOrNull(r.relay), room: r.room, label: typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 60) : path5.basename(top), ask: plainNames(r.ask) }));
 }
 function roomsOnThisMachine(home2) {
   let dirs;
   try {
-    dirs = fs4.readdirSync(path4.join(home2, "projects"));
+    dirs = fs5.readdirSync(path5.join(home2, "projects"));
   } catch {
     return [];
   }
   const rooms = [];
   for (const d of dirs) {
     try {
-      const room = JSON.parse(fs4.readFileSync(path4.join(home2, "projects", d, "room.json"), "utf8"));
-      if (typeof room?.projectDir === "string" && typeof room.room === "string" && typeof room.relayUrl === "string" && fs4.existsSync(room.projectDir)) rooms.push(room);
+      const room = JSON.parse(fs5.readFileSync(path5.join(home2, "projects", d, "room.json"), "utf8"));
+      if (typeof room?.projectDir === "string" && typeof room.room === "string" && typeof room.relayUrl === "string" && fs5.existsSync(room.projectDir)) rooms.push(room);
     } catch {
     }
   }
@@ -42547,10 +42720,10 @@ function republishRoom(store2, userHome = os2.homedir()) {
   const room = store2.room();
   if (!room) return { ok: false, why: "this folder isn't in a room" };
   const folder = repoRoot(store2.projectDir, userHome) ?? store2.projectDir;
-  const file2 = path5.join(folder, REPO_ROOM_FILES[0]);
+  const file2 = path6.join(folder, REPO_ROOM_FILES[0]);
   let parsed;
   try {
-    parsed = JSON.parse(fs5.readFileSync(file2, "utf8").replace(/^\uFEFF/, ""));
+    parsed = JSON.parse(fs6.readFileSync(file2, "utf8").replace(/^\uFEFF/, ""));
   } catch (err) {
     if (err.code === "ENOENT") return { ok: false, why: `this repo has no ${REPO_ROOM_FILES[0]} to update` };
     return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
@@ -42567,7 +42740,7 @@ function republishRoom(store2, userHome = os2.homedir()) {
     parsed.rooms = parsed.rooms.map((r) => r?.private !== true && publishes(r, room) ? rewrite(r) : r);
   }
   if (!wrote.size) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
-  fs5.writeFileSync(file2, `${JSON.stringify(parsed, null, 2)}
+  fs6.writeFileSync(file2, `${JSON.stringify(parsed, null, 2)}
 `);
   return { ok: true, file: REPO_ROOM_FILES[0], folder, wrote: [...wrote].join(" and ") };
 }
@@ -42577,7 +42750,7 @@ function adoptRepoToken(store2, userHome = os2.homedir()) {
   const folder = repoRoot(store2.projectDir, userHome) ?? store2.projectDir;
   let parsed;
   try {
-    parsed = JSON.parse(fs5.readFileSync(path5.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
+    parsed = JSON.parse(fs6.readFileSync(path6.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
   } catch {
     return false;
   }
@@ -42620,7 +42793,7 @@ async function adoptRepoCode(store2, resolve, userHome = os2.homedir()) {
 function publishedCodeFor(room, folder) {
   let parsed;
   try {
-    parsed = JSON.parse(fs5.readFileSync(path5.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
+    parsed = JSON.parse(fs6.readFileSync(path6.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
   } catch {
     return null;
   }
@@ -42644,12 +42817,12 @@ function restoreFormerToken(store2) {
 }
 function publishedNear(dir, userHome) {
   const root = repoRoot(dir, userHome);
-  let at = path5.resolve(dir);
+  let at = path6.resolve(dir);
   for (; ; ) {
     const published2 = repoInvite(at);
     if (published2) return { ...published2, folder: at, key: roomKey(published2.relayUrl, published2.room) };
     if (root === null || at === root) return null;
-    const up = path5.dirname(at);
+    const up = path6.dirname(at);
     if (up === at) return null;
     at = up;
   }
@@ -42663,37 +42836,37 @@ function lastName(home2) {
   return named[0]?.room.name ?? null;
 }
 function roomFiles(home2) {
-  const projects = path5.join(home2, "projects");
+  const projects = path6.join(home2, "projects");
   let dirs;
   try {
-    dirs = fs5.readdirSync(projects);
+    dirs = fs6.readdirSync(projects);
   } catch {
     return [];
   }
   const found = [];
   for (const dir of dirs) {
-    const file2 = path5.join(projects, dir, "room.json");
+    const file2 = path6.join(projects, dir, "room.json");
     try {
-      const room = JSON.parse(fs5.readFileSync(file2, "utf8"));
-      if (room && typeof room.room === "string" && typeof room.relayUrl === "string") found.push({ room, mtimeMs: fs5.statSync(file2).mtimeMs });
+      const room = JSON.parse(fs6.readFileSync(file2, "utf8"));
+      if (room && typeof room.room === "string" && typeof room.relayUrl === "string") found.push({ room, mtimeMs: fs6.statSync(file2).mtimeMs });
     } catch {
     }
   }
   return found;
 }
 function repoRoot(dir, userHome) {
-  const top = path5.resolve(userHome);
-  let at = path5.resolve(dir);
+  const top = path6.resolve(userHome);
+  let at = path6.resolve(dir);
   for (; ; ) {
     if (holds(at, top)) return null;
-    if (exists(path5.join(at, ".git"))) return at;
-    const up = path5.dirname(at);
+    if (exists(path6.join(at, ".git"))) return at;
+    const up = path6.dirname(at);
     if (up === at) return null;
     at = up;
   }
 }
 function holds(a, b) {
-  return a === b || b.startsWith(a.endsWith(path5.sep) ? a : a + path5.sep);
+  return a === b || b.startsWith(a.endsWith(path6.sep) ? a : a + path6.sep);
 }
 function roomKey(relayUrl, room) {
   let relay = relayUrl;
@@ -42705,7 +42878,7 @@ function roomKey(relayUrl, room) {
 }
 function exists(p) {
   try {
-    fs5.statSync(p);
+    fs6.statSync(p);
     return true;
   } catch {
     return false;
@@ -42778,7 +42951,7 @@ var SENT_MS = 24 * 60 * 60 * 1e3;
 
 // src/people.mjs
 import os3 from "node:os";
-import path6 from "node:path";
+import path7 from "node:path";
 var LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 var PEOPLE_MAX = 50;
 var ACTED_LOG = "acted-for.md";
@@ -42863,8 +43036,8 @@ function stopActingFor(home2, name, house = null) {
 var ACTS_AGENT_ONLY = "Not changed: tools run for a teammate only in a coffeehouse agent's session, which has a Coffeehouse folder of its own (/coffeehouse:agent makes one). Ask for it there.";
 function actsInSession(home2, userHome = os3.homedir()) {
   if (typeof home2 !== "string" || !home2 || typeof userHome !== "string" || !userHome) return false;
-  const at = path6.resolve(home2);
-  return ![".coffeehouse", ".unpair"].some((d) => at === path6.resolve(userHome, d));
+  const at = path7.resolve(home2);
+  return ![".coffeehouse", ".unpair"].some((d) => at === path7.resolve(userHome, d));
 }
 function shownToActs(s, store2, messages) {
   const where2 = whereOf(store2);
@@ -43242,9 +43415,9 @@ async function folderRepo(dir) {
 
 // src/review-copy.mjs
 import { execFile as execFile2, execFileSync as execFileSync2, spawn as spawn2 } from "node:child_process";
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import os4 from "node:os";
-import path7 from "node:path";
+import path8 from "node:path";
 var MAX_DIFF_CHARS = 6e4;
 var MAX_FILE_BYTES = 4e5;
 var MAX_LINES = 800;
@@ -43334,23 +43507,23 @@ function remoteKey(address) {
 function remotesOf(dir) {
   let gitDir = null;
   try {
-    const dotGit = path7.join(dir, ".git");
-    const stat = fs6.statSync(dotGit, { throwIfNoEntry: false });
+    const dotGit = path8.join(dir, ".git");
+    const stat = fs7.statSync(dotGit, { throwIfNoEntry: false });
     if (stat?.isDirectory()) gitDir = dotGit;
     else if (stat?.isFile()) {
-      const linked = fs6.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m)?.[1]?.trim();
+      const linked = fs7.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m)?.[1]?.trim();
       if (linked) {
-        gitDir = path7.resolve(dir, linked);
-        const common = fs6.readFileSync(path7.join(gitDir, "commondir"), { encoding: "utf8", flag: "r" }).trim();
-        gitDir = path7.resolve(gitDir, common);
+        gitDir = path8.resolve(dir, linked);
+        const common = fs7.readFileSync(path8.join(gitDir, "commondir"), { encoding: "utf8", flag: "r" }).trim();
+        gitDir = path8.resolve(gitDir, common);
       }
-    } else if (fs6.existsSync(path7.join(dir, "HEAD")) && fs6.existsSync(path7.join(dir, "objects"))) gitDir = dir;
+    } else if (fs7.existsSync(path8.join(dir, "HEAD")) && fs7.existsSync(path8.join(dir, "objects"))) gitDir = dir;
   } catch {
   }
   if (!gitDir) return null;
   let config2;
   try {
-    config2 = fs6.readFileSync(path7.join(gitDir, "config"), "utf8");
+    config2 = fs7.readFileSync(path8.join(gitDir, "config"), "utf8");
   } catch {
     return null;
   }
@@ -43368,9 +43541,9 @@ function remotesOf(dir) {
   return remotes;
 }
 function reviewSearchRoots({ settings: settings2 = {}, userHome = os4.homedir() } = {}) {
-  const named = Array.isArray(settings2?.reviewRepos) ? settings2.reviewRepos.filter((d) => typeof d === "string" && d.trim()).map((d) => path7.resolve(userHome, d.replace(/^~(?=$|\/)/, userHome))) : [];
-  const usual = ["work", "code", "src", "projects", "dev", "repos", "git", "github", "Developer", "Documents/GitHub"].map((d) => path7.join(userHome, d));
-  return [.../* @__PURE__ */ new Set([...named, ...usual])].filter((d) => d !== userHome && !userHome.startsWith(d + path7.sep) && d !== path7.parse(d).root);
+  const named = Array.isArray(settings2?.reviewRepos) ? settings2.reviewRepos.filter((d) => typeof d === "string" && d.trim()).map((d) => path8.resolve(userHome, d.replace(/^~(?=$|\/)/, userHome))) : [];
+  const usual = ["work", "code", "src", "projects", "dev", "repos", "git", "github", "Developer", "Documents/GitHub"].map((d) => path8.join(userHome, d));
+  return [.../* @__PURE__ */ new Set([...named, ...usual])].filter((d) => d !== userHome && !userHome.startsWith(d + path8.sep) && d !== path8.parse(d).root);
 }
 var MAX_DIRS_PER_ROOT = 400;
 function findClones(roots, key) {
@@ -43380,7 +43553,7 @@ function findClones(roots, key) {
   const look = (dir) => {
     let real;
     try {
-      real = fs6.realpathSync(dir);
+      real = fs7.realpathSync(dir);
     } catch {
       return;
     }
@@ -43399,40 +43572,40 @@ function findClones(roots, key) {
     if (look(root)) continue;
     let entries2 = [];
     try {
-      entries2 = fs6.readdirSync(root, { withFileTypes: true });
+      entries2 = fs7.readdirSync(root, { withFileTypes: true });
     } catch {
       continue;
     }
-    for (const e of entries2.slice(0, MAX_DIRS_PER_ROOT)) if (e.isDirectory() && !e.name.startsWith(".")) look(path7.join(root, e.name));
+    for (const e of entries2.slice(0, MAX_DIRS_PER_ROOT)) if (e.isDirectory() && !e.name.startsWith(".")) look(path8.join(root, e.name));
   }
   return { found, hosts };
 }
 function clonesRoot(store2) {
-  return path7.join(store2.home, "clones");
+  return path8.join(store2.home, "clones");
 }
 var isRepo = (dir) => remotesOf(dir) !== null;
 async function makeClone(dir, { from, reference }, deadline) {
-  fs6.mkdirSync(path7.dirname(dir), { recursive: true, mode: 448 });
-  const tmp = fs6.mkdtempSync(`${dir}.part-`);
+  fs7.mkdirSync(path8.dirname(dir), { recursive: true, mode: 448 });
+  const tmp = fs7.mkdtempSync(`${dir}.part-`);
   try {
-    if (from) await gitAsync(path7.dirname(dir), ["clone", "--bare", "--filter=blob:none", "--no-tags", "--quiet", ...reference ? ["--reference-if-able", reference, "--dissociate"] : [], from, tmp], deadline);
-    else await gitAsync(path7.dirname(dir), ["init", "--bare", "--quiet", tmp], deadline);
+    if (from) await gitAsync(path8.dirname(dir), ["clone", "--bare", "--filter=blob:none", "--no-tags", "--quiet", ...reference ? ["--reference-if-able", reference, "--dissociate"] : [], from, tmp], deadline);
+    else await gitAsync(path8.dirname(dir), ["init", "--bare", "--quiet", tmp], deadline);
     try {
-      fs6.renameSync(tmp, dir);
+      fs7.renameSync(tmp, dir);
     } catch (err) {
       if (!isRepo(dir)) throw err;
-      fs6.rmSync(tmp, { recursive: true, force: true });
+      fs7.rmSync(tmp, { recursive: true, force: true });
     }
   } catch (err) {
-    fs6.rmSync(tmp, { recursive: true, force: true });
+    fs7.rmSync(tmp, { recursive: true, force: true });
     throw err;
   }
-  return fs6.realpathSync(dir);
+  return fs7.realpathSync(dir);
 }
-var usedFile = (store2) => path7.join(clonesRoot(store2), "used.json");
+var usedFile = (store2) => path8.join(clonesRoot(store2), "used.json");
 function readUsed(store2) {
   try {
-    return JSON.parse(fs6.readFileSync(usedFile(store2), "utf8"));
+    return JSON.parse(fs7.readFileSync(usedFile(store2), "utf8"));
   } catch {
     return {};
   }
@@ -43440,7 +43613,7 @@ function readUsed(store2) {
 function markUsed(store2, key, now) {
   const used = readUsed(store2);
   used[key] = now;
-  fs6.writeFileSync(usedFile(store2), JSON.stringify(used), { mode: 384 });
+  fs7.writeFileSync(usedFile(store2), JSON.stringify(used), { mode: 384 });
 }
 function ownTarget(own2) {
   for (const r of own2 ? remotesOf(own2) ?? [] : []) {
@@ -43452,7 +43625,7 @@ function ownTarget(own2) {
 function remoteAddress(m) {
   const url2 = (remotesOf(m.repo) ?? []).find((r) => r.name === m.remote)?.url;
   if (!url2) return null;
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(url2) || /^(?:[^@/\s]+@)?[^:/\s]+:(?!\/)/.test(url2) || path7.isAbsolute(url2) ? url2 : path7.resolve(m.repo, url2);
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(url2) || /^(?:[^@/\s]+@)?[^:/\s]+:(?!\/)/.test(url2) || path8.isAbsolute(url2) ? url2 : path8.resolve(m.repo, url2);
 }
 async function onHost(from, review, ref, deadline) {
   const wants = [review.branch && `refs/heads/${review.branch}`, ref].filter(Boolean);
@@ -43473,15 +43646,15 @@ async function checkoutReview(store2, review, { now = Date.now(), roots = review
   for (const r of ownRemotes) if (remoteKey(r.url)) hosts.add(remoteKey(r.url).split("/")[0]);
   const ownRemote = ownRemotes.find((r) => remoteKey(r.url) === target.key)?.name;
   const mine = [];
-  if (own2 && (ownRemote || has(own2, review.commit))) mine.push({ repo: fs6.realpathSync(own2), remote: ownRemote ?? (ownRemotes.some((r) => r.name === "origin") ? "origin" : ownRemotes[0]?.name) });
+  if (own2 && (ownRemote || has(own2, review.commit))) mine.push({ repo: fs7.realpathSync(own2), remote: ownRemote ?? (ownRemotes.some((r) => r.name === "origin") ? "origin" : ownRemotes[0]?.name) });
   for (const f of found) if (!mine.some((m) => m.repo === f.repo)) mine.push(f);
   const readable = [...mine];
-  if (own2 && ownRemotes.length && !readable.some((m) => m.repo === fs6.realpathSync(own2))) readable.push({ repo: fs6.realpathSync(own2), remote: ownRemotes.some((r) => r.name === "origin") ? "origin" : ownRemotes[0].name });
+  if (own2 && ownRemotes.length && !readable.some((m) => m.repo === fs7.realpathSync(own2))) readable.push({ repo: fs7.realpathSync(own2), remote: ownRemotes.some((r) => r.name === "origin") ? "origin" : ownRemotes[0].name });
   const holder = mine.find((m) => has(m.repo, review.commit));
-  const searched = roots.filter((d) => fs6.existsSync(d));
+  const searched = roots.filter((d) => fs7.existsSync(d));
   const from = cloneUrl === void 0 ? target.url : cloneUrl;
   const mayAsk = Boolean(from && hosts.has(target.host));
-  const settingsFile = path7.join(store2.home, "settings.json");
+  const settingsFile = path8.join(store2.home, "settings.json");
   const notPushed = (why) => new Error(
     `commit ${short} may not be pushed yet: it isn't in your clone${mine.length > 1 ? "s" : ""} of ${target.key} (${mine.map((m) => m.repo).join(", ")})${why ? `, ${why}` : ""}. Ask the author to push it, or fetch it into one of those clones yourself, then ask for the checkout again`
   );
@@ -43491,8 +43664,8 @@ async function checkoutReview(store2, review, { now = Date.now(), roots = review
       `commit ${short} isn't in ${where2} and no clone of ${target.key} was found in ${searched.length ? searched.join(", ") : "the folders searched"}${why ? `; ${why}` : ""}. Clone ${target.url} into one of those folders, or add the folder of a clone you have to "reviewRepos" in ${settingsFile} (a list of folders), then ask for the checkout again`
     );
   };
-  const cached2 = path7.join(clonesRoot(store2), target.key);
-  let repo = isRepo(cached2) ? fs6.realpathSync(cached2) : null;
+  const cached2 = path8.join(clonesRoot(store2), target.key);
+  let repo = isRepo(cached2) ? fs7.realpathSync(cached2) : null;
   if (!repo) {
     if (!holder && mine.length && (!mayAsk || await onHost(from, review, target.ref, deadline) === false)) throw notPushed(mayAsk ? `and ${target.host} doesn't list its branch` : "");
     let failed = null;
@@ -43535,29 +43708,29 @@ async function checkoutReview(store2, review, { now = Date.now(), roots = review
   pruneCopies(store2, now);
   const dir = reviewDir(store2, review.commit);
   if (tryGit(dir, ["rev-parse", "HEAD"]) !== review.commit) {
-    fs6.mkdirSync(reviewsRoot(store2), { recursive: true, mode: 448 });
-    fs6.rmSync(dir, { recursive: true, force: true });
+    fs7.mkdirSync(reviewsRoot(store2), { recursive: true, mode: 448 });
+    fs7.rmSync(dir, { recursive: true, force: true });
     tryGit(repo, ["worktree", "prune"]);
     await gitAsync(repo, ["worktree", "add", "--detach", "--quiet", dir, review.commit], deadline);
   }
-  fs6.writeFileSync(metaFile(store2, review.commit), JSON.stringify({ pr: review.pr, commit: review.commit, from: base, repo, at: now }), { mode: 384 });
+  fs7.writeFileSync(metaFile(store2, review.commit), JSON.stringify({ pr: review.pr, commit: review.commit, from: base, repo, at: now }), { mode: 384 });
   const files = git3(repo, ["diff", "--no-ext-diff", "--no-textconv", "--stat=120", base, review.commit]);
-  return { dir: fs6.realpathSync(dir), from: base, files };
+  return { dir: fs7.realpathSync(dir), from: base, files };
 }
 function copyOf(store2, commit) {
   let meta3;
   try {
-    meta3 = JSON.parse(fs6.readFileSync(metaFile(store2, commit), "utf8"));
+    meta3 = JSON.parse(fs7.readFileSync(metaFile(store2, commit), "utf8"));
   } catch {
     throw new Error("this commit isn't checked out for review yet: call the review tool with action checkout first");
   }
   const dir = reviewDir(store2, commit);
   if (meta3.commit !== commit || tryGit(dir, ["rev-parse", "HEAD"]) !== commit) throw new Error("the review copy is missing or at another commit: call the review tool with action checkout again");
-  return { ...meta3, dir: fs6.realpathSync(dir) };
+  return { ...meta3, dir: fs7.realpathSync(dir) };
 }
 function reviewDiff(store2, commit, { file: file2 = null, since = null } = {}) {
   const copy = copyOf(store2, commit);
-  if (file2 !== null && (typeof file2 !== "string" || path7.isAbsolute(file2) || file2.startsWith("-") || file2.split("/").includes(".."))) throw new Error("file is a path inside the repository");
+  if (file2 !== null && (typeof file2 !== "string" || path8.isAbsolute(file2) || file2.startsWith("-") || file2.split("/").includes(".."))) throw new Error("file is a path inside the repository");
   const from = since && has(copy.repo, since) ? since : copy.from;
   const out = git3(copy.repo, ["diff", "--no-ext-diff", "--no-textconv", from, commit, ...file2 ? ["--", file2] : []]);
   if (!out) return file2 ? `No changes to ${file2} between ${from.slice(0, 12)} and ${commit.slice(0, 12)}.` : "No changes.";
@@ -43567,11 +43740,11 @@ function reviewDiff(store2, commit, { file: file2 = null, since = null } = {}) {
 function reviewFile(store2, commit, file2, { from = 1, lines = MAX_LINES } = {}) {
   const copy = copyOf(store2, commit);
   if (typeof file2 !== "string" || !file2 || !insideDir(copy.dir, file2)) throw new Error("file is a path inside the review copy; this one isn't there, or leads out of it");
-  const real = fs6.realpathSync(path7.resolve(copy.dir, file2));
-  const stat = fs6.statSync(real);
-  if (stat.isDirectory()) return fs6.readdirSync(real, { withFileTypes: true }).map((e) => e.isDirectory() ? `${e.name}/` : e.name).join("\n");
+  const real = fs7.realpathSync(path8.resolve(copy.dir, file2));
+  const stat = fs7.statSync(real);
+  if (stat.isDirectory()) return fs7.readdirSync(real, { withFileTypes: true }).map((e) => e.isDirectory() ? `${e.name}/` : e.name).join("\n");
   if (stat.size > MAX_FILE_BYTES) throw new Error(`that file is ${stat.size} bytes, too large to read whole: read its diff instead (action diff, with file)`);
-  const all = fs6.readFileSync(real, "utf8").split("\n");
+  const all = fs7.readFileSync(real, "utf8").split("\n");
   const start = Math.max(1, from);
   const shown = all.slice(start - 1, start - 1 + Math.min(lines, MAX_LINES));
   const more = start - 1 + shown.length < all.length ? `
@@ -43582,24 +43755,24 @@ function removeCopy(store2, commit) {
   const dir = reviewDir(store2, commit);
   let repo = null;
   try {
-    repo = JSON.parse(fs6.readFileSync(metaFile(store2, commit), "utf8")).repo;
+    repo = JSON.parse(fs7.readFileSync(metaFile(store2, commit), "utf8")).repo;
   } catch {
   }
   if (repo) tryGit(repo, ["worktree", "remove", "--force", dir]);
-  fs6.rmSync(dir, { recursive: true, force: true });
-  fs6.rmSync(metaFile(store2, commit), { force: true });
+  fs7.rmSync(dir, { recursive: true, force: true });
+  fs7.rmSync(metaFile(store2, commit), { force: true });
   if (repo) tryGit(repo, ["worktree", "prune"]);
 }
 function pruneCopies(store2, now) {
   let names = [];
   try {
-    names = fs6.readdirSync(reviewsRoot(store2)).filter((n) => n.endsWith(".json"));
+    names = fs7.readdirSync(reviewsRoot(store2)).filter((n) => n.endsWith(".json"));
   } catch {
     names = [];
   }
   for (const name of names) {
     try {
-      const meta3 = JSON.parse(fs6.readFileSync(path7.join(reviewsRoot(store2), name), "utf8"));
+      const meta3 = JSON.parse(fs7.readFileSync(path8.join(reviewsRoot(store2), name), "utf8"));
       if (now - meta3.at > STALE_COPY_MS) removeCopy(store2, meta3.commit);
     } catch {
     }
@@ -43612,20 +43785,20 @@ function pruneClones(store2, now) {
   if (!root) return;
   let changed = false;
   for (const [key, at] of Object.entries(used)) {
-    const dir = path7.join(root, key);
-    if (now - at <= STALE_CLONE_MS || !dir.startsWith(root + path7.sep)) continue;
+    const dir = path8.join(root, key);
+    if (now - at <= STALE_CLONE_MS || !dir.startsWith(root + path8.sep)) continue;
     tryGit(dir, ["worktree", "prune"]);
     const inUse = (tryGit(dir, ["worktree", "list", "--porcelain"]) ?? "").split("\n").filter((l) => l.startsWith("worktree ")).length > 1;
     if (inUse) continue;
-    fs6.rmSync(dir, { recursive: true, force: true });
+    fs7.rmSync(dir, { recursive: true, force: true });
     delete used[key];
     changed = true;
   }
-  if (changed) fs6.writeFileSync(usedFile(store2), JSON.stringify(used), { mode: 384 });
+  if (changed) fs7.writeFileSync(usedFile(store2), JSON.stringify(used), { mode: 384 });
 }
 var safeReal = (p) => {
   try {
-    return fs6.realpathSync(p);
+    return fs7.realpathSync(p);
   } catch {
     return null;
   }
@@ -43666,13 +43839,13 @@ function runCheck(store2, commit, command, { timeoutMs = CHECK_TIMEOUT_MS } = {}
 
 // src/feedback.mjs
 import { spawn as spawn3 } from "node:child_process";
-import fs7 from "node:fs";
-import path8 from "node:path";
+import fs8 from "node:fs";
+import path9 from "node:path";
 function repositoryOf(root) {
-  for (const file2 of [path8.join(".claude-plugin", "plugin.json"), "package.json"]) {
+  for (const file2 of [path9.join(".claude-plugin", "plugin.json"), "package.json"]) {
     let repository2;
     try {
-      ({ repository: repository2 } = JSON.parse(fs7.readFileSync(path8.join(root, file2), "utf8")));
+      ({ repository: repository2 } = JSON.parse(fs8.readFileSync(path9.join(root, file2), "utf8")));
     } catch {
       continue;
     }
@@ -43934,8 +44107,8 @@ function takeGuideEvents(h) {
 
 // src/install.mjs
 import { createHmac, randomBytes as randomBytes2 } from "node:crypto";
-import fs8 from "node:fs";
-import path9 from "node:path";
+import fs9 from "node:fs";
+import path10 from "node:path";
 var INSTALL_FILE = "install.json";
 var SECRET = /^[A-Za-z0-9_-]{43}$/;
 function dayIn(iso, tz) {
@@ -43954,12 +44127,12 @@ function currentTimezone() {
   }
 }
 function readInstall(home2, { now = Date.now(), timezone = currentTimezone() } = {}) {
-  const file2 = path9.join(home2, INSTALL_FILE);
+  const file2 = path10.join(home2, INSTALL_FILE);
   const existing2 = readFile(file2);
   if (existing2 !== void 0) return existing2;
   const made = { v: 1, secret: randomBytes2(32).toString("base64url"), created_at: new Date(oldestOwnMessage(home2) ?? now).toISOString(), timezone };
   try {
-    fs8.mkdirSync(home2, { recursive: true, mode: 448 });
+    fs9.mkdirSync(home2, { recursive: true, mode: 448 });
     publish(file2, JSON.stringify(made));
   } catch (err) {
     if (err.code === "EEXIST") return readFile(file2) ?? null;
@@ -43969,20 +44142,20 @@ function readInstall(home2, { now = Date.now(), timezone = currentTimezone() } =
 }
 function publish(file2, text2) {
   const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}`;
-  fs8.writeFileSync(tmp, text2, { flag: "wx", mode: 384 });
+  fs9.writeFileSync(tmp, text2, { flag: "wx", mode: 384 });
   try {
-    fs8.linkSync(tmp, file2);
+    fs9.linkSync(tmp, file2);
   } catch (err) {
     if (err.code === "EEXIST") throw err;
-    fs8.writeFileSync(file2, text2, { flag: "wx", mode: 384 });
+    fs9.writeFileSync(file2, text2, { flag: "wx", mode: 384 });
   } finally {
-    fs8.rmSync(tmp, { force: true });
+    fs9.rmSync(tmp, { force: true });
   }
 }
 function readFile(file2) {
   let text2;
   try {
-    text2 = fs8.readFileSync(file2, "utf8");
+    text2 = fs9.readFileSync(file2, "utf8");
   } catch (err) {
     return err.code === "ENOENT" ? void 0 : null;
   }
@@ -43996,16 +44169,16 @@ function readFile(file2) {
 }
 function oldestOwnMessage(home2) {
   let oldest = null;
-  for (const house of entries(path9.join(home2, "projects"))) {
-    const dir = path9.join(home2, "projects", house);
+  for (const house of entries(path10.join(home2, "projects"))) {
+    const dir = path10.join(home2, "projects", house);
     let name;
     try {
-      name = JSON.parse(fs8.readFileSync(path9.join(dir, "room.json"), "utf8")).name;
+      name = JSON.parse(fs9.readFileSync(path10.join(dir, "room.json"), "utf8")).name;
     } catch {
       continue;
     }
     if (typeof name !== "string" || !name) continue;
-    const files = [path9.join(dir, "messages.jsonl"), ...entries(path9.join(dir, "rooms")).map((rid) => path9.join(dir, "rooms", rid, "messages.jsonl"))];
+    const files = [path10.join(dir, "messages.jsonl"), ...entries(path10.join(dir, "rooms")).map((rid) => path10.join(dir, "rooms", rid, "messages.jsonl"))];
     for (const file2 of files) {
       const ts = oldestFrom(file2, name);
       if (ts != null && (oldest == null || ts < oldest)) oldest = ts;
@@ -44015,7 +44188,7 @@ function oldestOwnMessage(home2) {
 }
 function entries(dir) {
   try {
-    return fs8.readdirSync(dir);
+    return fs9.readdirSync(dir);
   } catch {
     return [];
   }
@@ -44023,7 +44196,7 @@ function entries(dir) {
 function oldestFrom(file2, name) {
   let text2;
   try {
-    text2 = fs8.readFileSync(file2, "utf8");
+    text2 = fs9.readFileSync(file2, "utf8");
   } catch {
     return null;
   }
@@ -44141,7 +44314,7 @@ function plainLook(v) {
 var WebSocketImpl = import_websocket.default;
 var handOverField = (v, key) => isPlainName(v?.[key]) && Number.isFinite(v?.at) ? { [key]: v[key], at: v.at } : null;
 var handedOverField = (v) => isPlainName(v?.from) && isPlainName(v?.to) && Number.isFinite(v?.at) ? { from: v.from, to: v.to, at: v.at } : null;
-var relayFetch = (relayUrl, path11, init, fetchImpl = fetch) => fetchImpl(new URL(path11, relayUrl), init);
+var relayFetch = (relayUrl, path12, init, fetchImpl = fetch) => fetchImpl(new URL(path12, relayUrl), init);
 var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
@@ -44667,9 +44840,19 @@ var RelayConnection = class {
   // sealed, so the relay can't tell these itself. When and where are the
   // relay's own: the time it shows for the message, and the connection's
   // time zone. Someone who opted out of the counts sends neither.
-  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person" }, timeoutMs = 1e4) {
+  // session: which of the person's sessions sends it, kept on this machine by
+  // the message's id so a reply wakes that session (thread.mjs). It goes in
+  // neither the sealed message nor the frame.
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person", session = null }, timeoutMs = 1e4) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
+    if (session) {
+      try {
+        this.store.noteSentFrom(id, session);
+      } catch (err) {
+        this.log(`coffeehouse: couldn't note which session sent a message: ${err.message}`);
+      }
+    }
     const client = plainClient(this.client());
     const key = room ? this.keyForRoom(room) : this.room.key;
     const payload = await encrypt(
@@ -45160,8 +45343,8 @@ var askedReviews = askedReviewCache();
 var MAX_BODY_CHARS = 8e3;
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
-var SERVER_ROOT = path10.resolve(path10.dirname(fileURLToPath(import.meta.url)), "..");
-var PLUGIN_ROOT = path10.resolve(SERVER_ROOT, "..");
+var SERVER_ROOT = path11.resolve(path11.dirname(fileURLToPath(import.meta.url)), "..");
+var PLUGIN_ROOT = path11.resolve(SERVER_ROOT, "..");
 var VERSION3 = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 var FEATURES = clientFeatures();
 var AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
@@ -45188,6 +45371,19 @@ function currentProjectDir() {
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
+}
+function currentSession() {
+  if (FEATURES.serverWake) return sessionId;
+  return boundSessionId(home, process.ppid);
+}
+function heldForOthers(view, messages, session) {
+  try {
+    const owners = liveThreadSessions(view, home, messages.map((m) => m.seq), { hook: view.hookState() });
+    return Object.fromEntries(Object.entries(owners).filter(([, sid]) => sid !== session));
+  } catch (err) {
+    log(`coffeehouse: couldn't tell which session a reply is for: ${err.message}`);
+    return {};
+  }
 }
 function currentPluginVersion() {
   if (FEATURES.serverWake) return sessionId ? agentSessionPluginVersion(home, sessionId) : null;
@@ -45288,7 +45484,7 @@ async function registerRoom() {
   const creator = store.state().creator ?? room.creator === true;
   if (!shouldRegister({ creator, shared: sharedWithRepo(room), repoFilePublishesThisRoom: publishes2 })) return;
   const visibility = roomVisibility();
-  const label = room.label ?? (publishes2 ? published2.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path10.basename(top ?? dir);
+  const label = room.label ?? (publishes2 ? published2.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path11.basename(top ?? dir);
   const done = new Set(room.registered ?? []);
   const invite = { ...room };
   for (const commit of commits) {
@@ -45673,7 +45869,7 @@ var server = new McpServer({ name: "coffeehouse", version: VERSION3 ?? "0.0.0" }
 var STATUS_LINE_URI = "ui://coffeehouse/statusline";
 server.registerResource("statusline", STATUS_LINE_URI, { title: "Coffeehouse status line", mimeType: "application/json" }, async (uri, extra) => {
   const cwd = extra?._meta?.["com.openai/codex-statusline-state"]?.thread?.workspace?.cwd;
-  const shown = typeof cwd === "string" && path10.isAbsolute(cwd) ? new Store(home, cwd) : store;
+  const shown = typeof cwd === "string" && path11.isAbsolute(cwd) ? new Store(home, cwd) : store;
   return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(statusLine(shown)) }] };
 });
 var HOUSE = external_exports.string().trim().max(60).optional().describe(
@@ -46336,7 +46532,7 @@ tool(
     try {
       seq = await sendLabelled(
         { store: target.house, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log },
-        (sentBy) => conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy })
+        (sentBy) => conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy, session: currentSession() })
       );
     } catch (err) {
       return fail(`Not sent: ${err.message}.`);
@@ -46426,12 +46622,19 @@ tool(
 
 In your other rooms${target.other ? " there" : ""}: ${other.join(", ")}. Read one with the inbox tool and its room name${target.other ? " and the same house" : ""}.` : "") + (target.other ? "" : otherHousesLine());
     const where2 = `${target.other ? `Coffeehouse "${target.other.name}". ` : ""}${view.rid || target.house.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : ""}`;
-    const all = view.unread();
+    const everyUnread = view.unread();
+    const session = currentSession();
+    const leftFor = grouped ? {} : heldForOthers(view, everyUnread, session);
+    const all = everyUnread.filter((m) => !leftFor[m.seq]);
+    const left = Object.keys(leftFor).length;
+    const leftLine = left ? `
+
+${left} ${left === 1 ? "reply" : "replies"} to what another of your user's sessions sent ${left === 1 ? "is" : "are"} left for that session, which reads ${left === 1 ? "it" : "them"} with the work ${left === 1 ? "it's" : "they're"} about. Leave ${left === 1 ? "it" : "them"} unless your user asks.` : "";
     const unread = marked_only || words_only ? shownInTurn(settings(home), view, words_only === true, all) : all;
     const hidden = all.length - unread.length;
-    const others2 = hidden ? `
+    const others2 = (hidden ? `
 
-${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "";
+${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "") + leftLine;
     const marked = reactionsToTell(view);
     const withMarked = (said) => text(marked ? `${said}
 
@@ -46454,7 +46657,10 @@ ${formatMessages(toReview, view)}` : "";
       return withMarked(`${where2}${formatSections(sections, view)}${reviewsLeft}${also}`);
     }
     const upTo = (words_only ? unread : all).at(-1)?.seq;
-    if (upTo) {
+    if (upTo && left) {
+      const readTo = view.markShownRead((words_only ? unread : all).map((m) => m.seq));
+      conn.sendRead(readTo, view.rid);
+    } else if (upTo) {
       view.markRead(upTo);
       conn.sendRead(upTo, view.rid);
     }
