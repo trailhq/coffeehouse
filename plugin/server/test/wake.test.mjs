@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { clientFeatures } from "../src/agent.mjs";
 import { newKey } from "../src/crypto.mjs";
 import { Store, bindAgentSession, updateSettings } from "../src/store.mjs";
-import { AUTOMATIC_NOTE_MS, WAKE_MARK, WAKE_SHORT, WOKEN_REVIEW_ACTIONS, allowedInWokenReview, isShortWake, nextWake, noteAutomaticAnswer, sendLabelled, takeAutomaticAnswer, wakeCommand, wakePrompt, wakeRules } from "../src/wake.mjs";
+import { AUTOMATIC_NOTE_MS, WAKE_MARK, WAKE_SHORT, WOKEN_REVIEW_ACTIONS, allowedInWokenReview, isShortWake, wokenFeedback, nextWake, noteAutomaticAnswer, sendLabelled, takeAutomaticAnswer, wakeCommand, wakePrompt, wakeRules } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -558,13 +558,43 @@ test("the review wake's words and the review actions are the same for both agent
   assert.ok(wakePrompt({ from: "x", count: 1, autoAnswer: false, review: true }).includes(WAKE_MARK));
 });
 
-test("only the review tool's reading actions pass a woken review turn", () => {
-  for (const action of ["checkout", "diff", "read", "check", "report"]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), true, action);
-  for (const action of ["list", "decide", "post", "", undefined, "checkout "]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), false, String(action));
+test("only the review tool's reading actions and submit pass a woken review turn", () => {
+  assert.deepEqual(WOKEN_REVIEW_ACTIONS, ["checkout", "diff", "read", "check", "submit", "feedback"]);
+  for (const action of ["checkout", "diff", "read", "check", "submit", "feedback"]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), true, action);
+  // Posting a draft is the person's word, in a turn they typed.
+  for (const action of ["post", "report", "list", "decide", "", undefined, "checkout "]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), false, String(action));
   assert.equal(allowedInWokenReview(REVIEW_TOOL, undefined), false);
   assert.equal(allowedInWokenReview("mcp__evil_coffeehouse__review", { action: "checkout" }), false, "only Coffeehouse's own server");
   assert.equal(allowedInWokenReview("mcp__coffeehouse__review_all", { action: "checkout" }), false);
   assert.equal(allowedInWokenReview("Bash", { action: "checkout" }), false);
+});
+
+test("a woken review turn hands its review in with submit and sends nothing in the room itself", () => {
+  for (const autoAnswer of [false, true]) {
+    const rules = wakeRules({ autoAnswer, review: true });
+    assert.match(rules, /hand the finished review in with review submit/);
+    assert.match(rules, /Don't send the review, or anything about it, in the room yourself: Coffeehouse posts it on the pull request, or keeps it for my yes, and tells whoever asked in one line\./);
+    assert.doesNotMatch(rules, /review report|the message report gives you/);
+  }
+  assert.match(wakeRules({ autoAnswer: false, review: true }), /the review waits for me to say post/);
+});
+
+test("a posted line wakes the author with suggestion rules, never action", () => {
+  for (const autoAnswer of [false, true]) {
+    const rules = wakeRules({ autoAnswer, posted: true });
+    assert.match(rules, /\[review posted\]/);
+    assert.match(rules, /review tool with action feedback/);
+    assert.match(rules, /fix it/);
+    assert.match(rules, /push back \(and the reason/);
+    assert.match(rules, /next PR/);
+    assert.match(rules, /Change nothing, reply nothing and ask nothing about the review/);
+    assert.match(wakePrompt({ from: "x", count: 1, autoAnswer, posted: true }), /Change nothing, reply nothing and ask nothing about the review/);
+  }
+  assert.doesNotMatch(wakeRules({ autoAnswer: true }), /review posted|feedback/, "an ordinary wake says nothing of it");
+  // Feedback only reads: any woken turn may call it, and nothing else of the review tool.
+  assert.equal(wokenFeedback(REVIEW_TOOL, { action: "feedback" }), true);
+  for (const action of ["submit", "post", "checkout", undefined]) assert.equal(wokenFeedback(REVIEW_TOOL, { action }), false, String(action));
+  assert.equal(wokenFeedback("mcp__evil_coffeehouse__review", { action: "feedback" }), false);
 });
 
 test("a wake is a review wake only for a request or fixes addressed to me by name", () => {
@@ -620,7 +650,7 @@ test("a review request read during a running turn still wakes the session once t
   assert.equal(wake?.seq, 1);
   assert.equal(wake.review, true);
   assert.match(wake.prompt, /^A Coffeehouse review request from "Priya"'s Codex arrived while this session was idle/);
-  assert.match(wake.prompt, /the inbox tool shows it until you report on it, even once read/);
+  assert.match(wake.prompt, /the inbox tool shows it until it is answered, even once read/);
   assert.equal(store.hookState().pendingWake?.review, true, "its turn may review");
   assert.equal(nextWake({ store, seen }), null, "once");
 });
@@ -797,9 +827,9 @@ function wokenFor(extra, { autoAnswer = false } = {}) {
 test("a turn woken for a review may use the review tool to read, and is refused everything else", () => {
   const { tool, home, folder, store } = wokenFor({ review: REVIEW });
   assert.equal(store.hookState().reviewing.s1, true);
-  for (const action of ["checkout", "diff", "read", "check", "report"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "allow", action);
+  for (const action of ["checkout", "diff", "read", "check", "submit", "feedback"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "allow", action);
   assert.equal(tool("mcp__coffeehouse__inbox"), "allow");
-  for (const action of ["list", "decide", "post"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "deny", `${action} needs the person`);
+  for (const action of ["post", "report", "list", "decide"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "deny", `${action} needs the person`);
   assert.equal(tool(REVIEW_TOOL), "deny");
   assert.equal(tool("Bash", { command: "npm test" }), "deny");
   assert.equal(tool("shell", { command: ["git", "push"] }), "deny");
@@ -810,7 +840,7 @@ test("a turn woken for a review may use the review tool to read, and is refused 
   // The first stop keeps the turn going for the unread question: still held.
   hook("stop", { home, folder });
   assert.equal(tool("Bash", { command: "npm test" }), "deny");
-  assert.equal(tool(REVIEW_TOOL, { action: "report", seq: 1 }), "allow");
+  assert.equal(tool(REVIEW_TOOL, { action: "submit", seq: 1 }), "allow");
   hook("stop", { home, folder, input: { stop_hook_active: true } });
   assert.equal(store.hookState().reviewing.s1, false, "the turn ended, and with it the review");
   hook("prompt", { home, folder, input: { prompt: `A new Coffeehouse message ${WAKE_MARK}. Read it.` } });
@@ -821,12 +851,14 @@ test("a turn woken for an ordinary message can't use the review tool", () => {
   const { tool, store } = wokenFor({});
   assert.equal(store.hookState().reviewing.s1, false);
   assert.equal(tool(REVIEW_TOOL, { action: "checkout", seq: 1 }), "deny");
-  assert.equal(tool(REVIEW_TOOL, { action: "report", seq: 1 }), "deny");
+  assert.equal(tool(REVIEW_TOOL, { action: "submit", seq: 1 }), "deny");
+  // Reading a review posted on the person's own pull request only reads.
+  assert.equal(tool(REVIEW_TOOL, { action: "feedback", seq: 1 }), "allow");
 });
 
 test("with auto-answer on, a woken review turn sends its findings as an answer, and still nothing else", () => {
   const { tool } = wokenFor({ review: REVIEW }, { autoAnswer: true });
-  assert.equal(tool(REVIEW_TOOL, { action: "report", seq: 1 }), "allow");
+  assert.equal(tool(REVIEW_TOOL, { action: "submit", seq: 1 }), "allow");
   assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } }), "allow");
   assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "nothing routine", review: { ...REVIEW, kind: "waiting" } }), "allow");
   // The reviewer's decisions are the person's: no woken turn sends them,
@@ -918,7 +950,7 @@ test("the prompt hook gives a one-line wake its rules, says that it did, and lea
   assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "--features=commands,wake"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString()), { claimed: true, review: true });
   const review = context(line);
   assert.ok(review.startsWith(wakeRules({ autoAnswer: true, review: true })));
-  assert.match(review, /send the message report gives you right away/);
+  assert.match(review, /hand the finished review in with review submit/);
 });
 
 test("the one-line wake's words are the same in Claude Code's module and in the hook that completes it", () => {
@@ -927,7 +959,7 @@ test("the one-line wake's words are the same in Claude Code's module and in the 
   // The hook's own words are what it gives when the module passed none with
   // its claim. With answering without the person off they differ on purpose
   // (the module's speak of the room pane's card), so those are not compared.
-  for (const options of [{ autoAnswer: true }, { autoAnswer: true, review: true }]) {
+  for (const options of [{ autoAnswer: true }, { autoAnswer: true, review: true }, { autoAnswer: true, posted: true }]) {
     for (const sentence of wakeRules(options).split(/(?<=[.:]) /)) {
       assert.ok(statusline.includes(sentence.trim()), `the module's fallback says: ${sentence}`);
     }

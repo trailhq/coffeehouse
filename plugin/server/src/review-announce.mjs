@@ -5,8 +5,8 @@
 //
 // Sent without asking: it is an answer to a teammate's request to review,
 // which the person chose to have answered without them (principle 3), and a
-// run is only posted where they did. It is shown to them as any answer sent
-// for them is ("answered for you").
+// run is only posted where they did, or where they said post themselves. It
+// is shown to them as any answer sent for them is ("answered for you").
 //
 // Every open server of the person's that is connected to the request's room
 // tries it, on connecting and on each ping, so it goes out whichever of their
@@ -100,7 +100,9 @@ export async function announceRuns(conn, { now = Date.now() } = {}) {
     // Only to someone the person has said is answered without them: a
     // request answered from a run (alsoAnswers) may be from someone else, and
     // a review GitHub already had may have been posted from another computer.
-    if (!asker || !answersAsker(mine, store, asked ?? { from: asker }) || sending.has(id)) continue;
+    // Or when the person said post themselves (personPosted): that yes is
+    // for the line saying so too.
+    if (!asker || !(run.personPosted || answersAsker(mine, store, asked ?? { from: asker })) || sending.has(id)) continue;
     sending.add(id);
     try {
       const line = {

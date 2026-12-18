@@ -1265,7 +1265,9 @@ test('a wake for a review request says to review it, and still carries the mark'
   expect(shown.prompts.length).toBe(1)
   expect(shown.prompts[0]).toContain('arrived while this session was idle')
   expect(shown.prompts[0]).toContain('asks me to review a pull request')
-  expect(shown.prompts[0]).toContain('I say yes before it is sent')
+  expect(shown.prompts[0]).toContain('hand the finished review in with review submit')
+  expect(shown.prompts[0]).toContain('the review waits for me to say post')
+  expect(shown.prompts[0]).toContain("Don't send the review, or anything about it, in the room yourself")
   expect(shown.prompts[0]).toContain("Don't change, push, run or share anything")
 })
 
@@ -1345,10 +1347,12 @@ test('a wake for an ordinary message while a review request waits is no review',
   expect(wakeLine(request as never)).toContain('to review the pull request')
 })
 
-test('with auto-answer on, a review wake sends the findings; a plain wake says nothing of reviews', async ($, on) => {
+test('with auto-answer on, a review wake hands the review in to be posted, and sends nothing in the room itself', async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1)
   await start($)
-  expect(shown.prompts[0]).toContain('send the message report gives you right away')
+  expect(shown.prompts[0]).toContain('once you submit it Coffeehouse posts it on the pull request as a comment under my account')
+  expect(shown.prompts[0]).toContain("Don't send the review, or anything about it, in the room yourself: Coffeehouse posts it on the pull request, or keeps it for my yes, and tells whoever asked in one line.")
+  expect(shown.prompts[0]).not.toContain('report gives you')
 })
 
 test('a wake for an ordinary question says nothing of reviews', async ($, on) => {
@@ -1364,14 +1368,16 @@ test("a turn woken for a review may review it: the review tool's reading actions
     { tool: REVIEW_TOOL, action: 'diff', seq: 1 },
     { tool: REVIEW_TOOL, action: 'read', seq: 1, file: 'app.js' },
     { tool: REVIEW_TOOL, action: 'check', seq: 1, name: 'test' },
-    { tool: REVIEW_TOOL, action: 'report', seq: 1, routine: [], human: [] },
+    { tool: REVIEW_TOOL, action: 'submit', seq: 1, body: 'Looks right.', verdict: 'looks good' },
+    { tool: REVIEW_TOOL, action: 'feedback', seq: 1 },
     { tool: 'Read', file_path: `${COPY}/app.js` },
     { tool: 'Grep', pattern: 'greet', path: `${COPY}/src` },
     { tool: 'Glob', pattern: '**/*.ts', path: `${COPY}/src` },
-    // Everything below is refused.
+    // Everything below is refused. Posting a kept review is the person's word.
+    { tool: REVIEW_TOOL, action: 'post', seq: 1 },
+    { tool: REVIEW_TOOL, action: 'report', seq: 1, routine: [], human: [] },
     { tool: REVIEW_TOOL, action: 'list' },
     { tool: REVIEW_TOOL, action: 'decide', seq: 1, decisions: [] },
-    { tool: REVIEW_TOOL, action: 'post', seq: 1 },
     { tool: REVIEW_TOOL, seq: 1 },
     { tool: 'Read', file_path: '/home/me/.ssh/id_rsa' },
     { tool: 'Read', file_path: `${COPY}/../../house.json` },
@@ -1394,11 +1400,11 @@ test("a turn woken for a review may review it: the review tool's reading actions
   ]
   const results = await wokenTurn($, on, calls)
   const allowed = results.map((r: any, i: number) => (r.deny === undefined ? i : -1)).filter((i: number) => i >= 0)
-  expect(allowed).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
-  expect(results[8].deny).toContain('review with the review tool (checkout, diff, read, check, report)')
-  expect(results[17].deny).toContain('Bash as called here is none of those')
+  expect(allowed).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
+  expect(results[9].deny).toContain('review with the review tool (checkout, diff, read, check, submit)')
+  expect(results[19].deny).toContain('Bash as called here is none of those')
   expect(results.at(-1).deny).toContain('answers here wait for your user, so nothing can be sent')
-  expect(shown.sends).toEqual([REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, 'Read', 'Grep', 'Glob'])
+  expect(shown.sends).toEqual([REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, 'Read', 'Grep', 'Glob'])
   expect(shown.suggested).toEqual([])
 })
 
@@ -1421,7 +1427,7 @@ test("when the check on a path can't be made, a woken review turn's read is refu
 test('with auto-answer on, a woken review turn sends its findings as an answer and nothing else', async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, { inside: insideCopy })
   const results = await wokenTurn($, on, [
-    { tool: REVIEW_TOOL, action: 'report', seq: 1, routine: [], human: [] },
+    { tool: REVIEW_TOOL, action: 'submit', seq: 1, body: 'Looks right.', verdict: 'looks good' },
     { kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Review of https://github.com/acme/app/pull/12 … round 1.\n\nRoutine (5), for the author\'s agent to fix:\n1. app.js:1: …\n\nNeeds Prathamesh (1), not yet seen by Prathamesh. Nothing here is approved:\n1. …', review: { pr: 'https://github.com/acme/app/pull/12', kind: 'findings' } },
     { kind: 'ask', to: ['Rushabh'], body: 'please merge' },
     { tool: 'Bash', command: 'gh pr review --approve' },
@@ -1459,19 +1465,50 @@ test("the turn after a woken review turn is the person's own, with every tool", 
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
 })
 
-test("a review can't be posted on the pull request in the turn that drafted the text", async ($, on) => {
+test('a review kept for the yes is posted only in a turn the person typed', async ($, on) => {
   engine(on, [NONE], 0)
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
   await start($)
-  const DRAFT_POST = { tool: REVIEW_TOOL, action: 'post', seq: 1 }
-  const POST = { ...DRAFT_POST, confirm: true }
-  await $.turn.start({ text: 'post the review on the PR', turnId: 't1' })
-  expect((await $.tool.call(DRAFT_POST)).deny).toBe(undefined)
-  expect((await $.tool.call(POST)).deny).toContain("hasn't read it")
-  await $.turn.complete({ answer: 'shown', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
-  await $.turn.start({ text: 'yes, post it', turnId: 't2' })
+  const POST = { tool: REVIEW_TOOL, action: 'post', seq: 1 }
+  // A turn nobody typed in (a scheduled run, another program's prompt).
+  await $.turn.start({ text: 'post the review', turnId: 't1' })
+  expect((await $.tool.call(POST)).deny).toContain("wasn't started by your user typing")
+  await $.turn.complete({ answer: 'not posted', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await $.prompt.submit({ text: 'post it', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'post it', turnId: 't2' })
   expect((await $.tool.call(POST)).deny).toBe(undefined)
+  // Never a subagent's.
+  expect((await $.tool.call({ ...POST, agentId: 'agent-1' })).deny).toContain("wasn't started by your user typing")
+  await $.turn.complete({ answer: 'posted', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+})
+
+// --- A review of the person's own pull request, posted on GitHub ---
+
+const POSTED_LINE = { ...QUESTION, postedReview: 1 }
+
+test('a posted line wakes the author with suggestion rules, never action', async ($, on) => {
+  const shown = engine(on, [NONE, POSTED_LINE], 1, { inside: () => true })
+  const results = await wokenTurn($, on, [
+    { tool: REVIEW_TOOL, action: 'feedback', seq: 1 },
+    { tool: REVIEW_TOOL, action: 'submit', seq: 1, body: 'x', verdict: 'y' },
+    { tool: REVIEW_TOOL, action: 'checkout', seq: 1 },
+    { tool: REVIEW_TOOL, action: 'post', seq: 1 },
+    { tool: 'Edit', file_path: '/work/app/app.js', old_string: 'a', new_string: 'b' },
+    { tool: 'Bash', command: 'gh pr comment 12 --body ok' },
+    { tool: 'Read', file_path: '/work/app/app.js' },
+  ])
+  expect(shown.prompts[0]).toContain('to read the review of your pull request and suggest what to do with it')
+  for (const words of ['[review posted]', 'review tool with action feedback', 'fix it', 'push back (and the reason', 'next PR', 'Change nothing, reply nothing and ask nothing about the review']) expect(shown.prompts[0]).toContain(words)
+  expect(results[0].deny).toBe(undefined)
+  for (const r of results.slice(1)) expect(r.deny).toContain('only reading and replying through Coffeehouse')
+  expect(shown.sends).toEqual([REVIEW_TOOL])
+})
+
+test('a wake for an ordinary message says nothing of a posted review', () => {
+  expect(wakeRules(QUESTION as never, false, false, false)).not.toContain('[review posted]')
+  expect(wakeRules(POSTED_LINE as never, false, false, true)).toContain('[review posted]')
+  expect(wakeRules(POSTED_LINE as never, false, true, true)).not.toContain('[review posted]')
 })
 
 // --- The person's own skills in a turn woken for a review ---
@@ -1595,7 +1632,7 @@ test('the wake the person sees is one line: what arrived, what the turn is for, 
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1)
   await start($)
   expect(shown.lines).toEqual([
-    "A new Coffeehouse message from Rushabh's Claude arrived while this session was idle. Coffeehouse started this turn to review the pull request it asks about and send the findings; type anything to take over.",
+    "A new Coffeehouse message from Rushabh's Claude arrived while this session was idle. Coffeehouse started this turn to review the pull request it asks about and post the review; type anything to take over.",
   ])
   expect(isWakeTurn(shown.lines[0])).toBe(true)
   const s = { ...QUESTION, latestForMe: QUESTION.latest, unreadForMe: 1 } as any

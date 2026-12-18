@@ -82,9 +82,13 @@ export function fakeTmux(script = () => {}, { list = null } = {}) {
 
 // A gh that answers what the runner asks: the pull request's head, who is
 // signed in, its reviews, and a POST of a new one.
-export function fakeGh({ head = COMMIT, reviews = [], headFails = false } = {}) {
+// `got` and `gotComments`: one review read by its number, and its comments
+// (the author's feedback).
+export function fakeGh({ head = COMMIT, reviews = [], headFails = false, got = null, gotComments = [] } = {}) {
   const posts = [];
   const runner = async (cmd, args, input) => {
+    if (args[0] === "api" && /\/reviews\/\d+\/comments$/.test(args[1])) return { code: 0, stdout: JSON.stringify([gotComments]), stderr: "" };
+    if (args[0] === "api" && /\/reviews\/\d+$/.test(args[1])) return got ? { code: 0, stdout: JSON.stringify(got), stderr: "" } : { code: 1, stdout: "", stderr: "HTTP 404: Not Found" };
     if (args[0] === "pr" && args[1] === "view") return headFails ? { code: 1, stdout: "", stderr: "HTTP 502" } : { code: 0, stdout: JSON.stringify({ headRefOid: head, headRefName: "b", baseRefName: "main" }), stderr: "" };
     if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: `${LOGIN}\n`, stderr: "" };
     if (args[0] === "api" && args.includes("--input")) {
@@ -104,3 +108,40 @@ export const writeResult = (run, text = review(run.commit)) => {
   fs.mkdirSync(path.dirname(run.resultFile), { recursive: true });
   fs.writeFileSync(run.resultFile, text);
 };
+
+// The same gh as a program on the PATH, for a server the test starts as an
+// agent would: what it was asked is kept in its folder (calls()), and a
+// review it was given to post is then on the pull request.
+export function fakeGhBin({ head = COMMIT, got = null, gotComments = [] } = {}) {
+  const bin = tmp("coffeehouse-gh-bin-");
+  const state = path.join(bin, "state.json");
+  fs.writeFileSync(state, JSON.stringify({ head, got, gotComments, reviews: [], calls: [] }));
+  const script = `#!${process.execPath}
+const fs = require("fs");
+const file = ${JSON.stringify(state)};
+const s = JSON.parse(fs.readFileSync(file, "utf8"));
+const args = process.argv.slice(2);
+const input = args.includes("--input") ? fs.readFileSync(0, "utf8") : "";
+s.calls.push(args);
+const out = (x) => { fs.writeFileSync(file, JSON.stringify(s)); process.stdout.write(typeof x === "string" ? x : JSON.stringify(x)); process.exit(0); };
+const path = args[1] || "";
+if (args[0] === "pr" && args[1] === "view") out({ headRefOid: s.head, headRefName: "b", baseRefName: "main" });
+if (args[0] === "api" && path === "user") out("${LOGIN}\\n");
+if (args[0] === "api" && /\\/reviews\\/\\d+\\/comments$/.test(path)) out([s.gotComments]);
+if (args[0] === "api" && /\\/reviews\\/\\d+$/.test(path)) { if (s.got) out(s.got); fs.writeFileSync(file, JSON.stringify(s)); process.stderr.write("HTTP 404"); process.exit(1); }
+if (args[0] === "api" && /\\/reviews$/.test(path) && args.includes("--input")) {
+  const sent = JSON.parse(input);
+  const n = /pulls\\/(\\d+)/.exec(path)[1];
+  const made = { id: 100 + s.reviews.length, state: "COMMENTED", user: { login: "${LOGIN}" }, commit_id: sent.commit_id, body: sent.body, html_url: "https://github.com/acme/app/pull/" + n + "#pullrequestreview-" + (100 + s.reviews.length) };
+  s.reviews.push(made);
+  out(made);
+}
+if (args[0] === "api" && /\\/reviews$/.test(path)) out([s.reviews]);
+fs.writeFileSync(file, JSON.stringify(s));
+process.stderr.write("unexpected");
+process.exit(1);
+`;
+  fs.writeFileSync(path.join(bin, "gh"), script, { mode: 0o755 });
+  const read = () => JSON.parse(fs.readFileSync(state, "utf8"));
+  return { bin, calls: () => read().calls, posts: () => read().reviews };
+}

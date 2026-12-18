@@ -99,10 +99,13 @@ function beginPost(home, key, now) {
 
 // With the review's verdict, when it is known, for the room's one line
 // (review-announce.mjs): kept short, as only a few words of it are read.
-const postedAs = (run, there, result = null) => ({
+// `personSaid`: posted on the person's own word (finishRun), which is their
+// yes to the room's line about it too (review-announce.mjs).
+const postedAs = (run, there, result = null, personSaid = false) => ({
   state: "posted",
   posted: { commit: run.commit, reviewId: there.reviewId ?? null, url: there.url },
   ...(typeof result?.verdict === "string" && { verdict: result.verdict.slice(0, 100) }),
+  ...(personSaid && { personPosted: true }),
 });
 
 // Posts a run's finished review (its result file), once, as a comment, where
@@ -114,8 +117,9 @@ const postedAs = (run, there, result = null) => ({
 // retry, or another computer of the person's); the post is taken, so only
 // one caller makes it; then it is posted, unless it may hold a key. `gh`
 // runs the GitHub CLI (for tests). A run in no state to post is returned
-// as it is.
-export async function finishRun(home, key, { gh, now = Date.now } = {}) {
+// as it is. `personSaid`: the person said post, in a turn they typed (the
+// review tool's post): their yes, so it is posted whoever asked.
+export async function finishRun(home, key, { gh, now = Date.now, personSaid = false } = {}) {
   const run = runFor(home, key);
   if (!run || !FINISHABLE.has(run.state) || (run.state === "posting" && run.postingBy && isAlive(run.postingBy))) return run;
   const read = readResult(run.resultFile);
@@ -124,15 +128,15 @@ export async function finishRun(home, key, { gh, now = Date.now } = {}) {
   if (result.commit !== run.commit.toLowerCase()) return failRun(home, key, `the review is of commit ${result.commit.slice(0, 7)}, not ${run.commit.slice(0, 7)}`, now(), { kept: run.resultFile });
   const store = storeFor(home, run);
   const asked = store.messages().find((m) => m.seq === run.seq) ?? { from: run.asker };
-  if (!answersAsker(settings(home), store, asked)) return settleRun(home, key, { state: "drafted", draft: run.resultFile }, now());
+  if (!personSaid && !answersAsker(settings(home), store, asked)) return settleRun(home, key, { state: "drafted", draft: run.resultFile }, now());
   const head = await headOfPr(run.pr, gh);
   if (typeof head.commit === "string" && head.commit && head.commit.toLowerCase() !== run.commit.toLowerCase()) return outdateRun(home, key, head.commit.toLowerCase(), now());
   const there = await postedAlready({ pr: run.pr, commit: run.commit, key }, gh);
   if (there?.why) return failRun(home, key, there.why, now(), { kept: run.resultFile });
-  if (there?.url) return settleRun(home, key, postedAs(run, there, result), now());
+  if (there?.url) return settleRun(home, key, postedAs(run, there, result, personSaid), now());
   if (!beginPost(home, key, now())) return runFor(home, key);
   const sent = await postResult({ pr: run.pr, commit: run.commit, key, result }, gh);
-  if (sent.posted) return settleRun(home, key, postedAs(run, sent, result), now());
+  if (sent.posted) return settleRun(home, key, postedAs(run, sent, result, personSaid), now());
   if (sent.held) return settleRun(home, key, { state: "held", why: String(sent.why) }, now());
   return failRun(home, key, sent.why, now(), { kept: run.resultFile });
 }

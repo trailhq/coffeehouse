@@ -319,6 +319,22 @@ test("startRunFor makes the run of a request with no session, and finishRun post
   assert.equal(gh.posts.length, 1);
 });
 
+test("a draft is posted on the person's word, once, and marked as theirs", async () => {
+  const { home, store } = setup({ mode: "manual" });
+  request(store, 1, 7);
+  const run = startRunFor(store, 1, COMMIT);
+  writeResult(run);
+  const gh = fakeGh();
+  assert.equal((await finishRun(home, run.key, { gh: gh.runner })).state, "drafted", "nobody said post");
+  assert.equal(gh.posts.length, 0);
+  const done = await finishRun(home, run.key, { gh: gh.runner, personSaid: true });
+  assert.equal(done.state, "posted");
+  assert.equal(done.personPosted, true, "their yes covers the room's line");
+  assert.equal(gh.posts.length, 1);
+  assert.equal((await finishRun(home, run.key, { gh: gh.runner, personSaid: true })).state, "posted");
+  assert.equal(gh.posts.length, 1, "never twice");
+});
+
 test("startRunFor takes up only a run nobody has", () => {
   const cases = [
     ["queued", {}, true],

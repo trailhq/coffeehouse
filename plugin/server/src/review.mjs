@@ -269,6 +269,41 @@ export function reviewAskFor(store, seq) {
   return { message: m, review: reviewOf(m, room.name) };
 }
 
+// --- The author's side: a review posted on GitHub ---
+
+// The review a "posted" line is about, by its number on the host: the link in
+// the body, only when it is to the pull request the line names.
+const REVIEW_URL = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+#pullrequestreview-(\d{1,20})/g;
+
+// Why message `m` isn't a review of my own pull request posted on GitHub for
+// me, or null when it is: a "posted" answer from someone else to a request I
+// sent for that pull request. Only then does the author's agent fetch it
+// (feedback) with the author's gh: a teammate can't point it at a pull request
+// the author didn't ask about.
+export function notPostedFor(m, messages, me) {
+  const review = plainReview(m?.review);
+  if (!m || review?.kind !== "posted") return `#${m?.seq} isn't a review posted on GitHub`;
+  if (m.from === me) return `#${m.seq} is your own review, posted for someone else`;
+  const asked = messages.find((x) => x.seq === m.reply_to);
+  const pr = plainReview(asked?.review)?.pr ?? asked?.askedReview?.pr;
+  if (!asked || asked.from !== me || !samePr(pr, review.pr)) return `#${m.seq} doesn't answer a request of yours to review ${review.pr}`;
+  return null;
+}
+
+// The posted line `seq` and the review's number on GitHub, or throws why.
+export function postedReviewFor(store, seq) {
+  const room = store.room();
+  if (!room) throw new Error("this project isn't in a coffeehouse");
+  const messages = store.messages();
+  const m = messages.find((x) => x.seq === seq);
+  const why = notPostedFor(m ?? { seq }, messages, room.name);
+  if (why) throw new Error(why);
+  const review = plainReview(m.review);
+  const hit = [...String(m.body ?? "").matchAll(REVIEW_URL)].find((x) => prRef(x[0]) === prRef(review.pr));
+  if (!hit) throw new Error(`#${seq} doesn't link to a review on ${review.pr}`);
+  return { message: m, review, reviewId: hit[1], url: hit[0] };
+}
+
 // How long a review request that was read stays open for a wake: past this,
 // a request nobody reviewed is left for the person to bring up.
 export const REVIEW_OPEN_MS = 3 * 24 * 60 * 60 * 1000;

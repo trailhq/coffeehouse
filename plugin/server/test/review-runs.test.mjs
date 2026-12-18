@@ -485,6 +485,19 @@ test("the line goes only to someone the person answers without them", async () =
   assert.equal(conn.sends.length, 1, "in manual, nobody");
 });
 
+test("a review the person said to post gets its line, whoever asked", async () => {
+  const { home, store } = setup();
+  const run = postedRun(home, store, { personPosted: true });
+  updateSettings(home, { mode: "manual", modeAt: 2, autoAnswer: false });
+  const conn = fakeConn(store);
+  await announceRuns(conn);
+  assert.deepEqual(conn.sends.map((m) => m.to), [["Anay"]]);
+  updateRun(home, run.key, { personPosted: undefined, announced: undefined });
+  const other = fakeConn(store);
+  await announceRuns(other);
+  assert.equal(other.sends.length, 0, "without their word, manual sends nothing");
+});
+
 test("a re-ask days after the review was posted still gets its line", async () => {
   const { home, store } = setup();
   const twoDays = Date.now() - 2 * 24 * 60 * 60 * 1000;

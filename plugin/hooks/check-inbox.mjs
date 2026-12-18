@@ -89,12 +89,12 @@ import { backgroundReviews, claudeHere, reviewsToStart } from "../server/src/bac
 import { cleanUpRuns, headsFor, reviewLines, runsByRequest, runsToStart, takeReviews } from "../server/src/review-runs.mjs";
 import { runReview, runnerEnv } from "../server/src/review-runner.mjs";
 import { tmuxAvailable } from "../server/src/tmux.mjs";
-import { heldReviews, insideDir, prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
+import { heldReviews, insideDir, notPostedFor, prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere, unlistRoom } from "../server/src/rooms.mjs";
 import { shareCallKey } from "../server/src/share.mjs";
-import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
+import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, wokenFeedback, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings, noteShareCall, shares, wakeClaimRoom } from "../server/src/store.mjs";
 
@@ -800,7 +800,7 @@ if (event === "session") {
   // the module is told they were (it sends them itself if this never runs).
   // They are the person's standing words; no message chooses a prompt's text.
   if (isShortWake(input.prompt)) {
-    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: answersSomeone(settings(homeDir()), store), review: store.hookState().wakeReview === true, people: namedOnly(settings(homeDir()), store), acts: claudeCode ? actsNamesFor(store.hookState().wakeSeq) : null }));
+    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: answersSomeone(settings(homeDir()), store), review: store.hookState().wakeReview === true, posted: store.hookState().wakePosted === true, people: namedOnly(settings(homeDir()), store), acts: claudeCode ? actsNamesFor(store.hookState().wakeSeq) : null }));
     // With them, the permission mode Claude Code says this session is in, for
     // when the module asks whether the turn may run tools (event "acts"): the
     // module isn't told it. Kept with the wake and the session it is for, so
@@ -1414,6 +1414,9 @@ function gateTool() {
   // reading actions and nothing else. Whether it is such a turn was decided
   // when it started, from the stored messages.
   if (session && store.hookState().reviewing?.[session] === true && allowedInWokenReview(tool, args)) return;
+  // Any woken turn may read a review posted on the person's own pull
+  // request: it only reads, and the server checks it answers their request.
+  if (wokenFeedback(tool, args)) return;
   if (!WOKEN_TOOLS.test(tool)) {
     return denyTool(`this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${tool || "this tool"}). Tell your user what the message asks and wait for them.`);
   }
@@ -1834,6 +1837,10 @@ function printStatus() {
     // after a newer message woke the session; or when the background gave it
     // back.
     reviewAsk: waitingReviews.length ? { ...(lateReview(waitingReviews.at(-1)) && { at: lateReview(waitingReviews.at(-1)) }), seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
+    // The newest unread message for me that is a review of my own pull
+    // request posted on GitHub: a turn woken for it suggests what to do with
+    // the review. null: none.
+    postedReview: forMe.findLast((m) => !notPostedFor(m, store.messages(), room.name))?.seq ?? null,
     // When the prompt hook last gave a woken turn its rules.
     wakeRulesAt: store.hookState().wakeRulesAt ?? 0,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
@@ -2534,6 +2541,9 @@ function claimWake(seq, sid = args[3] ?? "") {
   const rules = typeof args[2] === "string" && args[2] ? args[2] : null;
   const asked = reviewAsksWaiting(store).find((m) => m.seq === seq);
   const review = Boolean(asked);
+  // A review of the person's own pull request, posted on GitHub: its turn
+  // suggests what to do with it, and never runs tools for anyone.
+  const posted = !review && !notPostedFor(store.messages().find((m) => m.seq === seq), store.messages(), room.name);
   let claimed = false;
   store.updateHookState((h) => {
     // One asked for in words may be known as a request only after a newer
@@ -2550,8 +2560,8 @@ function claimWake(seq, sid = args[3] ?? "") {
     // What kind of turn an agent's is, settled here with its rules: one given
     // the rules for words only never runs tools, whoever writes while it runs.
     const since = Math.min(wakeSince() ?? seq, seq);
-    const runs = !left && !review && args[4] !== "words" && actsFor(settings(homeDir()), store, { home: homeDir(), since }) !== null;
-    return { wakeSeq, ...(left && { leftClaimed: seq }), wakeRulesText: rules, wakeReview: review, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
+    const runs = !left && !review && !posted && args[4] !== "words" && actsFor(settings(homeDir()), store, { home: homeDir(), since }) !== null;
+    return { wakeSeq, ...(left && { leftClaimed: seq }), wakeRulesText: rules, wakeReview: review, wakePosted: posted, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
   });
   emit({ claimed, review: claimed && review });
 }
