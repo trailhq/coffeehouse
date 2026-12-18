@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 import { clearPresses, pressedKey, pressing } from './pressed'
 
-import type { Ask, Badge, Heard, MadeInvite, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
+import type { Ask, Badge, Heard, ListedRoom, MadeInvite, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
 import { BADGE_SIZE, CARD, FEED_CLIP_ROWS, ON_BADGE, agentWord, badgeColour, badgeSvg, gridColumns, hidesRoomText, historyText, letters, preview, roomText, roomView, rowsOf, shortAgo } from './room-scene'
 import type { Status } from './room-scene'
 import { initialsOf } from './house-scene'
@@ -420,19 +420,19 @@ async function readHistory($: EngineInterface): Promise<Heard[]> {
 // a session outside a room runs nothing for it. Reset as the module
 // registers: a reload starts a new timer, as it re-runs session.start.
 let ticking = false
-// The folder whose rooms were last read for a room of one, so its repo is
+// The folder whose rooms were last read in a room, so its repo is
 // looked at once a pane, not on every poll.
 let roomsReadFor: string | null = null
 // Whether the pane was opened and not closed since.
 let paneOpen = false
 
-// Outside a room, the rooms to open or join instead; in a room of one,
-// whether its repo could be offered it. Read from this computer (no relay
-// asked) as the pane opens, not on the room's own polls.
+// Outside a room, the rooms to open or join instead; in a room, whether its
+// repo could be offered it (a room of one) and whether it is listed for its
+// repo with whom to ask. Read from this computer (no relay asked) as the
+// pane opens, not on the room's own polls.
 async function refreshRooms($: EngineInterface, view: RoomView): Promise<void> {
   const dir = await projectDir($)
-  const alone = view.kind === 'room' && view.memberCount !== null && view.memberCount <= 1
-  if (view.kind !== 'outside' && !(alone && roomsReadFor !== dir)) return
+  if (view.kind !== 'outside' && !(view.kind === 'room' && roomsReadFor !== dir)) return
   roomsReadFor = dir
   const found = await readRooms($)
   if (JSON.stringify(await read($, rooms)) !== JSON.stringify(found)) await update($, rooms, () => found)
@@ -725,6 +725,48 @@ async function startJoin($: EngineInterface, entry: OpenRoom): Promise<void> {
   await update($, joining, () => entry)
 }
 
+// Join, pressed on a room the relay lists for this repo: the press is the
+// person's yes. The server joins with the invite it keeps for that room.
+async function joinListed($: EngineInterface, room: ListedRoom, typed: string): Promise<void> {
+  const name = typed.trim()
+  if (!PLAIN_NAME.test(name)) {
+    await update($, startError, () => (name ? "Use 1 to 32 plain letters, digits, spaces or . ' _ -" : 'Type the name teammates should see first.'))
+    await focusField($, 'start-name')
+    return
+  }
+  await update($, startError, () => null)
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't join ${room.label}: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findTool($, 'join')
+    if (!tool) return void failed("join isn't available in this session yet")
+    const { said, isError } = await callServer($, tool, 'join', { repo_room: room.index, name }, `The user pressed Join as ${name} on ${room.label}, the coffeehouse this repo already has, in the Coffeehouse pane.`)
+    if (isError) return void failed(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
+    $.ui.toast(`Joined ${room.label} as ${name}.`, { timeoutMs: 6000 })
+    roomsReadFor = null
+    await resetView($)
+    await poll($, true)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// The line under Start, read before it is pressed: in a repo, that the room
+// will be listed for it with this person's name (Rushabh's call on #226), and
+// that it can be taken off once started.
+export function startNote(here: { repo: boolean }): string {
+  return here.repo
+    ? "It starts with one room, main. Teammates who start Coffeehouse in this repo are told to ask you to join; you can take it off that list once it's started."
+    : 'It starts with one room, main. Only people you send the code to can join.'
+}
+
+// How a listed room reads beside its name: how many are in it, and for one
+// that can't be joined from here, whom to ask.
+export function listedRoomNote(room: ListedRoom): string {
+  const size = room.members ? (room.members === 1 ? '1 person' : `${room.members} people`) : null
+  const ask = room.joinable ? null : `ask ${room.ask.length ? room.ask.join(' or ') : 'someone in it'} for an invite`
+  return [size, ask].filter(Boolean).join(' · ')
+}
+
 async function cancelJoin($: EngineInterface): Promise<void> {
   await update($, joining, () => null)
   await update($, joinName, () => null)
@@ -806,7 +848,7 @@ async function startCoffeehouse($: EngineInterface, typed: string): Promise<void
   try {
     const tool = await findTool($, 'start')
     if (!tool) return void failed("start isn't available in this session yet; try again in a moment, or /coffeehouse:start")
-    const { said, isError } = await callServer($, tool, 'start', { name, visibility: 'public', share_with_repo: false }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
+    const { said, isError } = await callServer($, tool, 'start', { name, visibility: 'public' }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
     // The server's own plain sentence, with the pane's way to try again.
     if (isError && /^Coffeehouse couldn't reach its server/.test(said)) return void $.ui.toast(said.trim().replace(/try again\.$/, 'press Start again.'), { timeoutMs: 8000 })
     if (isError) return void failed(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
@@ -918,6 +960,22 @@ async function joinRoom($: EngineInterface, name: string): Promise<void> {
     await poll($, true)
   } catch (err) {
     $.ui.toast(`Coffeehouse couldn't join ${name}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+// Take it off the list, pressed: the room stops being listed for its repo,
+// so teammates who start Coffeehouse in a clone aren't told to ask this
+// person. The server takes the listing off the relay.
+async function unlistFromRepo($: EngineInterface, label: string): Promise<void> {
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't take it off the list: ${why}`, { timeoutMs: 8000 })
+  try {
+    const got = (await checkInbox($, ['unlist'], await projectDir($))) as { ok: boolean; why?: string }
+    if (!got.ok) return void failed(got.why ?? 'unknown reason')
+    $.ui.toast(`Taken off ${label}'s list. Teammates who start Coffeehouse there won't be told to ask you.`, { timeoutMs: 8000 })
+    roomsReadFor = null
+    await poll($, true)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -1420,6 +1478,9 @@ export const roomHooks: Hooks = on => {
       // Under those, the quieter ways in: an invite code, and the
       // coffeehouses this person could join or is in from other folders.
       const mine = found.open.find(r => r.here)
+      // Rooms the relay lists for this repo, found when Start was pressed:
+      // offered in place of starting another.
+      const listed = mine ? [] : (found.listed ?? [])
       const canStart = !found.here.noFolder && !found.here.published
       // The pane's first field: your name when Start is offered with no name
       // yet, else the invite code.
@@ -1451,8 +1512,37 @@ export const roomHooks: Hooks = on => {
             <Text wrap="wrap">Your Claude asks your teammate's Claude directly.</Text>
           </Box>
           <Box key="step-1" flexDirection="column" gap="sm">
-            {step('1', mine ? `Join ${mine.roomName ?? mine.label}, this repo's coffeehouse` : 'Start a coffeehouse here')}
-            {mine ? (
+            {step('1', mine ? `Join ${mine.roomName ?? mine.label}, this repo's coffeehouse` : listed.length ? 'This repo already has a coffeehouse' : 'Start a coffeehouse here')}
+            {listed.length > 0 ? (
+              <Box flexDirection="column" gap="sm">
+                {!found.name && listed.some(r => r.joinable) &&
+                  field({
+                    key: 'start-name',
+                    label: 'Your name',
+                    placeholder: 'Asha',
+                    value: startName,
+                    submitLabel: 'join',
+                    focus: true,
+                    error: startNameError,
+                    onInput: value => {
+                      void update($, joinName, () => value)
+                      if (startNameError) void update($, startError, () => null)
+                    },
+                    onSubmit: value => {
+                      const first = listed.find(r => r.joinable)
+                      if (first) void joinListed($, first, value)
+                    },
+                  })}
+                {listed.map(r => (
+                  <Box key={`listed-${r.index}`} flexDirection="row" gap={1} alignItems="center" minWidth={0}>
+                    <Text weight="semibold" wrap="truncate-end">{r.label}</Text>
+                    {listedRoomNote(r) ? <Text dimColor wrap="truncate-end">{`· ${listedRoomNote(r)}`}</Text> : null}
+                    {r.joinable ? <Button key={`join-listed-${r.index}`} label={startName.trim() ? `Join as ${startName.trim()}` : 'Join'} variant="primary" onPress={() => joinListed($, r, startName)} /> : null}
+                  </Box>
+                ))}
+                <Text dimColor size="footnote" wrap="wrap">Joining it keeps the team in one place. To start a separate one anyway, ask Claude.</Text>
+              </Box>
+            ) : mine ? (
               <Box flexDirection="row" gap={1} alignItems="center">
                 <Button key={`join-${mine.path}`} label={`Join ${mine.roomName ?? mine.label}`} variant="primary" onPress={() => startJoin($, mine)} />
               </Box>
@@ -1476,7 +1566,7 @@ export const roomHooks: Hooks = on => {
                 <Box flexDirection="row" gap={1} alignItems="center">
                   <Button key="start" label={startName.trim() ? `Start as ${startName.trim()}` : 'Start a coffeehouse'} variant="primary" onPress={() => startCoffeehouse($, startName)} />
                 </Box>
-                <Text dimColor size="footnote" wrap="wrap">It starts with one room, main. Only people you send the code to can join.</Text>
+                <Text dimColor size="footnote" wrap="wrap">{startNote(found.here)}</Text>
               </Box>
             ) : (
               <Text dimColor size="footnote" wrap="wrap">{found.here.noFolder ? 'This session has no folder. Open a project folder first.' : 'This repo already has a coffeehouse: join it below.'}</Text>
@@ -2168,12 +2258,25 @@ export const roomHooks: Hooks = on => {
         <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
           <Text weight="semibold" wrap="wrap">Only people you send the code to can join.</Text>
           <Text dimColor size="footnote" wrap="wrap">
-            {`Share with the repo to let everyone who works in ${found.here.label} find it: it's listed for the repo's clones, and .coffeehouse.json with the code is added for you to commit.`}
+            {found.here.asked
+              ? `Teammates who start Coffeehouse in ${found.here.label} are told to ask you for it. Share with the repo to let them join from their clones without asking: .coffeehouse.json with the code is added for you to commit.`
+              : `Share with the repo to let everyone who works in ${found.here.label} find it: it's listed for the repo's clones, and .coffeehouse.json with the code is added for you to commit.`}
           </Text>
           <Box flexDirection="row" gap={1} alignItems="center">
             <Button key="share-repo" label="Share with the repo" onPress={() => shareWithRepo($, found.here.label)} />
+            {found.here.asked && softButton('unlist-repo', 'Take it off the list', () => unlistFromRepo($, found.here.label))}
             {softButton('keep-private', 'Not now', () => keepPrivate($, found.here.path))}
           </Box>
+        </Box>
+      ) : null
+    // Listed for its repo by default, with the share card not shown (a
+    // private room, a room of several, or Not now pressed): one line saying
+    // so, and the way to take it off.
+    const unlistLine =
+      !shareCard && found?.here.asked ? (
+        <Box key="unlist" flexDirection="row" gap={1} alignItems="center" minWidth={0}>
+          <Text dimColor size="footnote" wrap="wrap">{`Teammates who start Coffeehouse in ${found.here.label} are told to ask you.`}</Text>
+          {softButton('unlist-repo', 'Take it off the list', () => unlistFromRepo($, found.here.label))}
         </Box>
       ) : null
 
@@ -2522,6 +2625,7 @@ export const roomHooks: Hooks = on => {
           {view.needsYouCount > needs.length && <Text key="needs-more" dimColor>{`+${view.needsYouCount - needs.length} more need you: ✓ some of these to see them`}</Text>}
         </Box>)}
         {shareCard}
+        {unlistLine}
         <Box flexDirection="column" gap={between}>
           {heading('messages', 'MESSAGES')}
           {feed.length === 0 && <Text dimColor>Nothing said yet.</Text>}

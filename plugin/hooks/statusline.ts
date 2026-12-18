@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
+import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, looksSecret, saidInstead, sentByPerson } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -304,6 +304,7 @@ async function actsTurn($: EngineInterface, wake: number, tool?: string): Promis
 // server/src/wake.mjs; a test keeps them equal.
 const REVIEW_TOOL = coffeehouseTool('review')
 const FEEDBACK_TOOL = coffeehouseTool('feedback')
+const SHARE_TOOL = coffeehouseTool('share_session')
 const INBOX_TOOL = coffeehouseTool('inbox')
 const SEND_TOOL = coffeehouseTool('send')
 export const WOKEN_REVIEW_ACTIONS = ['checkout', 'diff', 'read', 'check', 'report']
@@ -1494,6 +1495,7 @@ export const headlineHooks: Hooks = on => {
   // whatever was said before the report existed.
   let draftedThisTurn = false
   let postDraftedThisTurn = false
+  let sharePreviewedThisTurn = false
 
   // Only the main loop counts: a subagent's turn runs inside a main turn.
   on('turn.start', async (_, e, next) => {
@@ -1501,6 +1503,7 @@ export const headlineHooks: Hooks = on => {
       session.busy = true
       draftedThisTurn = false
       postDraftedThisTurn = false
+      sharePreviewedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
       if (unattended.reviewer !== undefined) {
         unattended.now = 'answer'
@@ -1587,6 +1590,32 @@ export const headlineHooks: Hooks = on => {
             "coffeehouse: this review was drafted for posting in this same turn, so your user hasn't read it yet. Show it to them word for word, say where it goes, and end the turn. Post it (confirm: true) only once they've said yes after that.",
         }
       }
+      return next(e)
+    }
+    // Sharing this session: the server is told the session's own transcript
+    // and id, which the agent can't name, through the store (share-context),
+    // filed under the call's topic and summary. The call itself is left as
+    // the agent wrote it: Claude Code's auto mode refuses a call whose input
+    // a hook changed. The yes to the preview comes in a later turn, as for a
+    // report. A subagent can't share, and a woken turn can't call it.
+    if (!unattended.now && SHARE_TOOL.test(e.tool)) {
+      if (e.agentId !== undefined) return { deny: "coffeehouse: a subagent can't share the session; the main session asks the person." }
+      if (!(e as { confirm?: unknown }).confirm) {
+        sharePreviewedThisTurn = true
+      } else if (sharePreviewedThisTurn) {
+        return {
+          deny:
+            "coffeehouse: this share was previewed in this same turn, so your user hasn't seen the preview yet. Show it to them, say what goes out and where, and end the turn. Share it (confirm: true) only once they've said yes after that.",
+        }
+      } else if (!sentByPerson(e.agentId)) {
+        return { deny: "coffeehouse: not shared. This turn wasn't started by your user typing, so nobody is there to say yes to the preview. Tell them what would be shared, and share once they say yes." }
+      }
+      const info = (await $.session.info().catch(() => null)) as { transcriptPath?: unknown } | null
+      const transcript = typeof info?.transcriptPath === 'string' ? info.transcriptPath : undefined
+      const id = await sessionId($)
+      const call = JSON.stringify({ topic: (e as { topic?: unknown }).topic, summary: (e as { summary?: unknown }).summary })
+      const noted = transcript && id ? await inbox($, ['share-context', call, transcript, id]).catch(() => null) : null
+      if (!noted) return { deny: "coffeehouse: couldn't note which session this is for the share, so nothing was shared. Tell your user, and that trying again may work." }
       return next(e)
     }
     if (!unattended.now && (SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool))) return sendFor($, e, next)
