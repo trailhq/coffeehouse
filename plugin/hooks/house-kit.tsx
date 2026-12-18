@@ -11,7 +11,7 @@ import { ON_BADGE, badgeColour } from './room-scene'
 import { pressedKey as rekeyed, pressing } from './pressed'
 import type { Route, Screen } from './house-scene'
 import { seatOf } from './house-scene'
-import type { Action, Actions, Ctx, El, Faceable, Held, HomeModel, MoveItem, Msg, ToolIcon } from './house-model'
+import type { Action, Actions, Ctx, El, Faceable, Held, HomeModel, MoveItem, Msg, Row, ToolIcon } from './house-model'
 import { action, backAction, backTo as backToOf, mark } from './house-model'
 import { CHIP, CLEAR, RULE, SEND, faceSvg, sendSvg, toolSvg } from './house-pictures'
 
@@ -339,5 +339,31 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   )
   const goneMessage = () => <Box key="message" flexDirection="column" gap="sm" {...edge}>{[backRow(), small('gone', 'This message is no longer kept here.')]}</Box>
 
-  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage }
+  // ------------------------------------------------------------ the timeline
+
+  // A timeline row's words: who and when, its words, its replies and what
+  // came of them. The app gives them a line of room above and below.
+  const rowWords = (r: Row) => (
+    <Box flexDirection="column" gap="xs" flexGrow={1} flexShrink={1} minWidth={0} {...(cards ? { paddingTop: 1, paddingBottom: 1 } : {})}>
+      <Box flexDirection="row" alignItems="center" minWidth={0} height={cards ? 1 : undefined}>
+        {head(`${r.k}-head`, r.route, r.ago, undefined, false, r.repliedTo)}
+      </Box>
+      <Text maxLines={3} wrap="wrap">
+        {r.body}
+      </Text>
+      {r.replies ? (
+        <Box key={`${r.k}-sum`} flexDirection="row" alignItems="center" gap="xs">
+          {r.replies.faces.map(f => face(`${r.k}-sum-${f.key}`, f.face, 16))}
+          <Text size="footnote" wrap="truncate-end">
+            <Text weight="semibold">{r.replies.n === 1 ? '1 reply' : `${r.replies.n} replies`}</Text>
+            <Text dimColor>{` from ${r.replies.from}`}</Text>
+          </Text>
+          {small(`${r.k}-sum-ago`, r.replies.ago)}
+        </Box>
+      ) : null}
+      {r.reacted ? small(`${r.k}-react`, r.reacted) : null}
+    </Box>
+  )
+
+  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords }
 }

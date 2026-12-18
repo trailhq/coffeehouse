@@ -12,7 +12,7 @@
 // plugin/tests/surface-allowlist.ts).
 
 import type { RenderNode } from 'claude-code'
-import type { El, HomeModel, MoveItem, OpenedModel, Post } from './house-model'
+import type { El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
 import type { Abilities } from './surface'
@@ -173,6 +173,70 @@ export function terminalMessage(el: El, kit: Kit, m: OpenedModel): RenderNode {
             </Box>
           </Box>
         ))}
+      </Box>
+    </Box>
+  )
+}
+
+// A timeline row: its face, then one press for its words, and its tools as
+// words at the right of its first line, or under its words in a narrow
+// pane, so the words keep the width. For you's held draft, or 👀 On it,
+// and the reply box go under it.
+export function terminalRow(el: El, kit: Kit, can: Abilities) {
+  const { Box, Button } = el
+  const { face, small, toolWords, draftBlock, replyBox, pressedKey, pressing, rowWords } = kit
+  return (r: Row) => {
+    const { k } = r
+    const onIt = r.forYou?.onIt ? small(`${k}-onit`, '👀 On it') : null
+    const forYou = r.forYou ? (r.forYou.held ? draftBlock(r.forYou.held, { onIt, indent: true }) : onIt ? <Box key={`${k}-acts`} flexDirection="row" paddingLeft={4}>{onIt}</Box> : null) : null
+    const under = [forYou, r.reply ? replyBox(r.reply.m, r.reply.to) : null].filter(Boolean)
+    return (
+      <Box key={`${k}-at`} flexDirection="column" gap="sm" paddingX="sm" paddingY="xs">
+        <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+          {face(`${k}-face`, r.face, 30)}
+          <Box key={`${k}-open`} flexGrow={1} flexShrink={1} minWidth={0}>
+            <Button key={pressedKey(r.open.id)} label={r.open.label} plain onPress={pressing(r.open.id, r.open.run)}>
+              {rowWords(r)}
+            </Button>
+          </Box>
+          {can.narrow ? null : toolWords(`${k}-tools`, r.tools)}
+        </Box>
+        {can.narrow ? <Box key={`${k}-under`} paddingLeft={4}>{toolWords(`${k}-tools`, r.tools)}</Box> : null}
+        {under}
+      </Box>
+    )
+  }
+}
+
+// A room: ‹ Rooms and its name (with who's here beside them in a short
+// pane), who's here, then the timeline, which is what scrolls: the header
+// above and the box below stay in sight, so the newest message and the box
+// show at any height. `facesRow` and `aloneBlock`: house-screens.tsx's.
+export function terminalRoom(el: El, kit: Kit, can: Abilities, m: RoomModel, facesRow: () => RenderNode, aloneBlock: () => RenderNode): RenderNode {
+  const { Box, Text } = el
+  const { press, small, edge } = kit
+  const row = terminalRow(el, kit, can)
+  const rows: RenderNode[] = []
+  if (m.earlier) rows.push(press(m.earlier.id, m.earlier.label, m.earlier.run, <Box flexDirection="row" {...edge}><Text dimColor size="footnote">{m.earlier.name}</Text></Box>))
+  m.rows.forEach((r, i) => {
+    if (i === m.firstNew && i > 0) rows.push(small('new-sep', '── New ──'))
+    rows.push(row(r))
+  })
+  const to = m.toRooms
+  const roomHead = to ? (
+    <Box key="room-head" flexDirection="row" alignItems="center" gap="sm" {...edge}>
+      {press(to.id, to.label, to.run, <Text dimColor size="footnote">{to.name}</Text>)}
+      <Text weight="semibold">{`#${m.room}`}</Text>
+      {can.short ? <Box key="room-head-faces" flexGrow={1} minWidth={0}>{facesRow()}</Box> : null}
+    </Box>
+  ) : null
+  return (
+    <Box key="room" flexDirection="column" gap="sm" flexGrow={1} minHeight={0}>
+      {roomHead}
+      {roomHead && can.short ? null : facesRow()}
+      {kit.reconnecting(m.reconnecting)}
+      <Box key="timeline" flexDirection="column" flexGrow={1} gap="sm" minHeight={0} overflowY="scroll">
+        {rows.length ? rows : m.alone && !m.onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', m.empty)}</Box>}
       </Box>
     </Box>
   )

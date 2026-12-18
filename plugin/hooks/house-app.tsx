@@ -9,10 +9,10 @@
 //   with none to show. (Today's surfaces that draw this pane all do.)
 
 import type { RenderNode } from 'claude-code'
-import type { El, HomeModel, MoveItem, OpenedModel, Post } from './house-model'
+import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
-import { CARD, toolSvg } from './house-pictures'
+import { CARD, ROW_IN, RULE, TL_COL, toolSvg } from './house-pictures'
 import type { Abilities } from './surface'
 
 // Activity: who's here as a grid of faces, then For you, what you wait on,
@@ -179,6 +179,102 @@ export function appMessage(el: El, kit: Kit, m: OpenedModel): RenderNode {
             {bar(r)}
           </Box>
         ))}
+      </Box>
+    </Box>
+  )
+}
+
+// A timeline row: the face, the name and the words are one press, so the
+// whole message lights under the pointer; the tools float at its top right,
+// in room the name keeps clear of. For you's held draft, or 👀 On it, and
+// the reply box go under the words.
+export function appRow(el: El, kit: Kit) {
+  const { Box, Button, Text } = el
+  const { Pic, face, small, toolBar, draftBlock, replyBox, pressedKey, pressing, rowWords } = kit
+  return (r: Row) => {
+    const { k } = r
+    const onIt = r.forYou?.onIt ? small(`${k}-onit`, '👀 On it') : null
+    // Where the app draws no icons, the bar has none to show: Reply, Draft
+    // and Done are drawn under the row instead.
+    const plain = (f: NonNullable<Row['forYou']>) => {
+      const [reply, draft, done] = f.plain as [Action, Action, Action]
+      return (
+        <Box key={`${k}-acts`} flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
+          <Button key={reply.id} label={reply.label} variant="secondary" onPress={reply.run}>
+            <Text size="footnote">{reply.name}</Text>
+          </Button>
+          <Button key={pressedKey(draft.id)} label={draft.label} variant="secondary" onPress={pressing(draft.id, draft.run)}>
+            <Box flexDirection="row" gap="xs"><Text color="claude" size="footnote">✻</Text><Text size="footnote">{draft.name}</Text></Box>
+          </Button>
+          <Button key={pressedKey(done.id)} label={done.label} variant="secondary" onPress={pressing(done.id, done.run)}>
+            <Text size="footnote">{done.name}</Text>
+          </Button>
+          {onIt}
+        </Box>
+      )
+    }
+    const f = r.forYou
+    const forYou = f ? (f.held ? draftBlock(f.held, { onIt, indent: false }) : Pic ? (onIt ? <Box key={`${k}-acts`} flexDirection="row">{onIt}</Box> : null) : plain(f)) : null
+    const under = [forYou, r.reply ? replyBox(r.reply.m, r.reply.to) : null].filter(Boolean)
+    return (
+      <Box key={`${k}-at`} flexDirection="column">
+        <Button key={pressedKey(r.open.id)} label={r.open.label} plain onPress={pressing(r.open.id, r.open.run)}>
+          <Box flexDirection="row" gap={1} minWidth={0} paddingX={ROW_IN}>
+            <Box flexDirection="column" alignItems="center" width={TL_COL} flexShrink={0} paddingTop={1}>
+              {face(`${k}-face`, r.face, 32)}
+            </Box>
+            {rowWords(r)}
+          </Box>
+        </Button>
+        {under.length ? (
+          <Box flexDirection="row" gap={1} minWidth={0} paddingLeft={ROW_IN}>
+            <Box width={TL_COL} flexShrink={0} />
+            <Box flexDirection="column" gap="sm" flexGrow={1} minWidth={0} paddingBottom={1} paddingRight="sm">
+              {under}
+            </Box>
+          </Box>
+        ) : null}
+        {toolBar(`${k}-bar`, r.tools, <Box key={`${k}-num`} paddingX={1}><Text size="caption" dimColor>{`#${r.seq}`}</Text></Box>)}
+      </Box>
+    )
+  }
+}
+
+// A room: who's here, then the timeline, its newest at the foot; the whole
+// pane scrolls. New messages start under a line either side of New (a Box
+// can't be one pixel tall, so a bordered Box with no height).
+export function appRoom(el: El, kit: Kit, m: RoomModel, facesRow: () => RenderNode, aloneBlock: () => RenderNode): RenderNode {
+  const { Box, Text } = el
+  const { press, small, edge } = kit
+  const row = appRow(el, kit)
+  const rule = (key: string) => <Box key={key} flexGrow={1} height={0.06} backgroundColor={RULE} />
+  const rows: RenderNode[] = []
+  if (m.earlier) rows.push(press(m.earlier.id, m.earlier.label, m.earlier.run, <Box flexDirection="row" {...edge}><Text dimColor size="footnote">{m.earlier.name}</Text></Box>))
+  m.rows.forEach((r, i) => {
+    if (i === m.firstNew && i > 0)
+      rows.push(
+        <Box key="new-sep" flexDirection="row" alignItems="center" gap={1} paddingY="xs">
+          {rule('new-sep-l')}
+          <Box flexShrink={0}>{small('new-sep-t', 'New')}</Box>
+          {rule('new-sep-r')}
+        </Box>,
+      )
+    rows.push(row(r))
+  })
+  const to = m.toRooms
+  const roomHead = to ? (
+    <Box key="room-head" flexDirection="row" alignItems="center" gap="sm" {...edge}>
+      {press(to.id, to.label, to.run, <Text dimColor size="footnote">{to.name}</Text>)}
+      <Text weight="semibold">{`#${m.room}`}</Text>
+    </Box>
+  ) : null
+  return (
+    <Box key="room" flexDirection="column" gap="sm" flexGrow={1}>
+      {roomHead}
+      {facesRow()}
+      {kit.reconnecting(m.reconnecting)}
+      <Box key="timeline" flexDirection="column" flexGrow={1} justifyContent="flex-end">
+        {rows.length ? rows : m.alone && !m.onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', m.empty)}</Box>}
       </Box>
     </Box>
   )

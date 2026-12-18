@@ -11,7 +11,7 @@ import type { Elements, UiPressArgument } from 'claude-code'
 import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
 import { letters, preview, shortAgo } from './room-scene'
 import type { InRoom, People, Route, Screen, Seat } from './house-scene'
-import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf } from './house-scene'
+import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 import type { Abilities } from './surface'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
@@ -587,5 +587,129 @@ export function openedModel(c: Ctx, act: Actions, opened: number): OpenedModel {
         hoverable: r.from !== me || waitingOn(c, r.seq),
       }
     }),
+  }
+}
+
+// ------------------------------------------------------------ the timeline
+
+// A message on a room's timeline (and on a person's page, under Recent):
+// its face, who and when, its words, its replies and what came of it. One
+// press opens it.
+export type Row = {
+  k: string
+  seq: number
+  face: Faceable
+  route: Route
+  ago: string
+  // A reply away from its thread: to whom it replied.
+  repliedTo: string | null
+  body: string
+  // Its replies: up to three faces, how many, from whom, and the newest's age.
+  replies: { n: number; faces: { key: string; face: Faceable }[]; from: string; ago: string } | null
+  reacted: string
+  open: Action
+  // Reply (or Answer), Draft, On it and Done: yours get Reply alone; On it
+  // goes once you've said it, Draft once Claude drafted, Reply while its
+  // box is open.
+  tools: Action[]
+  // For you, its box not open: what came of it, a held draft, and the three
+  // an app that can't draw the bar's icons shows under it in their place.
+  forYou: { onIt: boolean; held: Held | null; plain: Action[] } | null
+  // The reply box, open under it.
+  reply: { m: Msg; to: string } | null
+}
+
+export function timelineRow(c: Ctx, act: Actions, m: Msg, prefix = 'tl'): Row {
+  const { d, me, room } = c
+  const { people, heard } = d
+  const k = `${prefix}-${m.seq}`
+  const seat = seatOf(people, m.from)
+  const w = whoTo(m, me)
+  const replies = threadOf(m.seq, heard).replies
+  const mine = c.forMe(m)
+  const faces = [...new Set(replies.map(r => r.from))].slice(0, 3)
+  // Who replied, two names and +N for the rest: "Anay, Rushabh +2".
+  const who_ = [...new Set(replies.map(r => whoTo(r, me).from))]
+  const repliers = `${who_.slice(0, 2).join(', ')}${who_.length > 2 ? ` +${who_.length - 2}` : ''}`
+  const r: HouseReply = { seq: m.seq, from: m.from, kind: m.kind }
+  const replying = d.replyTo?.seq === m.seq
+  const others = m.from !== me
+  const onIt = mine ? m.needs!.mine === 'seen' : (m.reactions ?? []).some(x => x.who === me && x.what === 'seen')
+  const tools = [
+    replying ? null : action(`${k}-re`, m.kind === 'ask' ? `Answer ${w.from}` : `Reply to ${w.from}`, m.kind === 'ask' ? 'Answer' : 'Reply', 'reply', () => act.replyTo(r)),
+    others && !m.needs?.draft ? action(`${k}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)) : null,
+    others && !onIt ? action(`${k}-seen`, `On it: tell ${w.from} you're on it`, 'On it', 'seen', () => act.react(m, 'seen')) : null,
+    others ? action(`${k}-done`, `Done: tell ${w.from} it's done`, 'Done', 'done', () => act.react(m, 'done')) : null,
+  ].filter((a): a is Action => a !== null)
+  const n = m.needs
+  return {
+    k,
+    seq: m.seq,
+    face: { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look },
+    route: routeOf(m, me, room),
+    ago: shortAgo(m.ago),
+    repliedTo: repliedToOf(m.seq, heard, n?.replyTo),
+    body: preview(m.body),
+    replies: replies.length
+      ? { n: replies.length, faces: faces.map(f => ({ key: keyOf(f), face: { name: f, ...(seatOf(people, f) ?? replies.find(x => x.from === f) ?? {}) } })), from: repliers, ago: shortAgo(replies[replies.length - 1]!.ago) }
+      : null,
+    reacted: reactionLine(m, me),
+    open: action(k, `Open ${w.from}'s message`, 'Open', undefined, () => act.go({ kind: 'message', seq: m.seq })),
+    tools,
+    forYou: mine && !replying
+      ? {
+          onIt: n!.mine === 'seen',
+          held: n!.draft ? heldDraft(act, k, r, n!.draft, { done: () => act.react(m, 'done'), after: k }) : null,
+          plain: [
+            action(`${k}-reply`, m.kind === 'ask' ? `Answer ${m.from}` : `Reply to ${m.from}`, m.kind === 'ask' ? 'Answer' : 'Reply', 'reply', () => act.replyTo(r)),
+            action(`${k}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)),
+            action(`${k}-done`, `Done: tell ${m.from} it's done`, '✓ Done', 'done', () => act.react(m, 'done')),
+          ],
+        }
+      : null,
+    reply: replying ? { m, to: w.from } : null,
+  }
+}
+
+// A room's timeline, oldest at the top: Show earlier, its messages with
+// where the new ones start, or what to say when there are none.
+export type RoomModel = {
+  room: string
+  // With Whose move the room is a page under Rooms, with its way back.
+  toRooms: Action | null
+  reconnecting: boolean
+  alone: boolean
+  onlyForYou: boolean
+  earlier: Action | null
+  earlierCount: number
+  rows: Row[]
+  // The row the new messages start at, past the first.
+  firstNew: number
+  empty: string
+}
+
+export function roomModel(c: Ctx, act: Actions): RoomModel {
+  const { d, room, moves, find, forMe } = c
+  const { view, heard } = d
+  // With Whose move, its list is For you, so the room shows every message.
+  const onlyForYou = d.forYouOnly && !moves
+  const forYou = view.needsYou.map(n => find(n.seq)).filter((m): m is Msg => m !== null && forMe(m))
+  const seqs = new Set(heard.map(h => h.seq))
+  const all = onlyForYou
+    ? forYou
+    : [...timelineOf(heard).map(h => find(h.seq) ?? h), ...forYou.filter(m => !seqs.has(m.seq))].sort((a, b) => b.seq - a.seq)
+  const shown = all.slice(0, d.shown).reverse()
+  const earlier = all.length - shown.length
+  return {
+    room,
+    toRooms: moves ? action('to-house', 'Back to Rooms', '‹ Rooms', undefined, () => act.tab('rooms')) : null,
+    reconnecting: !view.connected,
+    alone: d.people.others.length === 0 && d.people.offline.length === 0,
+    onlyForYou,
+    earlier: earlier ? action('older', `Show ${earlier} earlier`, `↑ ${earlier} earlier`, undefined, act.more) : null,
+    earlierCount: earlier,
+    rows: shown.map(m => timelineRow(c, act, m)),
+    firstNew: shown.findIndex(m => c.fresh.has(m.seq)),
+    empty: onlyForYou ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.',
   }
 }
