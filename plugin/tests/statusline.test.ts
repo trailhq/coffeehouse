@@ -2337,6 +2337,7 @@ test('the reviews under way are all said, with who asked, whatever leads and how
   const both = headline({ ...room, reviews: two } as never)!
   expect(both.lead).toBe('Reviewing #241 for Karthik, assign#12 for Rushabh')
   expect(both.tail).toBe('tmux -L coffeehouse attach')
+  expect(both.tone).toBe('news')
   // In one of the person's own sessions, not tmux.
   const own = headline({ ...room, reviews: [{ pr: '#7', state: 'running', for: 'Maya', inSession: true }] } as never)!
   expect(own.lead).toBe('Reviewing #7 for Maya in one of your sessions')

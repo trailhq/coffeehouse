@@ -21,7 +21,7 @@ Coffeehouse shows one line above the prompt. In a room, something is on it only 
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
 | A teammate asked you something you haven't looked at yet (blue) | `↩ Maya asked you: "should the page stay…"` |
 | Several did | `↩ Maya, Alex +1 asked you` |
-| A review you were asked for is going on | `● Reviewing #226 for Maya in tmux · tmux -L coffeehouse attach -t …`, `● Reviewing #226 for Maya in one of your sessions`, or for several, `● Reviewing #226 for Maya, #231 for Sam · tmux -L coffeehouse attach` |
+| A review you were asked for is going on (blue) | `● Reviewing #226 for Maya in tmux · tmux -L coffeehouse attach -t …`, `● Reviewing #226 for Maya in one of your sessions`, or for several, `● Reviewing #226 for Maya, #231 for Sam · tmux -L coffeehouse attach` |
 | A review you were asked for needs you (red) | `Review of #226 waits: trust the folder in …`, `Review of #226 is ready: read it, then say post`, `Review of #226 is held: it may contain a key or password`, `Review of #226 is taking long`, `Review of #226 didn't post: …` or `didn't finish: …` |
 | Your review is on GitHub | `Posted your review of #226 on GitHub · <link>` |
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |

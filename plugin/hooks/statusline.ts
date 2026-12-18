@@ -669,7 +669,7 @@ export function headline(s: Status): Headline | undefined {
     leads = 'going'
     const only = going.length === 1 ? reviewRunLine(going[0]!)! : undefined
     const tail = only ? only.tail : going.some(r => r.tmux) ? 'tmux -L coffeehouse attach' : undefined
-    return { ...rest, lead: only ? only.lead : reviewing(going), ...(tail ? { tail } : {}), icon: '●', tone: 'quiet', notes: below('answered', 'waiting') }
+    return { ...rest, lead: only ? only.lead : reviewing(going), ...(tail ? { tail } : {}), icon: '●', tone: 'news', notes: below('answered', 'waiting') }
   }
   if (reviews.under) {
     leads = 'under'
