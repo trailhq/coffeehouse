@@ -13,9 +13,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { installedPlugins, ownSkillBases } from "./review-skill.mjs";
+import { prRef } from "./review.mjs";
+import { MAX_BYTES, ownSkillBases } from "./review-skill.mjs";
 
-// Posting anything on a pull request, or writing through GitHub's API. A
+// Posting anything on a pull request, changing it, or writing through GitHub's API. A
 // read with `gh api` stays allowed: a skill may need the pull request's
 // comments or files. Each flag that makes `gh api` write is denied after the
 // path and before it, attached value or not (`-XPOST`, `--method=POST`).
@@ -27,6 +28,9 @@ export const POST_DENY = [
   "Bash(gh pr comment:*)",
   "Bash(gh pr merge:*)",
   "Bash(gh pr close:*)",
+  "Bash(gh pr edit:*)",
+  // A pull request is an issue too: this comments on it.
+  "Bash(gh issue comment:*)",
   ...API_WRITE_FLAGS.flatMap((flag) => [`Bash(gh api ${flag}*)`, `Bash(gh api * ${flag}*)`]),
 ];
 
@@ -46,7 +50,7 @@ function frontMatter(text) {
   if (!front) return fields;
   for (const line of front[1].split(/\r?\n/)) {
     const m = line.match(/^([A-Za-z][\w-]*)[ \t]*:[ \t]*(.*)$/);
-    if (m) fields[m[1]] = m[2].trim().replace(/^(["'])(.*)\1$/, "$2");
+    if (m) fields[m[1]] = m[2].trim().replace(/^(["'])(.*)\1$/, "$2").trim();
   }
   return fields;
 }
@@ -62,31 +66,33 @@ function skillsIn(base) {
   return entries.filter((e) => e.isDirectory()).map((e) => ({ folder: e.name, file: path.join(base, "skills", e.name, "SKILL.md") }));
 }
 
-// The one review skill only a person may start (Claude can't call it, so
-// Coffeehouse types it as the session's first words), or null when there is
-// none, or more than one and nobody can say which the person meant.
+// The review skill only a person may start (Claude can't call it, so
+// Coffeehouse types it as the session's first words), when it is the only
+// review skill of the person's own or their project's. Null when there is
+// none, more than one, or one Claude can start itself, which the session
+// then picks on its own. Plugins' skills are not looked at: they rank below
+// the person's own, and a plugin's user-only skill (Coffeehouse's own
+// request-review, for one) is not a review the person chose.
 export function userOnlyReviewSkill({ configDir, projectDir }) {
-  const places = [
-    ...ownSkillBases({ configDir, projectDir }).map((base) => ({ base, prefix: "" })),
-    ...installedPlugins(configDir).map(({ plugin, root }) => ({ base: root, prefix: `${plugin}:` })),
-  ];
-  const names = new Set();
-  for (const { base, prefix } of places) {
+  const userOnly = new Set();
+  let modelInvocable = false;
+  for (const base of ownSkillBases({ configDir, projectDir })) {
     for (const { folder, file } of skillsIn(base)) {
       let text;
       try {
+        if (fs.statSync(file).size > MAX_BYTES) continue;
         text = fs.readFileSync(file, "utf8");
       } catch {
         continue;
       }
       const fields = frontMatter(text);
-      if (fields["disable-model-invocation"] !== "true") continue;
       const name = fields.name || folder;
       if (!REVIEW_WORD.test(name) && !REVIEW_WORD.test(fields.description ?? "")) continue;
-      names.add(prefix + name);
+      if ((fields["disable-model-invocation"] ?? "").toLowerCase() === "true") userOnly.add(name);
+      else modelInvocable = true;
     }
   }
-  return names.size === 1 ? [...names][0] : null;
+  return !modelInvocable && userOnly.size === 1 ? [...userOnly][0] : null;
 }
 
 // The skill typed first, as a person would: the override with its own
@@ -109,7 +115,15 @@ function quoted(request) {
     .join("\n");
 }
 
+// A link and a commit that can be pasted into a typed command line as they
+// are: one https link to a pull request, nothing after it.
+function check(pr, commit) {
+  if (typeof pr !== "string" || /\s/.test(pr) || !/^https:\/\//i.test(pr) || !/#\d+$/.test(prRef(pr))) throw new Error(`not a pull request's link: ${String(pr).slice(0, 200)}`);
+  if (typeof commit !== "string" || !/^[0-9a-f]{7,40}$/i.test(commit)) throw new Error(`not a commit: ${String(commit).slice(0, 80)}`);
+}
+
 export function reviewPrompt({ pr, commit, request, resultFile, previous = null, override = null, typed = null }) {
+  check(pr, commit);
   const lines = [];
   const skillTyped = Boolean(override || typed);
   if (skillTyped) lines.push(typedLine({ pr, commit, override, typed }), "");
@@ -135,7 +149,7 @@ export function reviewPrompt({ pr, commit, request, resultFile, previous = null,
   );
   if (previous?.url) {
     lines.push(
-      `- This was reviewed before, at commit ${String(previous.commit ?? "").slice(0, 7)}: ${previous.url}. If the skill can review only what changed since then, do that.`,
+      `- This was reviewed before${previous.commit ? `, at commit ${String(previous.commit).slice(0, 7)}` : ""}: ${previous.url}. If the skill can review only what changed since then, do that.`,
     );
   }
   lines.push(

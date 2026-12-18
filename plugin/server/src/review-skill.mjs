@@ -21,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const MAX_BYTES = 400_000;
+export const MAX_BYTES = 400_000;
 // How far below a review copy's top a skill of the same name is looked for.
 const COPY_DEPTH = 4;
 const SKIP = new Set(["node_modules", ".git", "dist", "build", "vendor"]);
@@ -49,28 +49,20 @@ export function skillFileProblem(text) {
 // the older single-file command.
 const inFolder = (base, name) => [path.join(base, "skills", name, "SKILL.md"), path.join(base, "commands", `${name}.md`)];
 
-// Every installed copy of every plugin, as the agent's own record lists
-// them: { plugin, root }, the plugin's name without its marketplace.
-export function installedPlugins(configDir) {
+// Every installed copy of a plugin, as the agent's own record lists them.
+function pluginRoots(configDir, plugin) {
   let record;
   try {
     record = JSON.parse(fs.readFileSync(path.join(configDir, "plugins", "installed_plugins.json"), "utf8"));
   } catch {
     return [];
   }
-  const found = [];
+  const roots = [];
   for (const [key, installs] of Object.entries(record?.plugins ?? {})) {
-    const plugin = key.split("@")[0];
-    for (const one of Array.isArray(installs) ? installs : []) if (typeof one?.installPath === "string") found.push({ plugin, root: one.installPath });
+    if (key !== plugin && !key.startsWith(`${plugin}@`)) continue;
+    for (const one of Array.isArray(installs) ? installs : []) if (typeof one?.installPath === "string") roots.push(one.installPath);
   }
-  return found;
-}
-
-// Every installed copy of one plugin.
-export function pluginRoots(configDir, plugin) {
-  return installedPlugins(configDir)
-    .filter((p) => p.plugin === plugin)
-    .map((p) => p.root);
+  return roots;
 }
 
 // The folders a skill without a plugin's name is read from: the person's

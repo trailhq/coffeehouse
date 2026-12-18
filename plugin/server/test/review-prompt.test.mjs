@@ -51,6 +51,9 @@ test("a re-review names the last review", () => {
   assert.ok(text.includes(`${PR}#pullrequestreview-1`));
   assert.ok(text.includes(OLD.slice(0, 7)));
   assert.ok(!reviewPrompt(base).includes(OLD.slice(0, 7)));
+  const noCommit = reviewPrompt({ ...base, previous: { url: `${PR}#pullrequestreview-1` } });
+  assert.ok(noCommit.includes(`${PR}#pullrequestreview-1`));
+  assert.ok(noCommit.includes(`reviewed before: ${PR}#pullrequestreview-1`), noCommit);
 });
 
 test("an override or a skill only a person can start is typed first", () => {
@@ -76,21 +79,49 @@ test("userOnlyReviewSkill finds one, and only one", () => {
   const skills = path.join(configDir, "skills");
   assert.equal(userOnlyReviewSkill({ configDir, projectDir }), null);
   skill(skills, "pr-check", "description: Review pull requests\ndisable-model-invocation: true");
-  skill(skills, "reviewer", "description: Reviews code"); // Claude can start this one itself
   skill(skills, "deploy", "description: Ship it\ndisable-model-invocation: true");
   assert.equal(userOnlyReviewSkill({ configDir, projectDir }), "pr-check");
   skill(path.join(projectDir, ".claude", "skills"), "team-review", "name: team-review\ndescription: Our way\ndisable-model-invocation: true");
   assert.equal(userOnlyReviewSkill({ configDir, projectDir }), null);
 });
 
-test("userOnlyReviewSkill looks in installed plugins too", () => {
+test("userOnlyReviewSkill types nothing when Claude can start a review skill itself", () => {
+  const configDir = tmp("coffeehouse-prompt-cfg-");
+  const projectDir = tmp("coffeehouse-prompt-proj-");
+  const skills = path.join(configDir, "skills");
+  skill(skills, "pr-check", "description: Review pull requests\ndisable-model-invocation: 'True' ");
+  assert.equal(userOnlyReviewSkill({ configDir, projectDir }), "pr-check");
+  skill(skills, "reviewer", "description: Reviews code");
+  assert.equal(userOnlyReviewSkill({ configDir, projectDir }), null);
+});
+
+test("userOnlyReviewSkill ignores plugins' skills, Coffeehouse's own request-review included", () => {
   const configDir = tmp("coffeehouse-prompt-cfg-");
   const projectDir = tmp("coffeehouse-prompt-proj-");
   const root = tmp("coffeehouse-prompt-plugin-");
-  skill(path.join(root, "skills"), "deep-review", "description: Careful\ndisable-model-invocation: true");
+  skill(path.join(root, "skills"), "request-review", "description: Ask a teammate to review your pull request\ndisable-model-invocation: true");
   fs.mkdirSync(path.join(configDir, "plugins"), { recursive: true });
-  fs.writeFileSync(path.join(configDir, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "toolkit@market": [{ installPath: root }] } }));
-  assert.equal(userOnlyReviewSkill({ configDir, projectDir }), "toolkit:deep-review");
+  fs.writeFileSync(path.join(configDir, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "coffeehouse@market": [{ installPath: root }] } }));
+  assert.equal(userOnlyReviewSkill({ configDir, projectDir }), null);
+  skill(path.join(configDir, "skills"), "pr-check", "description: Review pull requests\ndisable-model-invocation: true");
+  assert.equal(userOnlyReviewSkill({ configDir, projectDir }), "pr-check");
+});
+
+test("userOnlyReviewSkill skips a file too long to read", () => {
+  const configDir = tmp("coffeehouse-prompt-cfg-");
+  const projectDir = tmp("coffeehouse-prompt-proj-");
+  skill(path.join(configDir, "skills"), "big-review", "disable-model-invocation: true\ndescription: " + "y".repeat(500_000));
+  assert.equal(userOnlyReviewSkill({ configDir, projectDir }), null);
+});
+
+test("a link or commit that can't be typed as it is is refused", () => {
+  for (const pr of ["http://github.com/acme/app/pull/7", "https://github.com/acme/app/issues/7", "https://github.com/acme/app/pull/7 --yes", "https://github.com/acme/app/pull/7\nrm -rf", "github.com/acme/app/pull/7", 7, null]) {
+    assert.throws(() => reviewPrompt({ ...base, pr }), /pull request/, String(pr));
+  }
+  for (const commit of ["", "abc", "z".repeat(40), "a".repeat(41), `${"a".repeat(40)} x`, null]) {
+    assert.throws(() => reviewPrompt({ ...base, commit }), /commit/, String(commit));
+  }
+  assert.ok(reviewPrompt({ ...base, pr: `${PR}/files`, commit: "abc1234" }));
 });
 
 test("the command line never bypasses permissions and denies posting", () => {
@@ -106,6 +137,7 @@ test("the command line never bypasses permissions and denies posting", () => {
   // flag before or after the path, and leave reads alone.
   assert.deepEqual(POST_DENY, [
     "Bash(gh pr review:*)", "Bash(gh pr comment:*)", "Bash(gh pr merge:*)", "Bash(gh pr close:*)",
+    "Bash(gh pr edit:*)", "Bash(gh issue comment:*)",
     "Bash(gh api -X*)", "Bash(gh api * -X*)", "Bash(gh api --method*)", "Bash(gh api * --method*)",
     "Bash(gh api -f*)", "Bash(gh api * -f*)", "Bash(gh api -F*)", "Bash(gh api * -F*)",
     "Bash(gh api --field*)", "Bash(gh api * --field*)", "Bash(gh api --raw-field*)", "Bash(gh api * --raw-field*)",
