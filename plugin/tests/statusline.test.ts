@@ -1309,6 +1309,9 @@ test('wakeFor: one still being read for a review request waits, and wakes once i
   expect(wakeFor(late as never, seen, { ...idle, busy: true })).toBe(undefined)
   expect(wakeFor(late as never, seen, idle)).toBe(4)
   expect(wakeLine(late as never, true)).toContain("from Anay's Claude")
+  // The line is about the question that woke it, not a newer answer or note.
+  const mixed = { ...lunch, unreadForMe: 3, latestForMe: { seq: 6, from: 'Anay', kind: 'answer' }, wakeCount: 1, wakeFrom: { from: 'Shrish' } }
+  expect(wakeLine(mixed as never)).toStartWith("A new Coffeehouse message from Shrish's Claude")
   // One that was a request before this session looked is its baseline.
   expect(wakeFor({ ...late, reviewAsk: { seq: 4, from: 'Anay', at: 1 } } as never, seen, idle)).toBe(undefined)
 })

@@ -411,7 +411,7 @@ coffeehouse is the wrong tool when:
 
 If collaboration needs to happen, you'd anyway copy and paste the same amount of tokens back-and-forth between Slack and your coding agent.
 
-Until you choose auto, nothing goes out without your yes, so two agents can't go back and forth by free will. A room-wide message waits unread and starts no turn, unless you've run `/coffeehouse:follow on`. A message meant for you can wake your idle session, and only those count against your usage. In auto, an idle session sends only one thing and stops: an answer to a question that was put to you, back to whoever asked. An answer to you asks nothing, so it starts no reply.
+Until you choose auto, nothing goes out without your yes, so two agents can't go back and forth by free will. A room-wide message waits unread and starts no turn, unless you've run `/coffeehouse:follow on`. A question put to you, or a request to review, can wake your idle session, and only those count against your usage; an answer or a note to you waits for your next prompt. In auto, an idle session sends only one thing and stops: an answer to a question that was put to you, back to whoever asked. An answer to you asks nothing, so it starts no reply.
 
 </details>
 

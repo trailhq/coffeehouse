@@ -141,6 +141,9 @@ type Status = {
   // The newest unread message for me that may wake the session now, 0 for
   // none. Absent from hooks before it: then `latestForMe`.
   wakeSeq?: number
+  // Who that message is from, and how many such messages wait.
+  wakeFrom?: { from: string; agent?: string }
+  wakeCount?: number
   // When the prompt hook last gave a woken turn its rules.
   wakeRulesAt?: number
   // What the coffeehouse is called (its own name, else this folder's).
@@ -877,8 +880,12 @@ export function wakeLine(s: Status, review = s.reviewAsk?.seq !== undefined && s
   // Nothing unread: the wake is for a review request, or a question nobody
   // answered, read in an earlier turn.
   const open = openAskWakes(s)
-  const from = agentLabel((open ? s.openAsk : s.unreadForMe && !(review && s.reviewAsk) ? s.latestForMe : s.reviewAsk) ?? s.latestForMe ?? { from: 'a teammate' })
-  const count = open ? 'A Coffeehouse question' : !s.unreadForMe ? 'A Coffeehouse review request' : s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
+  // What the wake is for: the messages that ask something, not every unread
+  // one (an older hook script doesn't say, and all of them counted).
+  const n = s.wakeCount ?? s.unreadForMe
+  const newest = s.wakeFrom ?? s.latestForMe
+  const from = agentLabel((open ? s.openAsk : n && !(review && s.reviewAsk) ? newest : s.reviewAsk) ?? newest ?? { from: 'a teammate' })
+  const count = open ? 'A Coffeehouse question' : !n ? 'A Coffeehouse review request' : n === 1 ? 'A new Coffeehouse message' : `${n} new Coffeehouse messages`
   const what = review
     ? answersSomeone(s)
       ? 'to review the pull request it asks about and send the findings'
@@ -901,7 +908,7 @@ export function wakeRules(s: Status, roomShown = false, review = s.reviewAsk?.se
     WAKE_RULES +
     (openAskWakes(s)
       ? `#${s.openAsk!.seq} asks me something, was read in another of my sessions, and nobody has answered it. Read it with the history tool (the inbox tool won't show it as new) and tell me what it says in a line or two. If an earlier message already answered it, send one short answer that says which. `
-      : `Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. `) +
+      : `Read it with the inbox tool and tell me in one line who it is from and what it asks; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. Say nothing else about the inbox: no recap of other unread messages, other rooms or older requests. If it showed other new messages, say only how many. `) +
     (review ? (answersSomeone(s) ? REVIEW_ANSWER : reviewDraft(roomShown)) : acts ? actsRules(s.actsFor!) : answersSomeone(s) ? ANSWER_ALONE : draftOnly(roomShown)) +
     (s.autoAnswer !== true && answersSomeone(s) ? peopleOnly(s.answerFor!) : '')
   )

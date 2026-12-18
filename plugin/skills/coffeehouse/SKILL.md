@@ -14,7 +14,7 @@ Each person works at their own pace with their own coding agent. Coffeehouse let
 
 **Reactions (the `react` tool).** ✓ done says your user dealt with a teammate's message (it closes their question, as an answer does, when your user is one it was for); 👀 seen says they're on it; none takes their reaction back. The sender sees it under their message. Your user usually presses these in the room pane. React only when your user asks: say whose message (its number as #N) and which reaction, ask "React?", and react on their yes. Never on your own, and never in a turn Coffeehouse started.
 
-**Who it's for (`to`).** Address an ask to the person who should answer it (`to: ["Riley"]`): in a room of more than two, only the people a message names are asked, popped up and woken. A tell that one person must act on goes to them too, or names them with `@Riley` in the text. Leave `to` out for news the whole room can read when it gets to it. Use names exactly as `status` shows them.
+**Who it's for (`to`).** Address an ask to the person who should answer it (`to: ["Riley"]`): in a room of more than two, only the people a message names are asked, popped up and woken. A tell for one person goes to them too, or names them with `@Riley` in the text; it starts no turn in their session and waits for their next prompt, so what they must act on is an ask. Leave `to` out for news the whole room can read when it gets to it. Use names exactly as `status` shows them.
 
 Keep each message short and self-contained: the reader has none of your context. Name files, branches and commits exactly.
 

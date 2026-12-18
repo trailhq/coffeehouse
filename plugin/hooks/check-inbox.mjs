@@ -80,7 +80,7 @@ import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.m
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
-import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsMayReply, shownInTurn, shownToActs, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsMayReply, shownInTurn, shownToActs, actsForNames, actsInSession, logActed, logActedTool } from "../server/src/people.mjs";
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
@@ -903,14 +903,16 @@ if (event === "session") {
   // Only the user's own sends carry their name: the relay ties a name to its
   // member secret and the client checks the sealed sender. The note is quoted.
   if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer ${hint(FEATURES, "back", "to mark them back (the away tool, with away: false)")}.`);
-  if (unread.length || forYou.length) {
+  // A turn Coffeehouse started is for the message it was started for: the
+  // rest is said at the person's next prompt.
+  if ((unread.length || forYou.length) && !isShortWake(input.prompt)) {
     lines.push(`${summary} ${forYou.length ? "Tell your user about the ones addressed to them in a line, and read" : "Read"} them with the inbox tool if they could bear on this request; otherwise mention them in a line.`);
     if (forYou.length) noteTold(forYou.at(-1).seq);
   }
   if (typeof input.prompt === "string" && !isShortWake(input.prompt) && asksLater(input.prompt) && modeOf(settings(homeDir())) !== "manual") {
     lines.push(`coffeehouse: if your user is asking for a message to a teammate to go out later, once something is ready, call the send_later tool now (who, and the pull request or topic), so it can go then without asking again.`);
   }
-  const elsewhereHouses = otherHousesLine();
+  const elsewhereHouses = isShortWake(input.prompt) ? "" : otherHousesLine();
   if (elsewhereHouses) lines.push(elsewhereHouses);
   if (lines.length) {
     emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
@@ -1668,6 +1670,11 @@ function printStatus() {
   const mine = settings(homeDir());
   const leftOpen = asksToAnswer(store, mine).filter((m) => Date.now() - (m.ts ?? 0) > LEFT_OPEN_MS).at(-1);
   const work = workNow();
+  // What may wake the session now: what asks the person something. In a
+  // coffeehouse agent's session, also any message from the people tools may
+  // run for: their note ("I need Vercel access") is answered too.
+  const marked = actsInSession(homeDir()) ? shownToActs(mine, store, forMe) : [];
+  const wakes = [...new Map([...notInBackground(store.wakeable()), ...marked].map((m) => [m.seq, m])).values()].sort((a, b) => a.seq - b.seq);
   emit({
     inRoom: true,
     // Whether a turn started for a message may answer it here, and how the
@@ -1808,7 +1815,10 @@ function printStatus() {
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
     // The newest message for me that may wake the session now: not one still
     // being read for a review request (see wakeable in store.mjs). 0: none.
-    wakeSeq: notInBackground(store.wakeable()).at(-1)?.seq ?? 0,
+    wakeSeq: wakes.at(-1)?.seq ?? 0,
+    // Who it is from and how many such wait, for the wake's one line.
+    wakeCount: wakes.length,
+    ...(wakes.length && { wakeFrom: { from: plain(wakes.at(-1).from), agent: agentName(wakes.at(-1).client) } }),
     ...reviewsNow(),
     toAnswer: pending.toAnswer.length,
     // How many of those need me, set-aside ones left out: `questions`
