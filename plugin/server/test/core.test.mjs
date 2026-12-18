@@ -915,6 +915,22 @@ test("the pane reads the folder the session's hooks recorded, the one the server
   assert.match(names(pane({ CLAUDE_PID: "" })), /Aarsh/);
 });
 
+test("the pane's own steps (started, note-offer, work) never move the session back to the folder it started in", () => {
+  const home = tmpHome();
+  const started = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-started-"));
+  const moved = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-moved-"));
+  for (const dir of [started, moved]) new Store(home, dir).saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const pid = String(process.pid);
+  bindSession(home, pid, moved);
+  for (const args of [["started", "main", "5", "review"], ["note-offer", "design"], ["work"]]) {
+    execFileSync(process.execPath, [HOOK, ...args], {
+      input: "",
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: started, CLAUDE_PID: pid, CLAUDE_PLUGIN_DATA: "" },
+    });
+    assert.equal(boundProjectDir(home, pid), moved, `${args[0]} kept the session where it is`);
+  }
+});
+
 test("the status the headline reads names people and quotes them, and carries no unseen list", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));

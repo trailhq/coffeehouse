@@ -163,7 +163,7 @@ const NEWCOMER_MS = 10 * 60 * 1000;
 let emitted = false;
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
 let otherHousesRead = null;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
