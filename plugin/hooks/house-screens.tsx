@@ -24,6 +24,7 @@ import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from '.
 import { pressedKey as rekeyed, pressing } from './pressed'
 import { inviteCode } from './room'
 import type { HowToUse, InRoom, People, Route, Screen, Seat } from './house-scene'
+import type { Abilities } from './surface'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
@@ -108,18 +109,9 @@ export type Actions = {
 }
 
 export type HouseData = {
-  graphic: boolean
-  // The desktop app, whose chats a claude:// link opens.
-  linkable: boolean
-  // In a terminal, whether the pane holds the keyboard ('in') or the prompt
-  // does ('out'), for the hint at the foot; null elsewhere.
-  keys?: 'in' | 'out' | null
-  // The pane's body as the surface gave it: cells across, the rows it may
-  // take, and where it sits (beside the transcript, or above the prompt).
-  // Absent where nothing measured.
-  columns?: number
-  rows?: number
-  placement?: string
+  // What the surface can do (surface.ts): pictures, hover, a claude:// link,
+  // its size, and where the keyboard is.
+  can: Abilities
   nav: Screen[]
   view: InRoom
   heard: Heard[]
@@ -163,13 +155,6 @@ export type HouseData = {
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
-// A terminal pane narrower than this many cells keeps a row's words to who
-// wrote to whom, and puts its actions under it: beside a docked transcript
-// at 110 columns it has about 48.
-export const NARROW_COLUMNS = 56
-// One with fewer body rows than this is short: an 80x30 window leaves an
-// inline pane seven. The header takes one line there, not three.
-export const SHORT_ROWS = 14
 // Greys that read on a light pane and a dark one alike.
 const CARD = 'rgba(128,128,128,0.10)'
 const CHIP = 'rgba(128,128,128,0.20)'
@@ -335,12 +320,14 @@ type Msg = Heard & { needs?: NeedsYou }
 
 export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const { Box, Text, Button, Markdown, Input, Svg } = el
-  const { graphic, view, heard, people, me } = d
-  const Pic = graphic && Svg ? Svg : null
-  // The terminal's own sizes (NARROW_COLUMNS, SHORT_ROWS); desktop lays out
-  // by its own measure.
-  const narrow = !graphic && d.columns !== undefined && d.columns < NARROW_COLUMNS
-  const short = !graphic && d.rows !== undefined && d.rows < SHORT_ROWS
+  const { can, view, heard, people, me } = d
+  // The screens below still draw both looks in one place; the ones split
+  // into a model and a renderer per look (house-model.ts) don't read this.
+  const graphic = can.kind === 'app'
+  const Pic = can.pictures && Svg ? Svg : null
+  // The terminal's own sizes (surface.ts's NARROW_COLUMNS, SHORT_ROWS);
+  // an app lays out by its own measure.
+  const { narrow, short } = can
   const screen = d.nav[d.nav.length - 1] ?? HOME
   const under = d.nav[d.nav.length - 2] ?? HOME
   const room = view.room ?? 'main'
@@ -1044,7 +1031,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const working = a.state === 'working'
     const waits = a.state === 'input'
     const doing = waits ? 'Needs input' : a.state === 'prompt' ? 'In your prompt, not sent yet' : (working ? `${WORKING[a.what ?? ''] ?? 'Working on it'}` : `${FINISHED[a.what ?? ''] ?? 'Worked on it'}`).replace(/^./, c => c.toUpperCase())
-    const open = a.chat && d.linkable ? () => act.openChat(a.chat!) : null
+    const open = a.chat && can.linksOpen ? () => act.openChat(a.chat!) : null
     // One press for the whole card, which lightens under the pointer.
     const card = (
       <Box key={`${k}-card`} flexDirection="row" alignItems="flex-start" gap={1} {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.10)', borderStyle: 'single' as const, borderColor: 'rgba(128,128,128,0.0)', paddingX: 1, paddingY: 'xs' as const, ...(open ? { hover: { backgroundColor: 'rgba(128,128,128,0.16)', scope: `${k}-h` } } : {}) } : {})}>
@@ -2415,8 +2402,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // from the prompt to the line above it, then here, then back to the prompt.
   // It sits right under the foot, with no gap of its own, as a pane above
   // the prompt may have ten rows in all.
-  const keysHint = d.keys
-    ? small('keys-hint', d.keys === 'in' ? 'Tab moves · Esc goes back · ctrl+x tab: to the prompt' : 'Keyboard: ctrl+x tab, twice from the prompt')
+  const keysHint = can.keys
+    ? small('keys-hint', can.keys === 'in' ? 'Tab moves · Esc goes back · ctrl+x tab: to the prompt' : 'Keyboard: ctrl+x tab, twice from the prompt')
     : null
   const footKeys = keysHint && foot ? (
     <Box key="foot-keys" flexDirection="column" flexShrink={0}>

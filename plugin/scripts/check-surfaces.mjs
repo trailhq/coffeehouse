@@ -6,7 +6,13 @@
 //   claude:// links only the desktop app can open
 //   hover     bars shown only under the pointer (hover={{ display ... }}, onHover)
 //   surface   direct checks of which surface it is (.surface, surface ===,
-//             surfaces(), CLAUDE_CODE_ENTRYPOINT)
+//             surfaces(), CLAUDE_CODE_ENTRYPOINT), and of which look the
+//             abilities say to draw (kind === 'terminal' or 'app')
+//
+// hooks/surface.ts is where a surface's name becomes what it can do
+// (pictures, hover, links, size), so its own surface checks are the allowed
+// ones and aren't counted. Anywhere else a renderer reads those abilities;
+// one that still asks which surface, or which look, counts.
 //
 // and fails when a file's count goes above scripts/surface-baseline.json, or
 // a file not in it starts using one. Why: an action that is drawn only where
@@ -34,8 +40,12 @@ export const KINDS = {
   Svg: /\bSvg\b/g,
   'claude://': /claude:\/\//g,
   hover: /\bonHover\b|\bhover=\{\{\s*display\s*:/g,
-  surface: /\.surface\b|\bsurface\s*[!=]==|[!=]==\s*surface\b|\bsurfaces\(\)|CLAUDE_CODE_ENTRYPOINT/g,
+  surface: /\.surface\b|\bsurface\s*[!=]==|[!=]==\s*surface\b|\bsurfaces\(\)|CLAUDE_CODE_ENTRYPOINT|\bkind\s*[!=]==\s*'(?:terminal|app)'/g,
 }
+
+// The one file whose surface checks are allowed: it turns them, and whether
+// the elements hold an Svg, into abilities.
+export const ALLOWED = { 'surface.ts': ['surface', 'Svg'] }
 
 // Comments say why; they draw nothing, so they don't count. Whole-line //
 // comments and /* */ blocks (JSX's {/* */} too) are dropped; a // after code
@@ -60,11 +70,13 @@ export function count(dir = HOOKS) {
   for (const file of files(dir).sort()) {
     const text = stripComments(fs.readFileSync(file, 'utf8'))
     const counts = {}
+    const name = path.relative(dir, file).split(path.sep).join('/')
     for (const [kind, re] of Object.entries(KINDS)) {
+      if (dir === HOOKS && ALLOWED[name]?.includes(kind)) continue
       const n = (text.match(re) ?? []).length
       if (n) counts[kind] = n
     }
-    if (Object.keys(counts).length) out[path.relative(dir, file).split(path.sep).join('/')] = counts
+    if (Object.keys(counts).length) out[name] = counts
   }
   return out
 }
