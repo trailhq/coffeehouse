@@ -6,9 +6,13 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { cleanUpRuns, failRun, headsFor, needsHead, reviewKey, runFor, runs, runsByRequest, runsToStart, sessionName, updateRun } from "../src/review-runs.mjs";
+import { decrypt } from "../src/crypto.mjs";
+import { RelayConnection } from "../src/relay-client.mjs";
+import { announceBody, announceId, announceRuns } from "../src/review-announce.mjs";
+import { clearAnswered } from "../src/inbox.mjs";
+import { cleanUpRuns, failRun, headsFor, needsHead, reviewKey, runFor, runs, runsByRequest, reviewLines, runsToStart, sessionName, updateRun } from "../src/review-runs.mjs";
 import { reviewAsksWaiting } from "../src/review.mjs";
-import { claimMemberWake, memberWakeFired, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
+import { claimMemberWake, houseKey, memberWakeFired, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
 import { COMMIT, COMMIT_B, fakeGh, fakeTmux, pr, request, setup, takeReview, takeReviews, tmp } from "./review-fakes.mjs";
 
 const dead = () => spawnSync(process.execPath, ["-e", ""]).pid;
@@ -319,4 +323,160 @@ test("a request a session already woke for is left to it", () => {
   assert.equal(runsToStart(store), false);
   assert.equal(takeReview(store), null);
   assert.deepEqual(runs(home), []);
+});
+
+// --- The room's one line (src/review-announce.mjs) ---
+
+// A connection that records what it is asked to send and answers with a
+// number, as the relay does once the message is stored.
+const fakeConn = (store, { seq = 50, roomsSupported = false } = {}) => {
+  const sends = [];
+  return { store, room: store.room(), roomsSupported, sends, send: async (msg) => (sends.push(msg), seq + sends.length) };
+};
+const postedRun = (home, store, extra = {}) => {
+  request(store, 1, 7);
+  const run = takeReview(store);
+  return updateRun(home, run.key, { state: "posted", posted: { commit: COMMIT, reviewId: 9, url: "https://github.com/acme/app/pull/7#pullrequestreview-9" }, stateAt: Date.now(), ...extra });
+};
+
+test("a posted run is announced once, even from two servers", async () => {
+  const a = setup();
+  const b = setup({ home: a.home });
+  const run = postedRun(a.home, a.store);
+  const one = fakeConn(a.store);
+  const two = fakeConn(b.store);
+  await Promise.all([announceRuns(one), announceRuns(two)]);
+  assert.equal(one.sends.length, 1);
+  assert.equal(two.sends.length, 1);
+  assert.equal(one.sends[0].id, two.sends[0].id, "the relay keeps one message per id");
+  assert.match(one.sends[0].id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.deepEqual(one.sends[0], {
+    kind: "answer",
+    reply_to: 1,
+    to: ["Anay"],
+    review: { pr: pr(7), commit: COMMIT, kind: "posted" },
+    body: "Review of #7 posted on GitHub: https://github.com/acme/app/pull/7#pullrequestreview-9",
+    sentBy: "automatic",
+    room: null,
+    id: one.sends[0].id,
+  });
+  assert.equal(runFor(a.home, run.key).announced, true);
+  // Counted among what was answered for the person.
+  assert.deepEqual(a.store.readJson("answered.json", []).map((x) => x.replyTo), [1]);
+  await announceRuns(one);
+  assert.equal(one.sends.length, 1, "never again once announced");
+});
+
+test("a request answered from the key gets its own line", async () => {
+  const { home, store } = setup();
+  const run = postedRun(home, store, { alsoAnswers: [{ room: "r1", rid: null, seq: 3 }] });
+  request(store, 3, 7);
+  const conn = fakeConn(store);
+  await announceRuns(conn);
+  assert.deepEqual(conn.sends.map((m) => m.reply_to), [1, 3]);
+  assert.notEqual(conn.sends[0].id, conn.sends[1].id);
+  assert.deepEqual(runFor(home, run.key).alsoAnswers, [{ room: "r1", rid: null, seq: 3, announced: true }]);
+});
+
+test("a request in a room inside the coffeehouse is answered there, once the relay keeps rooms", async () => {
+  const { home, store } = setup();
+  const rid = "c".repeat(22);
+  store.writeJson("rooms.json", { supported: true, list: [{ id: rid, name: "pricing", visibility: "open", joined: true, members: ["Sam"] }] });
+  const run = postedRun(home, store, { alsoAnswers: [{ room: "r1", rid, seq: 1 }] });
+  request(store.inner(rid), 1, 7);
+  const before = fakeConn(store);
+  await announceRuns(before);
+  assert.deepEqual(before.sends.map((m) => m.room), [null], "not before the relay says it keeps rooms");
+  const conn = fakeConn(store, { roomsSupported: true });
+  await announceRuns(conn);
+  assert.equal(conn.sends.length, 1);
+  assert.equal(conn.sends[0].room, rid);
+  assert.equal(conn.sends[0].reply_to, 1);
+  assert.notEqual(conn.sends[0].id, before.sends[0].id, "inner #1 isn't main #1");
+  assert.equal(runFor(home, run.key).alsoAnswers[0].announced, true);
+});
+
+test("only a posted run of this coffeehouse is announced, and only once the relay took it", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const conn = fakeConn(store);
+  for (const state of ["running", "drafted", "held", "failed", "stuck", "needs-trust"]) {
+    updateRun(home, run.key, { state });
+    await announceRuns(conn);
+  }
+  assert.equal(conn.sends.length, 0);
+  updateRun(home, run.key, { state: "posted", posted: { commit: COMMIT, reviewId: 9, url: "https://github.com/x" }, stateAt: Date.now() });
+  const other = setup({ home });
+  other.store.saveRoom({ ...other.store.room(), room: "r2" });
+  await announceRuns(fakeConn(other.store));
+  assert.equal(runFor(home, run.key).announced, undefined, "another coffeehouse's server doesn't announce it");
+  const offline = { ...fakeConn(store), send: async () => null };
+  await announceRuns(offline);
+  assert.equal(runFor(home, run.key).announced, undefined, "not until the relay gives it a number");
+  await announceRuns(conn);
+  assert.equal(runFor(home, run.key).announced, true);
+});
+
+test("the line says the verdict in words, never the review", () => {
+  const run = { pr: pr(226), posted: { url: "https://u" } };
+  assert.equal(announceBody(run), "Review of #226 posted on GitHub: https://u");
+  assert.equal(announceBody({ ...run, verdict: "Request changes" }), "Review of #226 posted on GitHub: https://u, and it asks for changes");
+  assert.equal(announceBody({ ...run, verdict: "changes requested" }), "Review of #226 posted on GitHub: https://u, and it asks for changes");
+  assert.equal(announceBody({ ...run, verdict: "LGTM" }), "Review of #226 posted on GitHub: https://u, and it looks good to merge");
+  assert.equal(announceBody({ ...run, verdict: "approve" }), "Review of #226 posted on GitHub: https://u, and it looks good to merge");
+  assert.equal(announceBody({ ...run, verdict: "comment" }), "Review of #226 posted on GitHub: https://u");
+  assert.equal(announceId("k", 1), announceId("k", 1));
+  assert.notEqual(announceId("k", 1), announceId("k", 2));
+});
+
+test("the relay gets the line with its own id, sealed with the posted kind, on connecting and each ping", async () => {
+  const { home, store } = setup();
+  const run = postedRun(home, store);
+  let lives = 0;
+  const conn = new RelayConnection({ store, room: store.room(), noCount: true, onLive: (c) => (lives++, announceRuns(c)) });
+  const frames = [];
+  conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
+  conn.live();
+  assert.equal(lives, 1);
+  await new Promise((r) => setTimeout(r, 20));
+  const [frame] = frames.filter((f) => f.type === "send");
+  assert.equal(frame.id, announceId(`${run.key}|r1|`, 1));
+  const sealed = await decrypt(store.room().key, frame.payload, "r1");
+  assert.equal(sealed.id, frame.id);
+  assert.deepEqual(sealed.review, { pr: pr(7), commit: COMMIT, kind: "posted" });
+  assert.equal(sealed.kind, "answer");
+  assert.equal(sealed.reply_to, 1);
+  conn.closed = true;
+  for (const w of conn.pending.values()) w.resolve(null);
+});
+
+test("the reviewer's line lists this coffeehouse's reviews of the last day, a posted one until seen", () => {
+  const { home, store } = setup();
+  const run = postedRun(home, store);
+  const now = Date.now();
+  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "posted", url: run.posted.url, tmux: run.session }]);
+  assert.deepEqual(reviewLines(home, "r2", now), [], "another coffeehouse's");
+  assert.deepEqual(reviewLines(home, "r1", now + 25 * 60 * 60 * 1000), [], "a day old");
+  clearAnswered(store);
+  assert.deepEqual(reviewLines(home, "r1", now), [], "seen");
+  updateRun(home, run.key, { state: "failed", why: "gh said no", kept: run.resultFile, stateAt: now });
+  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "failed", why: "gh said no", tmux: run.session, kept: run.resultFile }]);
+  updateRun(home, run.key, { state: "outdated" });
+  assert.deepEqual(reviewLines(home, "r1", now), []);
+});
+
+test("the line goes only to someone the person answers without them", async () => {
+  const { home, store } = setup();
+  const run = postedRun(home, store);
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Bob", kind: "ask", body: "Please review 7", to: ["Sam"], review: { pr: pr(7), commit: COMMIT, kind: "request" } });
+  updateRun(home, run.key, { alsoAnswers: [{ room: "r1", rid: null, seq: 3 }] });
+  updateSettings(home, { mode: "manual", modeAt: 2, autoAnswer: false, answerFor: [{ name: "Anay", house: houseKey(store.room()) }] });
+  const conn = fakeConn(store);
+  await announceRuns(conn);
+  assert.deepEqual(conn.sends.map((m) => m.to), [["Anay"]], "not Bob, whom the person didn't name");
+  assert.equal(runFor(home, run.key).alsoAnswers[0].announced, undefined);
+  updateSettings(home, { answerFor: [] });
+  await announceRuns(conn);
+  assert.equal(conn.sends.length, 1, "in manual, nobody");
 });

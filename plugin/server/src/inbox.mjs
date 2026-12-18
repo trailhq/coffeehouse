@@ -4,6 +4,7 @@
 // local store, so the hooks can import it without the bundled server.
 
 import { heldReviews, prName } from "./review.mjs";
+import { markPostedSeen } from "./review-runs.mjs";
 import { PENDING_MS, isPlainName, oneLine } from "./store.mjs";
 
 // Who else is in the room, split by whether they are really there. `active`
@@ -123,6 +124,8 @@ export function noteAnswered(store, replyTo, now = Date.now()) {
 // The person has seen them: they sent a prompt in that session, or opened the inbox.
 export function clearAnswered(store) {
   if (store.readJson(ANSWERED_FILE, []).length) store.writeJson(ANSWERED_FILE, []);
+  const room = store.room();
+  if (room) markPostedSeen(store.home, room.room);
 }
 
 // The answers sent for me that I haven't seen: each with the question it

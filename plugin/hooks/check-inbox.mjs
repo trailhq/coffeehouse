@@ -86,7 +86,7 @@ import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { backgroundReviews, claudeHere, reviewsToStart } from "../server/src/background.mjs";
-import { cleanUpRuns, headsFor, runsByRequest, runsToStart, takeReviews } from "../server/src/review-runs.mjs";
+import { cleanUpRuns, headsFor, reviewLines, runsByRequest, runsToStart, takeReviews } from "../server/src/review-runs.mjs";
 import { runReview, runnerEnv } from "../server/src/review-runner.mjs";
 import { tmuxAvailable } from "../server/src/tmux.mjs";
 import { heldReviews, insideDir, prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
@@ -1707,6 +1707,12 @@ function printStatus() {
     ...(actsForNames(mine, store).length && { actsFor: actsForNames(mine, store) }),
     ...(actsFor(mine, store, { home: homeDir(), since: wakeSince() }) && { acts: true }),
     mode: modeOf(mine),
+    // This person's reviews in a tmux session of their own, from the last
+    // day, in this coffeehouse: where each stands. Absent when there are none.
+    ...(() => {
+      const lines = reviewLines(homeDir(), room.room);
+      return lines.length ? { reviews: lines } : {};
+    })(),
     // In auto, the newest question put to the person that some session read
     // and left unanswered a while: it wakes an idle session once.
     openAsk: leftOpen ? { seq: leftOpen.seq, from: plain(leftOpen.from), agent: agentName(leftOpen.client) } : null,

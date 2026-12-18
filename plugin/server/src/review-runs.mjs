@@ -21,7 +21,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { answersAsker } from "./people.mjs";
-import { REVIEW_OPEN_MS, prRef, reviewAsksWaiting, reviewsRoot } from "./review.mjs";
+import { REVIEW_OPEN_MS, prRef, prShort, reviewAsksWaiting, reviewsRoot } from "./review.mjs";
 import { headOfPr } from "./review-post.mjs";
 import { REVIEW_SESSION_ENV } from "./review-session.mjs";
 import { Store, claimMemberWake, isAlive, releaseMemberWake, settings, wakeClaimRoom, withHomeLock } from "./store.mjs";
@@ -168,12 +168,13 @@ const oneLine = (why) => String(why ?? "").replace(/\s+/g, " ").trim().slice(0, 
 
 // Settles a run as failed and gives its requests back (giveBack), in one
 // change. Not a run done in one of the person's sessions (startRunFor): that
-// session has the request already.
-export function failRun(home, key, why, now = Date.now()) {
+// session has the request already. `kept`: where the review is, when it was
+// written and only posting it failed, so the person is told it isn't lost.
+export function failRun(home, key, why, now = Date.now(), { kept = null } = {}) {
   return changeRuns(home, (all) => {
     const r = all.find((x) => x.key === key);
     if (!r) return null;
-    Object.assign(r, { state: "failed", why: oneLine(why), stateAt: now });
+    Object.assign(r, { state: "failed", why: oneLine(why), stateAt: now, kept: kept ?? undefined });
     giveBack(home, r);
     return { ...r };
   });
@@ -334,6 +335,36 @@ export function previousFor(home, run) {
     .sort((a, b) => (a.stateAt ?? 0) - (b.stateAt ?? 0))
     .at(-1);
   return last ? { url: last.posted.url, commit: last.commit } : null;
+}
+
+// Where each of this coffeehouse's reviews of the last day stands, newest
+// first, for the person's line: its pull request as "#226", its state, and
+// what the line says with it (the link of a posted one, why one failed or
+// was held, the tmux session, where a review that wasn't posted is kept).
+// Not an outdated one (a newer head's run says it), a posted one the person
+// has seen (markPostedSeen), or one under way in a session of theirs (no
+// tmux: they are in it).
+export function reviewLines(home, room, now = Date.now()) {
+  return readAll(home)
+    .filter((r) => r.room === room && r.state !== "outdated" && !(r.state === "posted" && r.seen) && !(r.inSession && LIVE.has(r.state)) && now - (r.stateAt ?? r.at ?? 0) <= DAY_MS)
+    .sort((a, b) => (b.stateAt ?? 0) - (a.stateAt ?? 0))
+    .map((r) => ({
+      pr: prShort(r.pr),
+      state: r.state,
+      ...(r.state === "posted" && r.posted?.url && { url: r.posted.url }),
+      ...((r.state === "failed" || r.state === "held") && r.why && { why: r.why }),
+      ...(!r.inSession && r.session && { tmux: r.session }),
+      ...(r.state === "failed" && r.kept && { kept: r.kept }),
+    }));
+}
+
+// The person has seen what was answered for them (clearAnswered): the line
+// stops saying their reviews in this coffeehouse were posted.
+export function markPostedSeen(home, room) {
+  if (!readAll(home).some((r) => r.room === room && r.state === "posted" && !r.seen)) return;
+  changeRuns(home, (all) => {
+    for (const r of all) if (r.room === room && r.state === "posted") r.seen = true;
+  });
 }
 
 // This room's runs, by the number of the request each answers (its own, and

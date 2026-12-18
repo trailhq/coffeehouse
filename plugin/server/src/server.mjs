@@ -34,6 +34,7 @@ import { NAMED_AT_ONCE, whereOf, addPerson, answersSomeone, describePeople, name
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { backgroundReviews, noteReviewerSent, reviewerHeld } from "./background.mjs";
+import { announceRuns } from "./review-announce.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, keepReady, samePr, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { headOfPr, postReview, reviewRecord } from "./review-post.mjs";
 import { askedReviewCache, askedReviewFor, ownPr } from "./asked-review.mjs";
@@ -201,6 +202,9 @@ function connect(room) {
     noCount: countsOff(),
     install: installFor(room.relayUrl),
     askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+    // A review posted on GitHub gets its line in the room from whichever of
+    // the person's servers is connected there (review-announce.mjs).
+    onLive: (c) => announceRuns(c),
   });
   connection.connect();
   // Once in, list the room under this folder's repo, if this member should.
@@ -547,6 +551,9 @@ function openHouse(h, counted) {
     // This connection may be the first to store a message its folder's own
     // sessions then read, so it decides this as theirs would.
     askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+    // A review posted on GitHub gets its line in the room from whichever of
+    // the person's servers is connected there (review-announce.mjs).
+    onLive: (c) => announceRuns(c),
   });
   conn.connect();
   const open = { key: h.key, name: h.name, folder: h.folder, store: h.store, conn, counted };

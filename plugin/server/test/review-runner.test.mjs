@@ -23,6 +23,7 @@ test("a run posts its result once and closes the session", async () => {
   const done = await runReview(home, run.key, deps(tmux, gh));
   assert.equal(done.state, "posted");
   assert.deepEqual(done.posted, { commit: COMMIT, reviewId: 99, url: posted(7).html_url });
+  assert.equal(done.verdict, "looks good", "kept for the room's one line");
   assert.equal(gh.posts.length, 1);
   assert.equal(gh.posts[0].event, "COMMENT");
   assert.equal(tmux.started(), 1);
@@ -209,6 +210,7 @@ test("GitHub that can't be asked whether it was posted means nothing is posted",
   assert.equal(done.state, "failed");
   assert.match(done.why, /401/);
   assert.equal(gh.posts.length, 0);
+  assert.equal(done.kept, run.resultFile, "the review written is kept, and the person told where");
   assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), false, "handed back");
 });
 
@@ -453,6 +455,17 @@ test("check-inbox review-start takes the run and starts its runner apart; it set
   assert.equal(hook({ ...env, CLAUDE_CODE_SESSION_ATTENDED: "0" }, "review-start", "s2").started, null);
   // The background reviewer of old is never anyone now.
   assert.deepEqual(hook(env, "reviewer", "s1"), { seq: null });
+});
+
+test("check-inbox status says where each review stands, and a posted one only until seen", () => {
+  const { home, folder, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  updateRun(home, run.key, { state: "posted", posted: { commit: COMMIT, reviewId: 1, url: "https://github.com/acme/app/pull/7#r1" }, stateAt: Date.now() });
+  const env = { PATH: `${binWith({ tmux: false })}:/usr/bin:/bin`, HOME: home, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: folder };
+  assert.deepEqual(hook(env, "status").reviews, [{ pr: "#7", state: "posted", url: "https://github.com/acme/app/pull/7#r1", tmux: run.session }]);
+  hook(env, "seen");
+  assert.equal(hook(env, "status").reviews, undefined);
 });
 
 test("check-inbox review-start takes nothing without tmux", () => {

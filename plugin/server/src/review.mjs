@@ -11,6 +11,8 @@
 //             waiting    only decisions for the reviewer are left, and the
 //                        reviewer hasn't seen them yet          (an answer)
 //             decisions  the reviewer decided each one           (an answer)
+//             posted     the review is on GitHub, at the link in the
+//                        body                                     (an answer)
 //     branch  the pull request's branch, and `base` the branch it merges into
 //
 // The field is sealed with the message and is additive: a plugin from before
@@ -21,7 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { closesAsk, memberWakeFired, wakeClaimRoom } from "./store.mjs";
 
-export const REVIEW_KINDS = ["request", "findings", "fixes", "waiting", "decisions"];
+export const REVIEW_KINDS = ["request", "findings", "fixes", "waiting", "decisions", "posted"];
 // The two that ask the other side's agent to look at a commit.
 export const REVIEW_ASKS = ["request", "fixes"];
 
@@ -79,6 +81,9 @@ export const samePr = (a, b) => prKey(a) === prKey(b);
 // A pull request as `<host>/<owner>/<repo>#<n>`, lower-cased, whichever of its
 // pages the link is to (/files, /commits, a query or a fragment): what a
 // review run is keyed by. A link of another shape, lower-cased as it is.
+// "#226" for a pull request's link, as a person reads it.
+export const prShort = (pr) => `#${/\/pull\/(\d+)/.exec(String(pr ?? ""))?.[1] ?? "?"}`;
+
 export function prRef(link) {
   const s = String(link ?? "").trim();
   const m = /^https?:\/\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(s);

@@ -97,7 +97,13 @@ function beginPost(home, key, now) {
   });
 }
 
-const postedAs = (run, there) => ({ state: "posted", posted: { commit: run.commit, reviewId: there.reviewId ?? null, url: there.url } });
+// With the review's verdict, when it is known, for the room's one line
+// (review-announce.mjs): kept short, as only a few words of it are read.
+const postedAs = (run, there, result = null) => ({
+  state: "posted",
+  posted: { commit: run.commit, reviewId: there.reviewId ?? null, url: there.url },
+  ...(typeof result?.verdict === "string" && { verdict: result.verdict.slice(0, 100) }),
+});
 
 // Posts a run's finished review (its result file), once, as a comment, where
 // the person answers its asker without them; else keeps it as a draft for
@@ -115,20 +121,20 @@ export async function finishRun(home, key, { gh, now = Date.now } = {}) {
   const read = readResult(run.resultFile);
   if (!read.ok) return failRun(home, key, read.why, now());
   const { result } = read;
-  if (result.commit !== run.commit.toLowerCase()) return failRun(home, key, `the review is of commit ${result.commit.slice(0, 7)}, not ${run.commit.slice(0, 7)}`, now());
+  if (result.commit !== run.commit.toLowerCase()) return failRun(home, key, `the review is of commit ${result.commit.slice(0, 7)}, not ${run.commit.slice(0, 7)}`, now(), { kept: run.resultFile });
   const store = storeFor(home, run);
   const asked = store.messages().find((m) => m.seq === run.seq) ?? { from: run.asker };
   if (!answersAsker(settings(home), store, asked)) return settleRun(home, key, { state: "drafted", draft: run.resultFile }, now());
   const head = await headOfPr(run.pr, gh);
   if (typeof head.commit === "string" && head.commit && head.commit.toLowerCase() !== run.commit.toLowerCase()) return outdateRun(home, key, head.commit.toLowerCase(), now());
   const there = await postedAlready({ pr: run.pr, commit: run.commit, key }, gh);
-  if (there?.why) return failRun(home, key, there.why, now());
-  if (there?.url) return settleRun(home, key, postedAs(run, there), now());
+  if (there?.why) return failRun(home, key, there.why, now(), { kept: run.resultFile });
+  if (there?.url) return settleRun(home, key, postedAs(run, there, result), now());
   if (!beginPost(home, key, now())) return runFor(home, key);
   const sent = await postResult({ pr: run.pr, commit: run.commit, key, result }, gh);
-  if (sent.posted) return settleRun(home, key, postedAs(run, sent), now());
+  if (sent.posted) return settleRun(home, key, postedAs(run, sent, result), now());
   if (sent.held) return settleRun(home, key, { state: "held", why: String(sent.why) }, now());
-  return failRun(home, key, sent.why, now());
+  return failRun(home, key, sent.why, now(), { kept: run.resultFile });
 }
 
 // A session that ended with no result: if GitHub has this review anyway (it

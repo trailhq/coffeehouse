@@ -121,6 +121,11 @@ type Status = {
   reviewing?: string[]
   ready?: string[]
   reviewsToStart?: boolean
+  // This person's reviews in a tmux session of their own, from the last day
+  // (server/src/review-runs.mjs): where each stands, and the tmux session it
+  // runs in. `kept`: where a review that was written but not posted is.
+  // Absent from hooks before them.
+  reviews?: ReviewRun[]
   replies?: Quoted[]
   answeredForYou?: Quoted[]
   waitingOn?: Waiting[]
@@ -158,6 +163,37 @@ type Status = {
   // Open questions put to the whole room, not to me by name.
   roomAsks?: Quoted[]
 }
+
+export type ReviewRun = { pr: string; state: string; url?: string; why?: string; tmux?: string; kept?: string }
+
+// What the line says of a review in a tmux session of its own, by its state,
+// with the next step in the tail where it has one. Undefined for one with
+// nothing to say (waiting its turn, or replaced by a newer head).
+function reviewRunLine(r: ReviewRun): { lead: string; tail?: string } | undefined {
+  const attach = r.tmux ? `tmux -L coffeehouse attach -t ${r.tmux}` : ''
+  const tail = (t?: string) => (t ? { tail: t } : {})
+  switch (r.state) {
+    case 'running':
+      return { lead: `Reviewing ${r.pr} in tmux`, ...tail(attach) }
+    case 'needs-trust':
+      return { lead: `Review of ${r.pr} waits: trust the folder${attach ? ` in ${attach}` : ''}` }
+    case 'stuck':
+      return { lead: `Review of ${r.pr} is taking long${attach ? `: look in ${attach}` : ''}` }
+    case 'drafted':
+      return { lead: `Review of ${r.pr} is ready: say post`, ...tail(attach) }
+    case 'held':
+      return { lead: `Review of ${r.pr} is held: it may contain a key or password` }
+    case 'posted':
+      return { lead: `Posted your review of ${r.pr} on GitHub`, ...tail(r.url) }
+    case 'failed':
+      return r.kept ? { lead: `Review of ${r.pr} didn't post: ${r.why ?? 'GitHub refused it'}`, tail: r.kept } : { lead: `Review of ${r.pr} didn't finish${r.why ? `: ${r.why}` : ''}` }
+    default:
+      return undefined
+  }
+}
+// Most pressing first: what waits on the person, then what is going on.
+const REVIEW_RUNS_TO_ACT = ['needs-trust', 'held', 'drafted', 'failed', 'stuck']
+const REVIEW_RUNS_GOING = ['running', 'posted']
 
 // "Priya's Codex": a teammate and the agent that sent their message.
 function agentLabel(latest: { from: string; agent?: string }): string {
@@ -477,10 +513,18 @@ export function headline(s: Status): Headline | undefined {
   const decisions = s.decisions ?? []
   const items = decisions.reduce((n, d) => n + d.count, 0)
   const numbers = decisions.every(d => d.pr) ? [...new Set(decisions.map(d => d.pr!))] : []
+  const runs = (Array.isArray(s.reviews) ? s.reviews : []).filter(r => r && typeof r.pr === 'string' && typeof r.state === 'string')
+  const runsIn = (states: string[]) => states.flatMap(st => runs.filter(r => r.state === st)).map(r => ({ ...reviewRunLine(r)!, state: r.state }))
   const reviews = {
     decide: !items ? '' : numbers.length ? `${namesInWords(numbers)} ${numbers.length === 1 ? 'needs' : 'need'} ${items} ${items === 1 ? 'decision' : 'decisions'} from you` : `${items} ${items === 1 ? 'review decision' : 'review decisions'} for ${someNames(decisions.map(d => d.who))} ${items === 1 ? 'waits' : 'wait'} on you`,
     ready: !s.ready?.length ? '' : `${s.ready.length > 2 && s.ready.length < 6 ? s.ready.join(', ') : namesInWords(s.ready)} ${s.ready.length === 1 ? 'is' : 'are'} ready for you to approve`,
     going: !s.reviewing?.length ? '' : `Reviewing ${s.reviewing[0]} in the background${s.reviewing.length > 1 ? `, ${s.reviewing.length - 1} more after it` : ''}`,
+    // Reviews in tmux: the first that waits on the person, and the others;
+    // the first under way or just posted, and the others.
+    act: runsIn(REVIEW_RUNS_TO_ACT)[0]?.lead ?? '',
+    actMore: runsIn(REVIEW_RUNS_TO_ACT).slice(1).map(r => r.lead).join(' · '),
+    under: runsIn(REVIEW_RUNS_GOING)[0]?.lead ?? '',
+    underMore: runsIn(REVIEW_RUNS_GOING).slice(1).map(r => r.lead).join(' · '),
   }
   const reviewNote = (lead?: keyof typeof reviews) =>
     (Object.keys(reviews) as (keyof typeof reviews)[]).filter(k => k !== lead && reviews[k]).map(k => reviews[k]).join(' · ')
@@ -531,6 +575,14 @@ export function headline(s: Status): Headline | undefined {
     leads = 'ready'
     return { ...rest, lead: reviews.ready, icon: '✓', tone: 'news', notes: below('answered', 'waiting') }
   }
+  // A review in tmux that waits on the person: to trust its folder, to say
+  // post, or to look at why it stopped.
+  if (reviews.act) {
+    leads = 'act'
+    const first = runsIn(REVIEW_RUNS_TO_ACT)[0]!
+    const ready = first.state === 'drafted'
+    return { ...rest, lead: first.lead, ...(first.tail ? { tail: first.tail } : {}), icon: ready ? '✓' : '↩', tone: ready ? 'news' : 'attention', notes: below('answered', 'waiting') }
+  }
   if (replies.length) {
     const main =
       replies.length === 1
@@ -571,6 +623,12 @@ export function headline(s: Status): Headline | undefined {
   if (reviews.going) {
     leads = 'going'
     return { ...rest, lead: reviews.going, icon: '●', tone: 'quiet', notes: below('answered', 'waiting') }
+  }
+  if (reviews.under) {
+    leads = 'under'
+    const first = runsIn(REVIEW_RUNS_GOING)[0]!
+    const posted = first.state === 'posted'
+    return { ...rest, lead: first.lead, ...(first.tail ? { tail: first.tail } : {}), icon: posted ? '✓' : '●', tone: posted ? 'news' : 'quiet', notes: below('answered', 'waiting') }
   }
   if (answered.length) {
     const main =

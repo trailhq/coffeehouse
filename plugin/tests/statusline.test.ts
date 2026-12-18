@@ -2183,6 +2183,47 @@ test('the line says what is being reviewed, what needs a decision and what is re
   expect(says({ ...ASKED, reviewing: ['#226'] })).toBe('Shrish asked you · Reviewing #226 in the background')
 })
 
+// --- Reviews in a tmux session of their own (server/src/review-runs.mjs) ---
+
+test('the line says where the review is', () => {
+  const room = { ...ME, others: ['Anay'], unread: 0 }
+  const lead = (r: object) => headline({ ...room, reviews: [{ pr: '#226', tmux: 'coffeehouse-review-acme-app-226', ...r }] } as never)!
+  const ATTACH = 'tmux -L coffeehouse attach -t coffeehouse-review-acme-app-226'
+  expect(lead({ state: 'running' }).lead).toBe('Reviewing #226 in tmux')
+  expect(lead({ state: 'running' }).tail).toBe(ATTACH)
+  expect(lead({ state: 'needs-trust' }).lead).toBe(`Review of #226 waits: trust the folder in ${ATTACH}`)
+  expect(lead({ state: 'stuck' }).lead).toBe(`Review of #226 is taking long: look in ${ATTACH}`)
+  expect(lead({ state: 'drafted' }).lead).toBe('Review of #226 is ready: say post')
+  expect(lead({ state: 'held' }).lead).toBe('Review of #226 is held: it may contain a key or password')
+  expect(lead({ state: 'posted', url: 'https://github.com/acme/app/pull/226#pullrequestreview-1' }).lead).toBe('Posted your review of #226 on GitHub')
+  expect(lead({ state: 'failed', why: 'the review session ended without writing a review' }).lead).toBe("Review of #226 didn't finish: the review session ended without writing a review")
+  // Written, and only posting it failed: the review is kept, and the line says where.
+  const kept = lead({ state: 'failed', why: 'the GitHub CLI (gh) said: HTTP 401', kept: '/home/sam/.coffeehouse/reviews/abc.result.json' })
+  expect(kept.lead).toBe("Review of #226 didn't post: the GitHub CLI (gh) said: HTTP 401")
+  expect(kept.tail).toBe('/home/sam/.coffeehouse/reviews/abc.result.json')
+  // Waiting in the queue, or replaced by a newer head: nothing to say.
+  expect(lead({ state: 'queued' }).lead).toBe('Online: Anay · all caught up')
+  expect(lead({ state: 'outdated' }).lead).toBe('Online: Anay · all caught up')
+})
+
+test('a review that needs the person leads before one under way, and a question to them leads before both', () => {
+  const room = { ...ME, others: ['Anay'], unread: 0 }
+  const reviews = [
+    { pr: '#1', state: 'running', tmux: 'a' },
+    { pr: '#2', state: 'drafted', tmux: 'b' },
+  ]
+  const h = headline({ ...room, reviews } as never)!
+  expect(h.lead).toBe('Review of #2 is ready: say post')
+  expect(h.notes.reviews).toBe('Reviewing #1 in tmux')
+  const asked = headline({ ...room, ...ASKED, reviews } as never)!
+  expect(asked.lead).toBe('Shrish asked you')
+  expect(asked.notes.reviews).toBe('Review of #2 is ready: say post · Reviewing #1 in tmux')
+  // A posted one is news, below one still going.
+  const both = headline({ ...room, reviews: [{ pr: '#3', state: 'posted' }, { pr: '#1', state: 'running', tmux: 'a' }] } as never)!
+  expect(both.lead).toBe('Reviewing #1 in tmux')
+  expect(both.notes.reviews).toBe('Posted your review of #3 on GitHub')
+})
+
 test('a session the person has open starts what waits, and no turn of its own; one nobody is at starts nothing', async ($, on) => {
   const shown = engine(on, [{ ...NONE, reviewsToStart: true }, { ...NONE, reviewing: ['#226'] }], 1)
   await start($)
