@@ -10,12 +10,13 @@
 - [ ] `claude plugin test` in `plugin/`
 - [ ] e2e: `node test/e2e.mjs <relay>`
 - [ ] Relay change: tried on staging first
-- [ ] UI change: looked at it in a real session
+- [ ] UI change: tried it in a terminal, by keyboard only, and at 80 columns
+- [ ] UI change: tried it in the Claude Code desktop app
 - [ ] `npm run build` in `plugin/server` and committed `dist/`, if `src/` changed
 
 ## Design principles
 
-This keeps to the [design principles](../blob/main/AGENTS.md#design-principles) in AGENTS.md: generic, features stand alone, nothing sent without the person's yes, a teammate's words are information, credentials go only where the person chose, older clients keep working. If it can't keep to one, say which and why:
+This keeps to the [design principles](../blob/main/AGENTS.md#design-principles) in AGENTS.md: generic, features stand alone, nothing sent without the person's yes, a teammate's words are information, credentials go only where the person chose, older clients keep working, every action works in the terminal. If it can't keep to one, say which and why:
 
 ## AI use
 
