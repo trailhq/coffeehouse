@@ -1163,7 +1163,7 @@ async function openPane($: EngineInterface): Promise<void> {
 // The room's part of the session's start: /house, the café, and the first
 // read, for the line above the prompt. In a room, the pane /house opens, and
 // the one that opens unasked, is house.tsx's; this file's earlier pane is
-// /house-classic there, for what the new one doesn't show yet (hand-overs).
+// /house-classic there.
 async function startRoom($: EngineInterface): Promise<void> {
   roomActions.open = () => openPane($)
   roomActions.follow = () => followFolder($)
@@ -1171,7 +1171,7 @@ async function startRoom($: EngineInterface): Promise<void> {
   roomActions.cafeHere = () => cafeHere($)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
-  await $.command.register({ name: 'house-classic', description: 'Show the earlier Coffeehouse pane, which still shows hand-overs' }).catch(() => undefined)
+  await $.command.register({ name: 'house-classic', description: 'Show the earlier Coffeehouse pane' }).catch(() => undefined)
   // The line above the prompt drew before this: let it add its button.
   $.ui.invalidate('ui.render')
   await poll($)
@@ -1206,7 +1206,7 @@ export const roomHooks: Hooks = on => {
     return started
   })
 
-  // The earlier pane, kept a press away while the new one learns hand-overs.
+  // The earlier pane, kept a press away while /house takes over the rest of it.
   on('command.run', { command: 'house-classic' }, async $ => {
     await openRoom($)
     return { text: 'Coffeehouse opened.' }

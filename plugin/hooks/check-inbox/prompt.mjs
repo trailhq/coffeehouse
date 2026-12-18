@@ -167,7 +167,7 @@ export function promptNotes() {
       now.offer = offer.at;
       lines.push(
         `coffeehouse: ${q(offer.from)} offers your user this coffeehouse: they'd control its invite and who's in it. Tell them in one line. ` +
-          "Only they decide: they can press Accept or Decline in the Coffeehouse pane (/house-classic), or tell you, and the hand_over_answer tool then asks them before it answers.",
+          "Only they decide: they can press Accept or Decline in the Coffeehouse pane (/house), or tell you, and the hand_over_answer tool then asks them before it answers.",
       );
     }
     const declined = hs.handOverDeclined;
