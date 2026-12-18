@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, looksSecret, saidInstead, sentByPerson } from './one-yes'
+import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, looksSecret, saidInstead, sentByPerson, askedToPost } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -184,7 +184,7 @@ function reviewRunLine(r: ReviewRun): { lead: string; tail?: string } | undefine
     case 'stuck':
       return { lead: `Review of ${r.pr} is taking long${attach ? `: look in ${attach}` : ''}` }
     case 'drafted':
-      return { lead: `Review of ${r.pr} is ready: say post`, ...tail(attach) }
+      return { lead: `Review of ${r.pr} is ready: read it, then say post`, ...tail(attach || r.kept) }
     case 'held':
       return { lead: `Review of ${r.pr} is held: it may contain a key or password` }
     case 'posting':
@@ -1675,6 +1675,10 @@ export const headlineHooks: Hooks = on => {
     if (!unattended.now && REVIEW_TOOL.test(e.tool) && (e as { action?: unknown }).action === 'post') {
       if (!sentByPerson(e.agentId)) {
         return { deny: "coffeehouse: not posted. This turn wasn't started by your user typing, so nobody said post. Tell them the review is ready, and post it once they say so." }
+      }
+      // Their own words, not a teammate's message read in the turn.
+      if (!askedToPost(e.agentId)) {
+        return { deny: "coffeehouse: not posted. Your user hasn't said to post it in their own words in this turn. Show them the review's text, ask whether to post it, and post only once they say post." }
       }
       return next(e)
     }

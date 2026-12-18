@@ -485,13 +485,17 @@ test("the line goes only to someone the person answers without them", async () =
   assert.equal(conn.sends.length, 1, "in manual, nobody");
 });
 
-test("a review the person said to post gets its line, whoever asked", async () => {
+test("a review the person said to post gets its line to the request it answered, and no later asker", async () => {
   const { home, store } = setup();
   const run = postedRun(home, store, { personPosted: true });
+  // Bob asked for the same review later: the person's post wasn't a yes to him.
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Bob", kind: "ask", body: "Please review 7", to: ["Sam"], review: { pr: pr(7), commit: COMMIT, kind: "request" } });
+  updateRun(home, run.key, { alsoAnswers: [{ room: "r1", rid: null, seq: 3 }] });
   updateSettings(home, { mode: "manual", modeAt: 2, autoAnswer: false });
   const conn = fakeConn(store);
   await announceRuns(conn);
-  assert.deepEqual(conn.sends.map((m) => m.to), [["Anay"]]);
+  assert.deepEqual(conn.sends.map((m) => m.to), [["Anay"]], "the request it was the review of, not Bob's");
+  assert.equal(runFor(home, run.key).alsoAnswers[0].announced, undefined);
   updateRun(home, run.key, { personPosted: undefined, announced: undefined });
   const other = fakeConn(store);
   await announceRuns(other);

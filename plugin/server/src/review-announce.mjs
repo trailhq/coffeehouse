@@ -101,8 +101,10 @@ export async function announceRuns(conn, { now = Date.now() } = {}) {
     // request answered from a run (alsoAnswers) may be from someone else, and
     // a review GitHub already had may have been posted from another computer.
     // Or when the person said post themselves (personPosted): that yes is
-    // for the line saying so too.
-    if (!asker || !(run.personPosted || answersAsker(mine, store, asked ?? { from: asker })) || sending.has(id)) continue;
+    // for the line to whoever asked in the request it was the review of, and
+    // no one who asked for it later.
+    const said = run.personPosted && sameRequest(q, { room: run.room, rid: run.rid ?? null, seq: run.seq });
+    if (!asker || !(said || answersAsker(mine, store, asked ?? { from: asker })) || sending.has(id)) continue;
     sending.add(id);
     try {
       const line = {

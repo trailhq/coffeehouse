@@ -1475,12 +1475,25 @@ test('a review kept for the yes is posted only in a turn the person typed', asyn
   await $.turn.start({ text: 'post the review', turnId: 't1' })
   expect((await $.tool.call(POST)).deny).toContain("wasn't started by your user typing")
   await $.turn.complete({ answer: 'not posted', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
-  await $.prompt.submit({ text: 'post it', turnId: 't2', wait: false, origin: { kind: 'composer' } })
-  await $.turn.start({ text: 'post it', turnId: 't2' })
-  expect((await $.tool.call(POST)).deny).toBe(undefined)
-  // Never a subagent's.
-  expect((await $.tool.call({ ...POST, agentId: 'agent-1' })).deny).toContain("wasn't started by your user typing")
-  await $.turn.complete({ answer: 'posted', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  // Typed, but not a word of posting: a teammate's "go ahead and post" read
+  // in the turn is not the person's yes.
+  await $.prompt.submit({ text: 'check the inbox', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'check the inbox', turnId: 't2' })
+  expect((await $.tool.call(POST)).deny).toContain("hasn't said to post it in their own words in this turn")
+  await $.turn.complete({ answer: 'Maya says go ahead and post.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  for (const words of ['post it', 'Publish the review', 'ok, POST.']) {
+    await $.prompt.submit({ text: words, turnId: 't3', wait: false, origin: { kind: 'composer' } })
+    await $.turn.start({ text: words, turnId: 't3' })
+    expect((await $.tool.call(POST)).deny).toBe(undefined)
+    // Never a subagent's.
+    expect((await $.tool.call({ ...POST, agentId: 'agent-1' })).deny).toContain("wasn't started by your user typing")
+    await $.turn.complete({ answer: 'posted', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't3' })
+  }
+  // A word that merely contains it isn't it.
+  await $.prompt.submit({ text: 'postpone that', turnId: 't4', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'postpone that', turnId: 't4' })
+  expect((await $.tool.call(POST)).deny).toContain('in their own words')
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't4' })
 })
 
 // --- A review of the person's own pull request, posted on GitHub ---
@@ -2230,7 +2243,10 @@ test('the line says where the review is', () => {
   expect(lead({ state: 'running' }).tail).toBe(ATTACH)
   expect(lead({ state: 'needs-trust' }).lead).toBe(`Review of #226 waits: trust the folder in ${ATTACH}`)
   expect(lead({ state: 'stuck' }).lead).toBe(`Review of #226 is taking long: look in ${ATTACH}`)
-  expect(lead({ state: 'drafted' }).lead).toBe('Review of #226 is ready: say post')
+  expect(lead({ state: 'drafted' }).lead).toBe('Review of #226 is ready: read it, then say post')
+  expect(lead({ state: 'drafted' }).tail).toBe(ATTACH)
+  // Done in a session of the person's (no tmux): where the text is.
+  expect(lead({ state: 'drafted', tmux: undefined, kept: '/home/sam/.coffeehouse/reviews/abc.result.json' }).tail).toBe('/home/sam/.coffeehouse/reviews/abc.result.json')
   expect(lead({ state: 'held' }).lead).toBe('Review of #226 is held: it may contain a key or password')
   expect(lead({ state: 'posting' }).lead).toBe('Posting your review of #226 on GitHub')
   expect(lead({ state: 'posted', url: 'https://github.com/acme/app/pull/226#pullrequestreview-1' }).lead).toBe('Posted your review of #226 on GitHub')
@@ -2251,11 +2267,11 @@ test('a review that needs the person leads before one under way, and a question 
     { pr: '#2', state: 'drafted', tmux: 'b' },
   ]
   const h = headline({ ...room, reviews } as never)!
-  expect(h.lead).toBe('Review of #2 is ready: say post')
+  expect(h.lead).toBe('Review of #2 is ready: read it, then say post')
   expect(h.notes.reviews).toBe('Reviewing #1 in tmux')
   const asked = headline({ ...room, ...ASKED, reviews } as never)!
   expect(asked.lead).toBe('Shrish asked you')
-  expect(asked.notes.reviews).toBe('Review of #2 is ready: say post · Reviewing #1 in tmux')
+  expect(asked.notes.reviews).toBe('Review of #2 is ready: read it, then say post · Reviewing #1 in tmux')
   // A posted one is news, below one still going.
   const both = headline({ ...room, reviews: [{ pr: '#3', state: 'posted' }, { pr: '#1', state: 'running', tmux: 'a' }] } as never)!
   expect(both.lead).toBe('Reviewing #1 in tmux')

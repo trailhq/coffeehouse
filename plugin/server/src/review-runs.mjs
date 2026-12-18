@@ -342,7 +342,8 @@ export function previousFor(home, run) {
 // Where each of this coffeehouse's reviews of the last day stands, newest
 // first, for the person's line: its pull request as "#226", its state, and
 // what the line says with it (the link of a posted one, why one failed or
-// was held, the tmux session, where a review that wasn't posted is kept).
+// was held, the tmux session, where a review that wasn't posted, or waits for
+// the person's yes, is kept).
 // Not an outdated one (a newer head's run says it), a posted one the person
 // has seen (markPostedSeen), or one under way in a session of theirs (no
 // tmux: they are in it).
@@ -359,6 +360,8 @@ export function reviewLines(home, room, now = Date.now()) {
       // run's was closed.
       ...(!r.inSession && r.session && !FINISHED.has(r.state) && { tmux: r.session }),
       ...(r.state === "failed" && r.kept && { kept: r.kept }),
+      // Where a review kept for the person's yes is, for them to read first.
+      ...(r.state === "drafted" && { kept: r.draft ?? r.resultFile }),
     }));
 }
 

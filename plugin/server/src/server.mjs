@@ -2333,7 +2333,7 @@ function handedIn(run) {
   if (run?.state === "posted")
     return `Posted your review of ${pr} on GitHub as a comment, under your user's account: ${run.posted?.url}. Coffeehouse tells whoever asked in the room, in one line. Send nothing about it in the room yourself. Tell your user in one line.`;
   if (run?.state === "drafted")
-    return `Kept for your user's yes, not posted: they haven't chosen to have whoever asked answered without them. Tell them in one line that the review of ${pr} is ready, and that saying post puts it on GitHub (review, action post, with the request's number). Send nothing about it in the room.`;
+    return `Kept for your user's yes, not posted: they haven't chosen to have whoever asked answered without them. The review is in ${run.draft ?? run.resultFile}. Show your user its text first, then ask whether to post it on ${pr}: only once they say post, in their own words, call review with action post and the request's number. Send nothing about it in the room.`;
   if (run?.state === "held") return `Not posted: ${run.why ?? "it may contain a key or password"}. It waits for your user to look; the review is in ${run.resultFile}. Tell them in one line.`;
   if (run?.state === "outdated") return `Not posted: ${run.why}. Tell your user in one line; they can review the new commit.`;
   return `Not posted: ${run?.why ?? "the review couldn't be posted"}.${run?.kept ? ` The review is kept in ${run.kept}.` : ""} Tell your user in one line.`;

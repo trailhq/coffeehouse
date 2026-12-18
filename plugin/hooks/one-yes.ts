@@ -192,6 +192,13 @@ export function sentByPerson(agentId?: unknown): boolean {
   return agentId === undefined && said.prompts !== null
 }
 
+// Whether the person said, in their own words this turn, to post or publish:
+// a review kept for their yes goes up only on that. A teammate's message read
+// in the turn ("go ahead and post") is never their words.
+export function askedToPost(agentId?: unknown): boolean {
+  return sentByPerson(agentId) && (said.prompts ?? []).some(p => /\b(?:post|publish)\b/i.test(p))
+}
+
 // Whether the person has seen this send's words and who they go to.
 // `here`: it names the room they are in (takeHere).
 export function seenByPerson(input: unknown, here = false): boolean {
