@@ -184,7 +184,7 @@ test("the share's preview page shows the session, escaped, and is only the perso
   assert.ok(file.startsWith(home));
   assert.equal(fs.statSync(file).mode & 0o077, 0);
   assert.match(html, /&lt;script&gt;x&lt;\/script&gt; why\?/);
-  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /<script\b/i);
   assert.match(html, /Read\(src\/a\.js\)/);
   assert.match(html, /\+2 lines/);
   assert.match(html, /1 thing that looked like a key or password/);
