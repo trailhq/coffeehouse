@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
 import { roomView } from '../hooks/room-scene'
+import { peoplePerRow } from '../hooks/house-screens'
 import type { Status } from '../hooks/room-scene'
 import type { Heard } from '../types'
 
@@ -1021,5 +1022,64 @@ test('your own message you wait on someone for gets Nudge and Done on its hover 
   await pressKeyed(ui, 'mv-seq_190_Prats')
   expect(await ui.find({ type: 'Button', key: 'msg-bar-nudge' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'msg-bar-stop' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// The desktop app's side panel can be as narrow as 320 px, about 40 cells
+// across the pane's body, and is usually about 430 (about 50). A wide pane
+// is 64 or more.
+const SIDE = { ...STATUS, moves: MOVES, houses: WITH_HOUSES.houses } as unknown as Status
+type Found = { key?: unknown; props: Record<string, unknown>; children: unknown[] }
+const keyOf = (c: unknown) => String((c as { key?: unknown })?.key ?? (c as { props?: { key?: unknown } })?.props?.key ?? '')
+const cardsIn = (row: Found | undefined) => (row?.children ?? []).filter(c => /-cell$/.test(keyOf(c))).length
+const cardName = async (ui: { findAll: (q: { type: string }) => Promise<Found[]> }, name: string) =>
+  (await ui.findAll({ type: 'Text' })).find(t => (t as unknown as { text: string }).text === name && t.props.color === 'text')
+
+test('people fit in a row by the pane width on desktop: four when wide, three in the side panel, two at its narrowest', () => {
+  expect(peoplePerRow(undefined)).toBe(4)
+  expect(peoplePerRow(90)).toBe(4)
+  expect(peoplePerRow(64)).toBe(4)
+  expect(peoplePerRow(50)).toBe(3)
+  expect(peoplePerRow(46)).toBe(3)
+  expect(peoplePerRow(42)).toBe(2)
+  expect(peoplePerRow(30)).toBe(2)
+})
+
+test('in a narrow desktop pane the top row wraps instead of drawing Visit over the name, Settings shows once, and names keep their letters', async ($, on) => {
+  await house($, on, 'desktop', true, SIDE)
+  for (const [columns, perRow] of [[40, 2], [50, 3], [90, 4]] as const) {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: columns }, surface: 'desktop' })
+    // Visit and Invite go to a line of their own when the name and they
+    // don't fit side by side.
+    expect((await ui.find({ type: 'Box', key: 'house' }))?.props.flexWrap).toBe('wrap')
+    expect(await ui.find({ type: 'Button', key: 'visit-top' })).toBeTruthy()
+    // One gear, at the end of the top row (it wraps with Visit and Invite).
+    expect((await ui.findAll({ type: 'Button' })).filter(b => /^settings(~\d+)?$/.test(String(b.key)))).toHaveLength(1)
+    await pressKeyed(ui, 'settings')
+    expect(await texts(ui)).toContain('Settings')
+    await pressKeyed(ui, 'back')
+    // You, Prats and Rushabh, then Anay offline in the last spot: as many
+    // to a row as the width holds.
+    expect(cardsIn((await ui.find({ type: 'Box', key: 'pc-grid-r0' })) as Found | undefined)).toBe(perRow)
+    // A name too long for its card takes a second line, not an ellipsis.
+    const name = await cardName(ui as never, 'Rushabh')
+    expect(name?.props.maxLines).toBe(2)
+    expect(name?.props.wrap).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('VS Code, the phones and the terminal keep their top row and grid at any width', async ($, on) => {
+  await house($, on, 'desktop', true, SIDE)
+  for (const surface of ['vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 }, surface: surface as 'desktop' })
+    expect((await ui.find({ type: 'Box', key: 'house' }))?.props.flexWrap).toBeUndefined()
+    expect(cardsIn((await ui.find({ type: 'Box', key: 'pc-grid-r0' })) as Found | undefined)).toBe(4)
+    expect((await cardName(ui as never, 'Rushabh'))?.props.wrap).toBe('truncate-end')
+    await ui.unmount()
+  }
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 }, surface: 'terminal' })
+  expect((await ui.find({ type: 'Box', key: 'house' }))?.props.flexWrap).toBeUndefined()
+  expect(await ui.find({ type: 'Box', key: 'pc-grid' })).toBeFalsy()
   await ui.unmount()
 })

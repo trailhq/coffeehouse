@@ -772,6 +772,8 @@ export const houseHooks: Hooks = on => {
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
         cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
+        desktop: e.surface === 'desktop',
+        columns: e.props.bodyColumns,
       },
       {
         go: s => void goTo($, s),
