@@ -637,7 +637,7 @@ test("the inbox says where each request's run stands, and lists none that has on
     const first = (await s.call("inbox", {})).text;
     assert.match(first, /Coffeehouse reviewed #3 already: nothing to do for it\./);
     assert.match(first, /The review for #1 is written and kept for your user: it waits for them to read it \(\/kept\/draft-12\.md\) and say post\./);
-    assert.match(first, /The review for #2 is held, not posted: it may contain a key or password\. It waits for your user to look \(.*\.result\.json\)\./);
+    assert.match(first, /The review for #2 is held, not posted: it may contain a key or password\. It waits for your user to look \(.*\/result\.json\)\./);
     assert.doesNotMatch(first, /#1(, #\d)* already|#2(, #\d)* already/, "a drafted or held one isn't done");
     const again = (await s.call("inbox", {})).text;
     assert.match(again, /Review requests not yet reviewed \(1\)[\s\S]*Please review PR 15/);
@@ -669,6 +669,63 @@ test("a checkout of a pull request reviewed before at another commit names that 
     } finally {
       await t.client.close();
     }
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("without tmux, a review the pull request moved past is listed again and reviewed at the new head", async () => {
+  const room = reviewRoom();
+  const gh = fakeGhBin({ head: room.commit });
+  const s = await withGh(room, gh, "auto");
+  const moved = "c".repeat(40);
+  try {
+    // The head moves after the review was written, before it is posted.
+    const state = path.join(gh.bin, "state.json");
+    fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, "utf8")), head: moved }));
+    const first = await s.review({ action: "submit", seq: 1, body: "Fine.", verdict: "looks good" });
+    assert.equal(first.isError, false, first.text);
+    assert.match(first.text, /^Not posted: the pull request moved on to commit ccccccc before the review was posted\. A session of your user's is woken to review the new commit/);
+    assert.equal(gh.posts().length, 0);
+    // Listed to review here, never as under way in a session of its own.
+    await s.call("inbox", {});
+    const listed = (await s.call("inbox", {})).text;
+    assert.match(listed, /Review requests not yet reviewed \(1\)/);
+    assert.doesNotMatch(listed, /in a session of its own/);
+    assert.deepEqual(reviewAsksWaiting(room.store).map((m) => m.seq), [1], "a session wakes for it again");
+    const again = await s.review({ action: "submit", seq: 1, body: "Still fine.", verdict: "looks good" });
+    assert.match(again.text, /^Posted your review of #12/);
+    assert.equal(gh.posts().length, 1);
+    assert.equal(gh.posts()[0].commit_id, moved);
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("a review written but not posted is kept, listed as such, and posted on the person's word", async () => {
+  const room = reviewRoom();
+  const real = fakeGhBin({ head: room.commit });
+  // gh that has been signed out, until the flag file is gone.
+  const bin = tmp("coffeehouse-review-gh-out-");
+  const out = path.join(bin, "signed-out");
+  fs.writeFileSync(out, "");
+  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nif [ "$1 $2" = "api user" ] && [ -f ${JSON.stringify(out)} ]; then echo "To get started with GitHub CLI, please run: gh auth login" >&2; exit 1; fi\nexec ${JSON.stringify(path.join(real.bin, "gh"))} "$@"\n`, { mode: 0o755 });
+  const s = await withGh(room, { ...real, bin }, "auto");
+  try {
+    const first = await s.review({ action: "submit", seq: 1, body: "Fine.", verdict: "looks good" });
+    assert.match(first.text, /^Not posted: .*The review is kept in .*your user can say post/s);
+    const run = runsByRequest(room.store).get(1);
+    assert.equal(run.state, "failed");
+    assert.ok(run.kept);
+    await s.call("inbox", {});
+    const listed = (await s.call("inbox", {})).text;
+    assert.match(listed, /The review for #1 is written but wasn't posted/);
+    assert.doesNotMatch(listed, /Review requests not yet reviewed/);
+    fs.rmSync(out);
+    const posted = await s.review({ action: "post", seq: 1 });
+    assert.equal(posted.isError, false, posted.text);
+    assert.match(posted.text, /^Posted your review of #12/);
+    assert.equal(real.posts().length, 1);
   } finally {
     await s.client.close();
   }

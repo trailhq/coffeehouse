@@ -4,13 +4,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { decrypt } from "../src/crypto.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { announceBody, announceId, announceRuns } from "../src/review-announce.mjs";
 import { clearAnswered } from "../src/inbox.mjs";
-import { cleanUpRuns, failRun, headsFor, needsHead, reviewKey, runFor, runs, runsByRequest, reviewLines, runsToStart, sessionName, updateRun } from "../src/review-runs.mjs";
+import { cleanUpRuns, failRun, headsFor, needsHead, outdateRun, reviewKey, runFor, runs, runsByRequest, reviewLines, runsToStart, sessionName, updateRun } from "../src/review-runs.mjs";
 import { reviewAsksWaiting } from "../src/review.mjs";
 import { claimMemberWake, houseKey, memberWakeFired, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
 import { COMMIT, COMMIT_B, fakeGh, fakeTmux, pr, request, setup, takeReview, takeReviews, tmp } from "./review-fakes.mjs";
@@ -554,4 +555,50 @@ test("a verdict that says it doesn't approve is not read as approving", () => {
   for (const verdict of ["can't approve", "not approved", "doesn't look good", "not lgtm", "Cannot approve yet", "no changes requested", "doesn't request changes"]) assert.equal(announceBody({ ...run, verdict }), plain, verdict);
   assert.equal(announceBody({ ...run, verdict: "Approve, no changes requested" }), `${plain}, and the review says it looks good`);
   assert.equal(announceBody({ ...run, verdict: "Not approved: requested changes" }), `${plain}, and it asks for changes`);
+});
+
+test("reviews waiting for the person don't hold the places of others", () => {
+  const { home, store } = setup();
+  for (const n of [1, 2, 3, 4]) request(store, n, n);
+  const a = takeReview(store);
+  const b = takeReview(store);
+  assert.equal(takeReview(store), null, "two at once");
+  updateRun(home, a.key, { state: "needs-trust" });
+  updateRun(home, b.key, { state: "stuck" });
+  const c = takeReview(store);
+  assert.ok(c, "a third starts");
+  const d = takeReview(store);
+  assert.ok(d, "and a fourth");
+  assert.equal(takeReview(store), null);
+  // Each keeps its own pull request's turn.
+  request(store, 5, 1, { review: { pr: pr(1), commit: COMMIT_B, kind: "request" } });
+  updateRun(home, c.key, { state: "posted" });
+  assert.equal(takeReview(store), null, "#1 waits for its first review");
+});
+
+test("a runner recorded before the computer last started counts as gone, even if its number is in use", () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const beforeBoot = Date.now() - os.uptime() * 1000 - 60_000;
+  // A live process with that number now: this one.
+  updateRun(home, run.key, { runner: process.pid, runnerAt: beforeBoot, takenAt: beforeBoot, launched: true });
+  assert.deepEqual(takeReviews(store).orphans.map((r) => r.key), [run.key]);
+  updateRun(home, run.key, { runner: process.pid, runnerAt: Date.now(), takenAt: beforeBoot });
+  assert.deepEqual(takeReviews(store, Date.now() + 2 * 60_000).orphans, [], "one recorded since is left to it");
+});
+
+test("a queued review whose request was closed meanwhile is dropped, not started", () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const a = takeReview(store);
+  outdateRun(home, a.key, COMMIT_B);
+  // The person answered the request (said no) before the new head's review started.
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", kind: "chat", body: "Not reviewing this one, sorry", reply_to: 1 });
+  assert.equal(takeReview(store), null);
+  const next = runFor(home, reviewKey(pr(7), COMMIT_B));
+  assert.equal(next.state, "failed");
+  assert.equal(next.closed, true);
+  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), true, "nothing given back");
+  assert.deepEqual(reviewLines(home, "r1"), [], "and no line");
 });

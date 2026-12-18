@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { disarmCopy, finishRun, runReview, runnerEnv, startRunFor } from "../src/review-runner.mjs";
-import { STUCK_MS, failRun, reviewKey, runFor, runs, sessionHome, sessionName, updateRun } from "../src/review-runs.mjs";
+import { STUCK_MS, TRUST_WAIT_MS, failRun, givenBackAt, movedTo, reviewKey, reviewLines, runFor, runs, runsByRequest, runsToStart, sessionHome, sessionName, updateRun } from "../src/review-runs.mjs";
 import { claimMemberWake, memberWakeFired, updateSettings, wakeClaimRoom } from "../src/store.mjs";
 import { COMMIT, COMMIT_B, LOGIN, deps, fakeGh, fakeTmux, posted, pr, request, review, setup, takeReview, takeReviews, tmp, writeResult } from "./review-fakes.mjs";
 
@@ -34,7 +34,11 @@ test("a run posts its result once and closes the session", async () => {
   const [start] = newSessions(tmux);
   assert.ok(start.includes(`COFFEEHOUSE_REVIEW_SESSION=${run.sessionId}`));
   assert.ok(start.includes(`COFFEEHOUSE_HOME=${sessionHome(home, run)}`));
-  assert.deepEqual(fs.readdirSync(sessionHome(home, run)), [], "empty");
+  // The review is written in that folder, which the session is given as a
+  // working folder of its own, and it holds nothing else.
+  assert.equal(path.dirname(run.resultFile), sessionHome(home, run));
+  assert.deepEqual(start.filter((a, i) => start[i - 1] === "--add-dir"), [sessionHome(home, run)]);
+  assert.deepEqual(fs.readdirSync(sessionHome(home, run)), ["result.json"], "nothing but the review");
   assert.ok(start.at(-1).includes(run.resultFile));
   assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), true, "the claim is kept");
 });
@@ -104,7 +108,7 @@ test("an orphaned run whose session is gone is handed back only if GitHub has no
     const tmux = fakeTmux();
     // A session by its name that isn't its own doesn't count.
     tmux.add(run.session, "another-home's-id");
-    const gh = fakeGh({ reviews: ours ? [{ id: 6, state: "COMMENTED", user: { login: "someone" }, commit_id: COMMIT, body: `x\n\n<!-- coffeehouse-review ${run.key} -->`, html_url: "https://github.com/acme/app/pull/7#r6" }] : [] });
+    const gh = fakeGh({ reviews: ours ? [{ id: 6, state: "COMMENTED", user: { login: LOGIN }, commit_id: "c".repeat(40), body: `x\n\n<!-- coffeehouse-review ${run.key} -->`, html_url: "https://github.com/acme/app/pull/7#r6" }] : [] });
     const done = await runReview(home, run.key, deps(tmux, gh));
     assert.equal(tmux.started(), 0, "never restarted");
     assert.deepEqual(tmux.killed(), [], "another's session is never closed");
@@ -211,7 +215,7 @@ test("GitHub that can't be asked whether it was posted means nothing is posted",
   assert.match(done.why, /401/);
   assert.equal(gh.posts.length, 0);
   assert.equal(done.kept, run.resultFile, "the review written is kept, and the person told where");
-  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), false, "handed back");
+  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), true, "not handed back to be reviewed again");
 });
 
 test("two callers finishing one run post it once", async () => {
@@ -550,13 +554,14 @@ test("a run whose commit another home already posted settles from GitHub, with n
   const { home, store } = setup();
   request(store, 1, 7);
   const run = takeReview(store);
-  // Put off earlier for that home's review; its time is up.
+  // Put off earlier for that home's review (the same person, so the same
+  // login on GitHub); its time is up.
   updateRun(home, run.key, { state: "queued", runner: null, notBefore: Date.now() - 1 });
   const again = takeReview(store);
   assert.equal(again.key, run.key);
   const tmux = fakeTmux();
   let checkedOut = false;
-  const gh = fakeGh({ reviews: [{ id: 8, state: "COMMENTED", user: { login: "sam-elsewhere" }, commit_id: COMMIT, body: `x\n\n<!-- coffeehouse-review ${run.key} -->`, html_url: "https://github.com/acme/app/pull/7#r8" }] });
+  const gh = fakeGh({ reviews: [{ id: 8, state: "COMMENTED", user: { login: LOGIN }, commit_id: COMMIT, body: `x\n\n<!-- coffeehouse-review ${run.key} -->`, html_url: "https://github.com/acme/app/pull/7#r8" }] });
   const done = await runReview(home, run.key, deps(tmux, gh, { checkout: async () => ((checkedOut = true), { dir: tmp("coffeehouse-runs-copy-") }) }));
   assert.equal(done.state, "posted");
   assert.deepEqual(done.posted, { commit: COMMIT, reviewId: 8, url: "https://github.com/acme/app/pull/7#r8" });
@@ -614,4 +619,92 @@ test("a request a failed run gave back comes up for a wake as late as the failur
   assert.equal(ask.at, failed.stateAt, "its wake is as late as the failure, though the request is older");
   assert.equal(hook(env, "wake", "1", "rules", "--features=commands,wake").claimed, true);
   assert.equal(hook(env, "status").reviewAsk, null, "claimed: it doesn't wake again");
+});
+
+test("a review done in a session of the person's that a newer head outdated goes back to their sessions at that head", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  // No tmux: a session of the person's woke for it and reviewed it.
+  claimMemberWake(home, wakeClaimRoom(store), 1);
+  const run = startRunFor(store, 1, COMMIT);
+  writeResult(run);
+  const done = await finishRun(home, run.key, { gh: fakeGh({ head: COMMIT_B }).runner });
+  assert.equal(done.state, "outdated");
+  const next = runFor(home, reviewKey(pr(7), COMMIT_B));
+  assert.equal(next.state, "queued");
+  assert.equal(next.inSession, true, "the sessions' to do, as the first was");
+  // No runner takes it, and nobody is asked to start one.
+  assert.equal(takeReviews(store).start, null);
+  assert.equal(runsToStart(store), false);
+  // Listed as a request to review, never as one under way elsewhere, and a
+  // session wakes for it again.
+  assert.equal(runsByRequest(store).has(1), false);
+  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), false);
+  assert.equal(givenBackAt(store, 1), done.stateAt);
+  assert.deepEqual(reviewLines(home, "r1"), [], "they are in it: no line");
+  // That session reviews it at the new head, and only there.
+  assert.equal(movedTo(store, 1), COMMIT_B);
+  const again = startRunFor(store, 1, COMMIT_B);
+  assert.equal(again.key, next.key);
+  assert.equal(again.state, "running");
+  assert.equal(again.inSession, true);
+  assert.equal(movedTo(store, 1), null);
+  writeResult(again);
+  assert.equal((await finishRun(home, again.key, { gh: fakeGh({ head: COMMIT_B }).runner })).state, "posted");
+});
+
+test("a review written but not posted is kept, not reviewed again, and posted on the person's word", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const tmux = fakeTmux((name, polls) => polls === 1 && writeResult(run));
+  // gh can't say who is signed in: nothing can be posted.
+  const signedOut = async (cmd, args) => (args[0] === "api" && args[1] === "user" ? { code: 1, stdout: "", stderr: "gh: To get started with GitHub CLI, please run: gh auth login" } : fakeGh().runner(cmd, args));
+  const done = await runReview(home, run.key, deps(tmux, { runner: signedOut }));
+  assert.equal(done.state, "failed");
+  assert.equal(done.kept, run.resultFile);
+  assert.ok(!done.handedBack);
+  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), true, "no session wakes to review it again");
+  takeReviews(store);
+  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), true, "nor later");
+  assert.equal(runsToStart(store), false);
+  assert.equal(runsByRequest(store).get(1)?.key, run.key, "still the run's");
+  assert.equal(reviewLines(home, "r1")[0].kept, run.resultFile, "the line says where it is");
+  // Without the person's word it stays as it is; with it, it is posted.
+  const gh = fakeGh();
+  assert.equal((await finishRun(home, run.key, { gh: gh.runner })).state, "failed");
+  assert.equal(gh.posts.length, 0);
+  const posted = await finishRun(home, run.key, { gh: gh.runner, personSaid: true });
+  assert.equal(posted.state, "posted");
+  assert.equal(gh.posts.length, 1);
+});
+
+test("a review asking to trust its folder for 15 minutes is closed and given back, saying why", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  let clock = Date.now();
+  const tmux = fakeTmux((name, polls, s) => {
+    s.pane = "Do you trust this folder?\n❯ 1. Yes, proceed";
+    if (polls === 3) clock += TRUST_WAIT_MS + 1;
+  });
+  const done = await runReview(home, run.key, deps(tmux, fakeGh(), { now: () => clock }));
+  assert.equal(done.state, "failed");
+  assert.match(done.why, /trust/);
+  assert.equal(done.handedBack, true);
+  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), false, "a session wakes for it");
+  assert.deepEqual(tmux.killed(), [run.session]);
+  for (const t of tmux.kills()) assert.match(t, /^\$\d+$/);
+  assert.match(reviewLines(home, "r1")[0].why, /trust/);
+});
+
+test("a session's screen is read by its id, not its name", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const tmux = fakeTmux((name, polls) => polls === 2 && writeResult(run));
+  await runReview(home, run.key, deps(tmux, fakeGh()));
+  const reads = tmux.calls.filter((c) => c[0] === "capture-pane");
+  assert.ok(reads.length > 0);
+  for (const c of reads) assert.match(c[c.indexOf("-t") + 1], /^\$\d+$/);
 });

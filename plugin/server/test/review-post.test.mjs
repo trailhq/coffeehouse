@@ -38,8 +38,19 @@ test("a review already on GitHub at this commit, or carrying the marker, is not 
   const pages = fakeGh((args) => (args[1] === "user" ? ok("sam\n") : ok(JSON.stringify([[{ user: { login: "kim" }, commit_id: "c".repeat(40), body: "" }], [{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/p2", id: 22, state: "COMMENTED", body: "" }]]))));
   assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, pages.runner), { url: "https://x/p2", reviewId: 22 });
 
-  const other = reviews([{ user: { login: "kim" }, commit_id: "b".repeat(40), html_url: "https://x/2", id: 12, state: "COMMENTED", body: `hi\n\n${marker}` }]);
-  assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, other.runner), { url: "https://x/2", reviewId: 12 });
+  // The marker on a review by the person's own login (posted from another of
+  // their computers) counts, whatever commit GitHub filed it under.
+  const second = reviews([{ user: { login: "sam" }, commit_id: "b".repeat(40), html_url: "https://x/2", id: 12, state: "COMMENTED", body: `hi\n\n${marker}` }]);
+  assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, second.runner), { url: "https://x/2", reviewId: 12 });
+
+  // The marker on anyone else's review doesn't: the key is easy to guess, and
+  // the pull request's author could post it to stop the review.
+  const forged = reviews([{ user: { login: "kim" }, commit_id: COMMIT, html_url: "https://x/f", id: 13, state: "COMMENTED", body: `hi\n\n${marker}` }]);
+  assert.equal(await postedAlready({ pr: PR, commit: COMMIT, key }, forged.runner), null);
+
+  // Nor does anything when the person's login can't be read.
+  const nobody = fakeGh((args) => (args[1] === "user" ? ok("\n") : ok(JSON.stringify([[{ user: { login: "" }, commit_id: COMMIT, html_url: "https://x/n", body: marker }]]))));
+  assert.equal(await postedAlready({ pr: PR, commit: COMMIT, key }, nobody.runner), null);
 
   const none = reviews([{ user: { login: "sam" }, commit_id: "b".repeat(40), html_url: "https://x/3", body: "older" }]);
   assert.equal(await postedAlready({ pr: PR, commit: COMMIT, key }, none.runner), null);

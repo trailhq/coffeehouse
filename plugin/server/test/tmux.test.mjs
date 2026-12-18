@@ -17,7 +17,7 @@ test("every call goes to Coffeehouse's own tmux server", () => {
   tmuxAvailable(runner);
   startSession({ name: "n", cwd: "/w", argv: ["x"], env: {} }, runner);
   sessionWith("n", "X", runner);
-  paneText("n", runner);
+  paneText("$1", runner);
   killSessionById("$1", runner);
   listSessions(runner);
   assert.equal(calls.length, 6);
@@ -40,18 +40,22 @@ test("a duplicate session is 'exists', any other failure is an error", () => {
   assert.deepEqual(startSession({ name: "n", cwd: "/w", argv: ["x"] }, bad.runner), { error: "no server" });
 });
 
-test("paneText reads the pane by its exact name", () => {
+test("paneText reads the pane by tmux's id for the session, and nothing else", () => {
   const ok = recorder(() => ({ code: 0, stdout: "hello\n", stderr: "" }));
-  assert.equal(paneText("n", ok.runner), "hello\n");
-  assert.deepEqual(ok.calls[0], ["tmux", "-L", "coffeehouse", "capture-pane", "-p", "-t", "=n:"]);
-  assert.equal(paneText("n", recorder(() => ({ code: 1, stdout: "x", stderr: "" })).runner), "");
+  assert.equal(paneText("$4", ok.runner), "hello\n");
+  assert.deepEqual(ok.calls[0], ["tmux", "-L", "coffeehouse", "capture-pane", "-p", "-t", "$4"]);
+  assert.equal(paneText("$4", recorder(() => ({ code: 1, stdout: "x", stderr: "" })).runner), "");
+  // A name, which another home's session could hold, is never read.
+  const none = recorder(() => ({ code: 0, stdout: "theirs\n", stderr: "" }));
+  assert.equal(paneText("coffeehouse-review-acme-app-7", none.runner), "");
+  assert.equal(none.calls.length, 0);
 });
 
 test("a runner that throws is a failure, not a crash", () => {
   const boom = () => { throw new Error("spawn"); };
   assert.equal(tmuxAvailable(boom), false);
   assert.equal(sessionWith("n", "X", boom), null);
-  assert.equal(paneText("n", boom), "");
+  assert.equal(paneText("$1", boom), "");
   assert.deepEqual(startSession({ name: "n", cwd: "/w", argv: ["x"] }, boom), { error: "spawn" });
 });
 
@@ -101,15 +105,16 @@ test("real tmux: a name is never taken for another that starts with it", { skip:
     assert.equal(sleeper("review-x-10"), "started");
     assert.equal(alive("review-x-1"), false);
     assert.equal(sessionWith("review-x-1", "X", real), null);
-    assert.equal(paneText("review-x-1", real), "");
+    assert.equal(sessionWith("review-x-1", "X", real), null);
     assert.equal(sleeper("review-x-1"), "started");
     const one = sessionWith("review-x-1", "X", real);
     assert.notEqual(one.sid, sessionWith("review-x-10", "X", real).sid);
     killSessionById(one.sid, real);
     assert.equal(alive("review-x-1"), false);
     assert.equal(alive("review-x-10"), true);
-    for (let i = 0; i < 20 && !paneText("review-x-10", real).includes("pane-of-review-x-10"); i++) spawnSync("sleep", ["0.1"]);
-    assert.match(paneText("review-x-10", real), /pane-of-review-x-10/);
+    const ten = sessionWith("review-x-10", "X", real).sid;
+    for (let i = 0; i < 20 && !paneText(ten, real).includes("pane-of-review-x-10"); i++) spawnSync("sleep", ["0.1"]);
+    assert.match(paneText(ten, real), /pane-of-review-x-10/);
   } finally {
     spawnSync("tmux", ["-L", socket, "kill-server"]);
   }

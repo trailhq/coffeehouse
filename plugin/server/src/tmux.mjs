@@ -51,10 +51,11 @@ export function startSession({ name, cwd, argv, env = {} }, runner = defaultRunn
   return { error: r.stderr.trim() || `tmux exited ${r.code}` };
 }
 
-// Targets are exact (`=name`): tmux otherwise falls back to a prefix match, so
-// the review of #1 would find, read and kill the one of #10.
-export function paneText(name, runner = defaultRunner) {
-  const r = run(runner, [...SOCKET, "capture-pane", "-p", "-t", `=${name}:`]);
+// What the session with tmux's id `sid` shows: by id, not name, as another
+// home's session can hold the same name.
+export function paneText(sid, runner = defaultRunner) {
+  if (!SESSION_ID.test(String(sid))) return "";
+  const r = run(runner, [...SOCKET, "capture-pane", "-p", "-t", sid]);
   return r.code === 0 ? r.stdout : "";
 }
 
@@ -69,7 +70,9 @@ export function listSessions(runner = defaultRunner) {
 // value of a variable it was started with (startSession's `env`; null when
 // it has none): read through the id, so the session whose value was read is
 // the one killSessionById then closes, even if another took the name since.
-// Null when there is no such session.
+// Null when there is no such session. The name is matched exactly (`=name`):
+// tmux otherwise falls back to a prefix match, so the review of #1 would find
+// the one of #10.
 export function sessionWith(name, variable, runner = defaultRunner) {
   const d = run(runner, [...SOCKET, "display-message", "-p", "-t", `=${name}:`, "#{session_id}"]);
   // tmux prints nothing, and says it went well, for a name it doesn't have.

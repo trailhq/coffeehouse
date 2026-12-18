@@ -14,9 +14,9 @@ import { reviewAsksOpen } from "./review.mjs";
 import { checkoutReview } from "./review-copy.mjs";
 import { headOfPr, postResult, postedAlready, readResult } from "./review-post.mjs";
 import { reviewArgv, reviewPrompt, userOnlyReviewSkill } from "./review-prompt.mjs";
-import { LIVE, STUCK_MS, changeRuns, failRun, newRun, outdateRun, previousFor, reviewKey, runFor, runsSession, sessionHome, settleRun, storeFor, updateRun } from "./review-runs.mjs";
+import { LIVE, STUCK_MS, TRUST_WAIT_MS, changeRuns, failRun, newRun, outdateRun, previousFor, reviewKey, runFor, runnerAlive, runsSession, sessionHome, settleRun, stillRunning, storeFor, updateRun } from "./review-runs.mjs";
 import { REVIEW_SESSION_ENV } from "./review-session.mjs";
-import { isAlive, settings } from "./store.mjs";
+import { settings } from "./store.mjs";
 import { TRUST_QUESTION, killSessionById, paneText, sessionWith, startSession } from "./tmux.mjs";
 
 // How long a review waits when another home's review of the same pull request
@@ -130,7 +130,7 @@ export function startRunFor(store, seq, commit, now = Date.now()) {
     const take = () => Object.assign(r, { state: "running", inSession: true, stateAt: now, startedAt: r.startedAt ?? now });
     if (!r) all.push((r = { ...newRun(store, m, m.review.pr, commit, now, "running"), inSession: true, startedAt: now }));
     else if (r.state === "queued" || r.state === "failed") take();
-    else if (LIVE.has(r.state) && !r.inSession && !r.launched && !(r.runner && isAlive(r.runner))) take();
+    else if (LIVE.has(r.state) && !r.inSession && !r.launched && !runnerAlive(r, now)) take();
     return { ...r };
   });
   fs.mkdirSync(path.dirname(run.resultFile), { recursive: true, mode: 0o700 });
@@ -139,16 +139,18 @@ export function startRunFor(store, seq, commit, now = Date.now()) {
 
 // The states finishRun posts from: a review going on, a draft the person
 // said to post, a held one they looked at. `posting` only when whoever was
-// posting it died.
+// posting it died. On the person's own word also a review that was written
+// and kept when posting it failed (failRun's `kept`).
 const FINISHABLE = new Set([...LIVE, "drafted", "held"]);
+const finishable = (r, personSaid, now) => Boolean(r) && (FINISHABLE.has(r.state) || (personSaid && r.state === "failed" && Boolean(r.kept))) && !(r.state === "posting" && stillRunning(r.postingBy, r.stateAt, now));
 
 // Takes the run's post for this caller, under the lock: null when it is
 // posted, or another caller that is alive is posting it.
-function beginPost(home, key, now) {
+function beginPost(home, key, now, personSaid) {
   return changeRuns(home, (all) => {
     const r = all.find((x) => x.key === key);
     // Settled meanwhile (failed, outdated, posted): never posted from here.
-    if (!r || !FINISHABLE.has(r.state) || (r.state === "posting" && r.postingBy && isAlive(r.postingBy))) return null;
+    if (!finishable(r, personSaid, now)) return null;
     return { ...Object.assign(r, { state: "posting", postingBy: process.pid, stateAt: now }) };
   });
 }
@@ -174,10 +176,11 @@ const postedAs = (run, there, result = null, personSaid = false) => ({
 // one caller makes it; then it is posted, unless it may hold a key. `gh`
 // runs the GitHub CLI (for tests). A run in no state to post is returned
 // as it is. `personSaid`: the person said post, in a turn they typed (the
-// review tool's post): their yes, so it is posted whoever asked.
+// review tool's post): their yes, so it is posted whoever asked, and a
+// review kept after posting it failed may be posted again.
 export async function finishRun(home, key, { gh, now = Date.now, personSaid = false } = {}) {
   const run = runFor(home, key);
-  if (!run || !FINISHABLE.has(run.state) || (run.state === "posting" && run.postingBy && isAlive(run.postingBy))) return run;
+  if (!finishable(run, personSaid, now())) return run;
   const read = readResult(run.resultFile);
   if (!read.ok) return failRun(home, key, read.why, now());
   const { result } = read;
@@ -190,7 +193,7 @@ export async function finishRun(home, key, { gh, now = Date.now, personSaid = fa
   const there = await postedAlready({ pr: run.pr, commit: run.commit, key }, gh);
   if (there?.why) return failRun(home, key, there.why, now(), { kept: run.resultFile });
   if (there?.url) return settleRun(home, key, postedAs(run, there, result, personSaid), now());
-  if (!beginPost(home, key, now())) return runFor(home, key);
+  if (!beginPost(home, key, now(), personSaid)) return runFor(home, key);
   const sent = await postResult({ pr: run.pr, commit: run.commit, key, result }, gh);
   if (sent.posted) return settleRun(home, key, postedAs(run, sent, result, personSaid), now());
   if (sent.held) return settleRun(home, key, { state: "held", why: String(sent.why) }, now());
@@ -218,8 +221,8 @@ const defaultConfigDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.hom
 export async function runReview(home, key, { claude, tmux, gh, now = Date.now, pollMs = 3000, checkout = checkoutReview, roots, configDir = defaultConfigDir(), onBusy = () => {} } = {}) {
   const taken = changeRuns(home, (all) => {
     const r = all.find((x) => x.key === key);
-    if (!r || !LIVE.has(r.state) || r.inSession || (r.runner && r.runner !== process.pid && isAlive(r.runner))) return { mine: false, run: r ? { ...r } : null };
-    return { mine: true, run: { ...Object.assign(r, { runner: process.pid }) } };
+    if (!r || !LIVE.has(r.state) || r.inSession || (r.runner && r.runner !== process.pid && runnerAlive(r))) return { mine: false, run: r ? { ...r } : null };
+    return { mine: true, run: { ...Object.assign(r, { runner: process.pid, runnerAt: Date.now() }) } };
   });
   if (!taken.mine) return taken.run;
   if (!taken.run.launched) {
@@ -266,17 +269,17 @@ async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir,
     const store = storeFor(home, run);
     const { dir } = await checkout(store, { pr: run.pr, commit: run.commit }, roots ? { roots } : {});
     disarmCopy(dir);
-    fs.mkdirSync(path.dirname(run.resultFile), { recursive: true, mode: 0o700 });
-    fs.rmSync(run.resultFile, { force: true });
     const ownHome = sessionHome(home, run);
     fs.rmSync(ownHome, { recursive: true, force: true });
     fs.mkdirSync(ownHome, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.dirname(run.resultFile), { recursive: true, mode: 0o700 });
+    fs.rmSync(run.resultFile, { force: true });
     const s = settings(home);
     const override = typeof s.reviewSkill === "string" && s.reviewSkill.trim() ? s.reviewSkill : null;
-    const typed = override ? null : userOnlyReviewSkill({ configDir, projectDir: run.dir });
+    const typed = override ? null : userOnlyReviewSkill({ configDir });
     const request = store.messages().find((m) => m.seq === run.seq)?.body ?? "";
     const prompt = reviewPrompt({ pr: run.pr, commit: run.commit, request, resultFile: run.resultFile, previous: previousFor(home, run), override, typed });
-    const session = { name: run.session, cwd: dir, argv: reviewArgv({ claude, prompt }), env: { [REVIEW_SESSION_ENV]: run.sessionId, COFFEEHOUSE_HOME: ownHome } };
+    const session = { name: run.session, cwd: dir, argv: reviewArgv({ claude, prompt, resultDir: path.dirname(run.resultFile) }), env: { [REVIEW_SESSION_ENV]: run.sessionId, COFFEEHOUSE_HOME: ownHome } };
     // Under the lock, so clean-up never closes a session between the look
     // at whose it is and what is done about it.
     return changeRuns(home, (all) => {
@@ -326,7 +329,13 @@ async function watch(home, key, { tmux, now, pollMs, deps }) {
     }
     if (!alive) return endedEmpty(home, key, deps);
     const t = now();
-    const asking = TRUST_QUESTION.test(paneText(run.session, tmux));
+    // Asking to trust its folder for too long: nobody is there to answer, so
+    // the session is closed and the request given back, saying why.
+    if (run.state === "needs-trust" && t - (run.stateAt ?? t) > TRUST_WAIT_MS) {
+      killSessionById(alive, tmux);
+      return failRun(home, key, "Claude Code asked whether to trust the review's folder and nobody answered, so it was handed back", t);
+    }
+    const asking = TRUST_QUESTION.test(paneText(alive, tmux));
     if (asking && run.state !== "needs-trust") updateRun(home, key, { state: "needs-trust", stateAt: t, trustAt: run.trustAt ?? t });
     else if (!asking && run.state === "needs-trust") updateRun(home, key, { state: t - run.startedAt > STUCK_MS ? "stuck" : "running", stateAt: t });
     else if (run.state === "running" && t - (run.startedAt ?? t) > STUCK_MS) updateRun(home, key, { state: "stuck", stateAt: t });

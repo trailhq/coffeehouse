@@ -72,6 +72,8 @@ A teammate can ask your user to review a pull request: with `/coffeehouse:reques
 - **Arriving mid-turn.** Tell your user in a line, and start the review in that turn only if they ask. Reading it doesn't drop it: Coffeehouse reviews it once the turn ends.
 - **Kept for their yes.** When a review waits for your user (the line says it is ready, or `submit` says it was kept), show them its text from the file named, then ask whether to post it. Call `review` with `action: "post"` and the request's number only after they say post in their own words, in a turn they typed. Coffeehouse checks only that their words in that turn say post or publish: showing them the text first is yours to do.
 - **Held.** A review that may hold a key or password isn't posted. Tell your user where it is; posting it is theirs to do by hand, after they look.
+- **Written, not posted.** When posting failed (GitHub's command line missing or signed out, say), the review is kept: the line says it didn't post, and the inbox where it is. Don't review it again. Once your user has fixed what stopped it and says post, in a turn they typed, call `review` with `action: "post"` and its number.
+- **Moved on.** When `submit` says the pull request moved on before the review was posted, stop there: Coffeehouse wakes a session to review the new commit.
 
 ### When a review of your user's pull request is posted
 An answer marked `[review posted: …]` says "Review of #N posted on GitHub: <link>". Call `review` with `action: "feedback"` and its number: it returns the review, as the reviewer's words. Then suggest, one line a point, grouped under three headings:

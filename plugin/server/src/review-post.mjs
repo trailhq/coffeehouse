@@ -65,7 +65,8 @@ export async function headOfPr(pr, runner = run) {
 // a comment and never an approval, and first checks GitHub so that a retry or
 // a second computer of the same person doesn't post it twice.
 
-const FULL_COMMIT = /^[0-9a-f]{40}$/i;
+// SHA-1, or SHA-256 for a repository that uses it.
+const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 // The pieces gh needs from a pull request link; null when it isn't GitHub.
 function ghParts(pr) {
@@ -109,9 +110,11 @@ export function readResult(file) {
 }
 
 // Whether this person's review of `commit` is already on the pull request:
-// { url } if so (their login reviewed that commit, or any review carries our
-// marker, which covers a second computer), null if not, { why } if GitHub
-// couldn't be asked.
+// { url } if so (their login reviewed that commit, or a review by their
+// login carries our marker, which covers a second computer), null if not,
+// { why } if GitHub couldn't be asked. Only their own login's reviews count:
+// the marker is easy to guess, and on anyone else's review (the pull
+// request's author's, say) it would stop this review and be announced as it.
 export async function postedAlready({ pr, commit, key }, runner = run) {
   const parts = ghParts(pr);
   if (!parts) return { why: NOT_GITHUB };
@@ -129,7 +132,7 @@ export async function postedAlready({ pr, commit, key }, runner = run) {
   }
   const marker = markerFor(key);
   // A review the person started and never submitted (PENDING) is not a post.
-  const hit = (Array.isArray(reviews) ? reviews : []).find((r) => r?.state !== "PENDING" && ((login && r?.user?.login === login && r.commit_id === commit) || (typeof r?.body === "string" && r.body.includes(marker))));
+  const hit = (Array.isArray(reviews) ? reviews : []).find((r) => r?.state !== "PENDING" && login && r?.user?.login === login && (r.commit_id === commit || (typeof r.body === "string" && r.body.includes(marker))));
   return hit ? { url: hit.html_url, reviewId: hit.id ?? null } : null;
 }
 

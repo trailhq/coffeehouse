@@ -19,9 +19,10 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { answersAsker } from "./people.mjs";
-import { REVIEW_OPEN_MS, prRef, prShort, reviewAsksWaiting, reviewsRoot } from "./review.mjs";
+import { REVIEW_OPEN_MS, prRef, prShort, reviewAsksOpen, reviewAsksWaiting } from "./review.mjs";
 import { headOfPr } from "./review-post.mjs";
 import { REVIEW_SESSION_ENV } from "./review-session.mjs";
 import { Store, claimMemberWake, isAlive, releaseMemberWake, settings, wakeClaimRoom, withHomeLock } from "./store.mjs";
@@ -37,9 +38,13 @@ export const MAX_RUNNING = 2;
 // wasn't, and the new head was queued instead. `posting`: being posted now,
 // by one caller only.
 export const RUN_STATES = ["queued", "running", "posting", "drafted", "held", "posted", "failed", "outdated", "stuck", "needs-trust"];
-// A run whose session is (as far as is known) still there: it counts against
-// MAX_RUNNING and holds its pull request's turn.
+// A run whose session is (as far as is known) still there: it holds its pull
+// request's turn.
 export const LIVE = new Set(["running", "posting", "stuck", "needs-trust"]);
+// The live runs that count against MAX_RUNNING. Not one waiting for the
+// person (stuck, or asking to trust its folder): it keeps its pull request's
+// turn, but two of them must not hold every review up for a day.
+const HOLDS_SLOT = new Set(["running", "posting"]);
 // Done with: its session, if still there, is closed at the next clean-up.
 const FINISHED = new Set(["posted", "held", "failed", "outdated"]);
 // Waiting for the person to look: its session is left open a day.
@@ -48,6 +53,9 @@ const LOOK = new Set(["stuck", "needs-trust", "drafted"]);
 // A review with no result after this long is reported to the person, and
 // left running: "running" means its session is there, never a clock.
 export const STUCK_MS = 45 * 60 * 1000;
+// A review whose session asks to trust its folder this long is ended and its
+// request given back to the person's sessions, with a line saying why.
+export const TRUST_WAIT_MS = 15 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP_MS = 30 * DAY_MS;
 // How long a run given to a runner has to write the runner's pid down before
@@ -87,6 +95,15 @@ export function changeRuns(home, fn) {
 }
 
 export const runs = (home) => readAll(home);
+
+// Whether the process `pid`, recorded at `since`, can still be the one that
+// was recorded: alive, and recorded since the computer last started (after a
+// restart the same number is some other process).
+export const stillRunning = (pid, since, now = Date.now()) => Boolean(pid) && isAlive(pid) && now - (since ?? 0) < os.uptime() * 1000;
+
+// Whether a run's runner is still at it (stillRunning, from when it took the
+// run; an older record without that, from when the run was taken).
+export const runnerAlive = (r, now = Date.now()) => stillRunning(r.runner, r.runnerAt ?? r.takenAt ?? r.startedAt, now);
 export const runFor = (home, key) => readAll(home).find((r) => r.key === key) ?? null;
 
 // Changes the run for `key` and returns it as it now is, or null if there is none.
@@ -131,7 +148,7 @@ export function newRun(store, { seq, from, ts }, pr, commit, now, state) {
     session: sessionName(pr),
     // What its tmux session is started with, and known by.
     sessionId: randomUUID(),
-    resultFile: path.join(reviewsRoot(store), `${hashOf(key)}.result.json`),
+    resultFile: resultFileFor(store.home, key),
     at: ts ?? now,
     stateAt: now,
   };
@@ -140,6 +157,12 @@ export function newRun(store, { seq, from, ts }, pr, commit, now, state) {
 // The Coffeehouse folder a run's session is given: its own, empty, so that
 // even if the plugin did run there it would find no room.
 export const sessionHome = (home, run) => path.join(home, "review-homes", hashOf(run.key));
+
+// Where a run's session writes its review: in that same folder, which the
+// session is given as a working folder of its own (reviewArgv), so auto mode
+// lets it write there without asking, and nothing else of the person's is
+// opened to it.
+export const resultFileFor = (home, key) => path.join(sessionHome(home, { key }), "result.json");
 
 export function storeFor(home, run) {
   const store = new Store(home, run.dir);
@@ -157,9 +180,12 @@ function asksHere(store, now) {
 // Gives a failed run's requests back to the person's sessions, under the
 // runs lock and in the same change that marks it: one of their sessions then
 // wakes for each, as before reviews ran on their own. Once marked, never
-// again, so a claim a session took since is never dropped.
+// again, so a claim a session took since is never dropped. Not a run whose
+// review was written and kept (only posting it failed): reviewed again, it
+// would cost a second review and likely fail to post the same way; it stays
+// the run's, for the person to post (the review tool's post).
 function giveBack(home, r) {
-  if (r.handedBack || r.inSession) return;
+  if (r.handedBack || r.inSession || r.kept) return;
   for (const q of [r, ...(r.alsoAnswers ?? [])]) releaseMemberWake(home, claimOf(q), q.seq);
   r.handedBack = true;
 }
@@ -169,7 +195,8 @@ const oneLine = (why) => String(why ?? "").replace(/\s+/g, " ").trim().slice(0, 
 // Settles a run as failed and gives its requests back (giveBack), in one
 // change. Not a run done in one of the person's sessions (startRunFor): that
 // session has the request already. `kept`: where the review is, when it was
-// written and only posting it failed, so the person is told it isn't lost.
+// written and only posting it failed, so the person is told it isn't lost and
+// may post it; its requests then stay the run's (giveBack).
 export function failRun(home, key, why, now = Date.now(), { kept = null } = {}) {
   return changeRuns(home, (all) => {
     const r = all.find((x) => x.key === key);
@@ -184,7 +211,11 @@ export const settleRun = (home, key, patch, now = Date.now()) => updateRun(home,
 
 // The pull request moved on to `moved` before the review was posted: this run
 // is outdated, and a run for the same requests at the new head is queued,
-// holding their claims, for the next takeReview to start.
+// holding their claims, for the next takeReview to start. Unless this one
+// was done in a session of the person's (startRunFor: there is no tmux, or
+// the review needed their yes): then so is the next, which no runner takes,
+// and the request is given back to their sessions, to review at the new head
+// (movedTo): one of them wakes for it, as for a failed run's.
 export function outdateRun(home, key, moved, now = Date.now()) {
   return changeRuns(home, (all) => {
     const r = all.find((x) => x.key === key);
@@ -192,9 +223,13 @@ export function outdateRun(home, key, moved, now = Date.now()) {
     const next = reviewKey(r.pr, moved);
     if (!all.some((x) => x.key === next)) {
       const { runner, launched, copy, trustAt, why, posted, draft, postingBy, notBefore, handedBack, inSession, startedAt, takenAt, ...request } = r;
-      all.push({ ...request, key: next, commit: moved, state: "queued", sessionId: randomUUID(), resultFile: path.join(path.dirname(r.resultFile), `${hashOf(next)}.result.json`), stateAt: now });
+      all.push({ ...request, key: next, commit: moved, state: "queued", sessionId: randomUUID(), resultFile: resultFileFor(home, next), stateAt: now, ...(inSession && { inSession: true }) });
     }
     Object.assign(r, { state: "outdated", why: `the pull request moved on to commit ${moved.slice(0, 7)} before the review was posted`, stateAt: now });
+    if (r.inSession && !r.handedBack) {
+      for (const q of [r, ...(r.alsoAnswers ?? [])]) releaseMemberWake(home, claimOf(q), q.seq);
+      r.handedBack = true;
+    }
     return { ...r };
   });
 }
@@ -221,7 +256,7 @@ export function cleanUpRuns(home, { now = Date.now(), tmux } = {}) {
       if (run && doneWith(run, now)) killSessionById(found.sid, tmux);
     }
     // That session has the request, so nothing is handed back.
-    for (const r of all) if (r.inSession && LIVE.has(r.state) && now - (r.stateAt ?? 0) > DAY_MS) Object.assign(r, { state: "failed", why: "the review wasn't finished within a day", stateAt: now });
+    for (const r of all) if (r.inSession && (LIVE.has(r.state) || r.state === "queued") && now - (r.stateAt ?? 0) > DAY_MS) Object.assign(r, { state: "failed", why: "the review wasn't finished within a day", stateAt: now });
     for (let i = all.length - 1; i >= 0; i--) {
       const r = all[i];
       if (LIVE.has(r.state) || r.state === "queued" || now - (r.stateAt ?? r.at ?? 0) <= KEEP_MS) continue;
@@ -236,11 +271,20 @@ export function cleanUpRuns(home, { now = Date.now(), tmux } = {}) {
 // still there and settles it if not. Never restarted while its session lives.
 // A review done in one of the person's own sessions (startRunFor) has no
 // runner: that session posts it.
-const orphaned = (r, now) => LIVE.has(r.state) && !r.inSession && !(r.runner && isAlive(r.runner)) && now - (r.takenAt ?? r.startedAt ?? 0) > START_MS;
+const orphaned = (r, now) => LIVE.has(r.state) && !r.inSession && !runnerAlive(r, now) && now - (r.takenAt ?? r.startedAt ?? 0) > START_MS;
 
-// A run that may start: queued, and not put off (another home's review of
-// the pull request was found running).
-const startable = (r, now) => r.state === "queued" && !(r.notBefore > now);
+// A run that may start: queued, not put off (another home's review of the
+// pull request was found running), and not one the person's sessions do
+// (outdateRun).
+const startable = (r, now) => r.state === "queued" && !r.inSession && !(r.notBefore > now);
+
+// A queued run whose requests here were all closed (declined, answered, or
+// left too long) before it started: nobody wants it any more. Only judged
+// when every request it answers is in this room, the one looked at.
+function unwanted(r, room, rid, open) {
+  const asks = [r, ...(r.alsoAnswers ?? [])];
+  return asks.every((q) => q.room === room && (q.rid ?? null) === (rid ?? null)) && !asks.some((q) => open.has(q.seq));
+}
 
 // Cleans up (cleanUpRuns, through `tmux`); gives back the requests of a
 // failed run that weren't yet; queues the review of every open request in
@@ -252,14 +296,16 @@ const startable = (r, now) => r.state === "queued" && !(r.notBefore > now);
 // sessions'). Returns what runners should take now: `orphans`, every
 // orphaned run (see orphaned), and `start`, the oldest queued run that may
 // start, or null: fewer than MAX_RUNNING are running, and none for its pull
-// request. A run in `stuck` or `needs-trust` still counts as running until
-// clean-up closes its session a day on.
+// request. A run in `stuck` or `needs-trust` keeps its pull request's turn
+// but not a place among the MAX_RUNNING. A queued run whose requests were all
+// closed meanwhile is settled, not started.
 export function takeReviews(store, now = Date.now(), { heads = new Map(), tmux } = {}) {
   const none = { start: null, orphans: [] };
   const room = store.room();
   if (!room) return none;
   cleanUpRuns(store.home, { now, tmux });
   const asks = asksHere(store, now);
+  const open = new Set(reviewAsksOpen(store, now).map((m) => m.seq));
   return changeRuns(store.home, (all) => {
     for (const r of all) if (r.state === "failed") giveBack(store.home, r);
     for (const m of asks) {
@@ -281,9 +327,10 @@ export function takeReviews(store, now = Date.now(), { heads = new Map(), tmux }
       claimMemberWake(store.home, wakeClaimRoom(store), m.seq, now);
       all.push(newRun(store, m, m.review.pr, commit, now, "queued"));
     }
+    for (const r of all) if (r.state === "queued" && !r.inSession && unwanted(r, room.room, store.rid, open)) Object.assign(r, { state: "failed", why: "the request was closed before its review started", handedBack: true, closed: true, stateAt: now });
     const orphans = all.filter((r) => orphaned(r, now)).map((r) => ({ ...Object.assign(r, { takenAt: now }) }));
     const live = all.filter((r) => LIVE.has(r.state));
-    if (live.length >= MAX_RUNNING) return { start: null, orphans };
+    if (live.filter((r) => HOLDS_SLOT.has(r.state)).length >= MAX_RUNNING) return { start: null, orphans };
     const busy = new Set(live.map((r) => prRef(r.pr)));
     const next = all.filter((r) => startable(r, now) && !busy.has(prRef(r.pr))).sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
     const start = next ? { ...Object.assign(next, { state: "running", startedAt: now, takenAt: now, stateAt: now, runner: null, notBefore: undefined }) } : null;
@@ -325,7 +372,7 @@ export function runsToStart(store, now = Date.now()) {
   const room = store.room();
   if (!room) return false;
   const all = readAll(store.home);
-  if (all.some((r) => startable(r, now) || orphaned(r, now) || (r.state === "failed" && !r.handedBack && !r.inSession))) return true;
+  if (all.some((r) => startable(r, now) || orphaned(r, now) || (r.state === "failed" && !r.handedBack && !r.inSession && !r.kept))) return true;
   return asksHere(store, now).some((m) => !all.some((r) => answersRequest(r, room.room, store.rid, m.seq)));
 }
 
@@ -345,11 +392,11 @@ export function previousFor(home, run) {
 // was held, the tmux session, where a review that wasn't posted, or waits for
 // the person's yes, is kept).
 // Not an outdated one (a newer head's run says it), a posted one the person
-// has seen (markPostedSeen), or one under way in a session of theirs (no
-// tmux: they are in it).
+// has seen (markPostedSeen), one under way or to do in a session of theirs
+// (they are in it), or one dropped because its request was closed.
 export function reviewLines(home, room, now = Date.now()) {
   return readAll(home)
-    .filter((r) => r.room === room && r.state !== "outdated" && !(r.state === "posted" && r.seen) && !(r.inSession && LIVE.has(r.state)) && now - (r.stateAt ?? r.at ?? 0) <= DAY_MS)
+    .filter((r) => r.room === room && r.state !== "outdated" && !r.closed && !(r.state === "posted" && r.seen) && !(r.inSession && (LIVE.has(r.state) || r.state === "queued")) && now - (r.stateAt ?? r.at ?? 0) <= DAY_MS)
     .sort((a, b) => (b.stateAt ?? 0) - (a.stateAt ?? 0))
     .map((r) => ({
       pr: prShort(r.pr),
@@ -375,24 +422,39 @@ export function markPostedSeen(home, room) {
 }
 
 // When request `seq` of this room was given back to the person's sessions
-// by a run that failed, or undefined: a session wakes for it then, however
-// old it is.
+// by a run that failed, or one of theirs that a newer head outdated, or
+// undefined: a session wakes for it then, however old it is.
 export function givenBackAt(store, seq) {
   const room = store.room();
   if (!room) return undefined;
-  return readAll(store.home).findLast((r) => r.state === "failed" && r.handedBack && answersRequest(r, room.room, store.rid, seq))?.stateAt;
+  return readAll(store.home).findLast((r) => (r.state === "failed" || r.state === "outdated") && r.handedBack && answersRequest(r, room.room, store.rid, seq))?.stateAt;
 }
 
 // This room's runs, by the number of the request each answers (its own, and
 // those answered from it). A request given back after a failed run is the
-// sessions' again, so it isn't here.
+// sessions' again, so it isn't here, nor one whose review in a session of
+// theirs moved on to a new head for them to do (outdateRun, movedTo); one
+// whose review was kept after it failed to post stays the run's.
 export function runsByRequest(store) {
   const room = store.room();
   const found = new Map();
   if (!room) return found;
   for (const r of readAll(store.home)) {
-    if (r.state === "failed") continue;
+    if ((r.state === "failed" && !r.kept) || (r.state === "outdated" && r.handedBack) || sessionsTurn(r)) continue;
     for (const q of [r, ...(r.alsoAnswers ?? [])]) if (isRequest(q, room.room, store.rid, q.seq)) found.set(q.seq, r);
   }
   return found;
+}
+
+// A run at a pull request's new head that one of the person's sessions is to
+// do (outdateRun), not yet started.
+const sessionsTurn = (r) => r.state === "queued" && r.inSession;
+
+// The commit request `seq` of this room is to be reviewed at in a session of
+// the person's, when its review there was outdated by a newer head; else
+// null, and the request's own commit stands.
+export function movedTo(store, seq) {
+  const room = store.room();
+  if (!room) return null;
+  return readAll(store.home).findLast((r) => sessionsTurn(r) && answersRequest(r, room.room, store.rid, seq))?.commit ?? null;
 }
