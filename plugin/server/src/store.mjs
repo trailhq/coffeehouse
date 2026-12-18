@@ -1465,11 +1465,16 @@ export class Store {
     });
   }
 
-  // Unread messages for me that a wake may be for: not one still being read
-  // for a review request, whose wake comes with the answer. Past
-  // ASKED_HOLD_MS without one, it wakes as the plain message it also is.
+  // Unread messages for me that a wake may be for: the ones that ask me
+  // something. An answer or a note needs nothing from this session, so it
+  // waits unread, counted where unread messages are, for the person's next
+  // prompt. Someone who follows the whole room (followAll) chose to be woken
+  // for every message. Not one still being read for a review request, whose
+  // wake comes with the answer. Past ASKED_HOLD_MS without one, it wakes as
+  // the plain message it also is.
   wakeable(now = Date.now()) {
-    return this.unreadForMe().filter((m) => !(m.mayAskReview && now - m.mayAskReview < ASKED_HOLD_MS));
+    const all = this.forMeContext()?.followAll === true;
+    return this.unreadForMe().filter((m) => (all || m.kind === "ask") && !(m.mayAskReview && now - m.mayAskReview < ASKED_HOLD_MS));
   }
 
   readLines(name) {

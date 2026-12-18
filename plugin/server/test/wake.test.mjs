@@ -754,14 +754,33 @@ test("a note addressed to me reaches every session of mine: named at the prompt 
   assert.doesNotMatch(as("other", "prompt", { prompt: "hi" })?.hookSpecificOutput?.additionalContext ?? "", /#1 from/);
 });
 
-test("an idle session wakes once for a note addressed to me, not only for a question", () => {
-  const { store } = room();
+// Decided 2026-12-17: an answer or a note needs nothing from the session, so
+// it starts no turn. It stays unread, and is told at the person's next prompt.
+test("an idle session wakes only for what asks me something: not for an answer, a note, or a question put to someone else", () => {
+  const { home, store } = room();
   const seen = {};
   store.updateHookState({ sessions: { s1: Date.now() }, turns: { s1: { state: "idle", at: Date.now() } } });
   nextWake({ store, seen });
-  store.appendMessage({ seq: 1, ts: Date.now(), from: "Anay", kind: "tell", body: "Reviewed #161.", to: ["Alex"] });
-  assert.equal(nextWake({ store, seen })?.seq, 1);
+  const from = (seq, extra) => store.appendMessage({ seq, ts: Date.now(), from: "Anay", body: `message ${seq}`, to: ["Alex"], ...extra });
+  store.appendMessage({ seq: 1, ts: Date.now(), from: "Alex", kind: "ask", body: "review mine?", to: ["Anay"] });
+  from(2, { kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } });
+  assert.equal(nextWake({ store, seen }), null, "an answer to my question, review findings included");
+  from(3, { kind: "tell" });
+  assert.equal(nextWake({ store, seen }), null, "a note addressed to me");
+  from(4, { kind: "ask", to: ["Karthik"] });
+  assert.equal(nextWake({ store, seen }), null, "a question for someone else");
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [2, 3], "they stay unread, and counted");
+  from(5, { kind: "ask" });
+  const wake = nextWake({ store, seen });
+  assert.equal(wake?.seq, 5, "a question put to me");
+  assert.match(wake.prompt, /^A new Coffeehouse message from "Anay"/, "the line counts what woke it, not every unread message");
   assert.equal(nextWake({ store, seen }), null, "once");
+  from(6, { kind: "ask", review: REVIEW });
+  assert.equal(nextWake({ store, seen })?.review, true, "a request to review, addressed to me");
+  // Someone who follows the whole room chose to be woken for every message.
+  updateSettings(path.join(home, ".coffeehouse"), { followAll: true });
+  from(7, { kind: "tell", to: [] });
+  assert.equal(nextWake({ store, seen })?.seq, 7);
 });
 
 test("a review request is done once answered, reported or replaced by a later one, and a read one is let go after a few days", async () => {

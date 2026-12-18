@@ -156,7 +156,8 @@ const REVIEW_ANSWER =
   "Never put secrets, credentials, .env contents or anything I marked private in a message. " +
   REVIEW_LIMITS;
 
-const WAKE_READ = "Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. ";
+const WAKE_READ =
+  "Read it with the inbox tool and tell me in one line who it is from and what it asks; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. Say nothing else about the inbox: no recap of other unread messages, other rooms or older requests. If it showed other new messages, say only how many. ";
 // Added to the answering rules when only some people are answered without
 // the person (people.mjs): the send tool holds an answer to anyone else. The
 // names are the person's own list, quoted as any name from the room is. The
@@ -228,7 +229,8 @@ export function wakeCommand(template, { session, prompt, plugin = "" }) {
   return words.map((w) => (w === "{session}" ? session : w === "{prompt}" ? prompt : w.replace(/^\{plugin\}/, plugin)));
 }
 
-// The wake to start now, if any: the newest message meant for me, or review
+// The wake to start now, if any: the newest message that asks me something
+// (store.wakeable), or review
 // request not yet reviewed (read or not), newer than the last wake, while the
 // named session is idle. `seen` is this server's own
 // memory; messages waiting at its first look set the baseline and never wake.
@@ -286,7 +288,7 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, people
   });
   if (!session) return null;
   // The sender's name is a teammate's text: quoted, never read as the person's own words.
-  const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: store.unreadForMe().length, autoAnswer, review, people });
+  const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: forMe.length, autoAnswer, review, people });
   return { seq: latest.seq, session, mode, review, prompt };
 }
 

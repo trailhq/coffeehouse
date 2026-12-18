@@ -727,3 +727,21 @@ test("in a turn that may run tools a marked person's note is answered too, once,
   assert.equal(actsFor(settings(home), store, { home, since: 4 }), null, "a turn for their question alone runs nothing");
   assert.ok(!shownToActs(settings(home), store, store.messages()).some((m) => m.from === "Sam"));
 });
+
+// Decided 2026-12-17: only what asks the person something starts a turn.
+test("Claude Code's status says what may wake the session: a question, not a note; in a coffeehouse agent's session, a marked person's note too", () => {
+  const note = (seq) => ({ seq, ts: Date.now(), from: "Priya", kind: "tell", body: "I need Vercel access", to: ["Alex"] });
+  const status = (r) => hook(r, "status", [], {}, "commands,wake");
+  const mine = room();
+  mine.store.appendMessage(note(1));
+  let s = status(mine);
+  assert.deepEqual([s.wakeSeq, s.wakeCount, s.unreadForMe], [0, 0, 1], "the note waits unread, and still counts");
+  mine.store.appendMessage(ask(2));
+  s = status(mine);
+  assert.deepEqual([s.wakeSeq, s.wakeCount, s.wakeFrom.from], [2, 1, "Priya"]);
+  const agent = room({ agent: true });
+  agent.store.appendMessage(note(1));
+  assert.equal(status(agent).wakeSeq, 0, "nobody is marked");
+  updateSettings(agent.home, { answerFor: [{ name: "Priya", house: HERE, acts: true }] });
+  assert.equal(status(agent).wakeSeq, 1);
+});
