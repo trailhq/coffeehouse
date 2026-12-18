@@ -589,22 +589,6 @@ test('a For you item you reply to stays, marked replied, until you leave home', 
   await ui.unmount()
 })
 
-test('✓ Done on a For you item you replied to takes it off, though it was kept as replied', async ($, on) => {
-  // The reply makes it answered, so the next read leaves it out; only the
-  // pane's kept copy still draws it, and ✓ Done has to let that go too.
-  const status = { ...STATUS } as Record<string, unknown>
-  const { calls } = await house($, on, 'desktop', true, status as unknown as Status)
-  Object.defineProperty(status, 'moves', { enumerable: true, get: () => (calls.length ? { ...MOVES, yours: [MOVES.yours[0]!] } : MOVES) })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
-  await ui.input({ key: 'reply-150', text: 'Staging first' })
-  expect(await texts(ui)).toContain('Which relay do we deploy first?')
-  await pressKeyed(ui, 'mv-seq_150_Prats-t-done')
-  expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'done' } })
-  expect(await texts(ui)).not.toContain('Which relay do we deploy first?')
-  await ui.unmount()
-})
-
 test('a reply box left open closes when the pane opens again', async ($, on) => {
   await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -1693,6 +1677,28 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.press({ key: 'undo-done' })
     expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'none', from: 'Prats' } })
     expect(await ui.find({ type: 'Button', key: 'undo-done' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`✓ Done on a For you item you replied to takes it off, though it was kept as replied, and Undo puts it back (${surface})`, async ($, on) => {
+    // The reply makes it answered, so the next read leaves it out; only the
+    // pane's kept copy still draws it, and ✓ Done has to let that go too.
+    const status = { ...STATUS } as Record<string, unknown>
+    const { calls } = await house($, on, surface, true, status as unknown as Status)
+    Object.defineProperty(status, 'moves', { enumerable: true, get: () => (calls.length ? { ...MOVES, yours: [MOVES.yours[0]!] } : MOVES) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+    await ui.input({ key: 'reply-150', text: 'Staging first' })
+    expect(await texts(ui)).toContain('Which relay do we deploy first?')
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'done' } })
+    expect(await texts(ui)).not.toContain('Which relay do we deploy first?')
+    // Undo puts the replied item back where it was, as it was before ✓ Done.
+    await ui.press({ key: 'undo-done' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'none', from: 'Prats' } })
+    const t = await texts(ui)
+    expect(t).toContain('Which relay do we deploy first?')
+    expect(t.some(x => x.includes('↩ Replied just now'))).toBe(true)
     await ui.unmount()
   })
 

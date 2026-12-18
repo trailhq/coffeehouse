@@ -400,9 +400,10 @@ declare module 'claude-code' {
       houseJoining: Shaped<OpenRoom | null>
       houseSetupName: string | null
       houseStartError: string | null
-      // The message last marked ✓ done in the room pane, for its Undo line;
+      // The message last marked ✓ done in the room pane, for its Undo line
+      // (with the kept replied copy it took off, to put back);
       // and the replies whose original is opened whole.
-      houseLastDone: Shaped<{ seq: number; from: string; room?: string } | null>
+      houseLastDone: Shaped<{ seq: number; from: string; room?: string; kept?: { move: Move; at: number } } | null>
       houseOriginals: number[]
     }
   }

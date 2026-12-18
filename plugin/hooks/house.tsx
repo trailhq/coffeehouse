@@ -95,8 +95,9 @@ const startError = atom({ plugin: 'coffeehouse', key: 'houseStartError' } as con
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [] as string[])
 const KEPT_PRIVATE = 'keptPrivate'
 // The message last marked ✓ done here, for its Undo line, until undone, the
-// person moves on, or the pane closes.
-type Done = { seq: number; from: string; room?: string }
+// person moves on, or the pane closes. An item you had replied to is drawn
+// from `kept` (below), so ✓ Done takes that copy too and Undo puts it back.
+type Done = { seq: number; from: string; room?: string; kept?: { move: Move; at: number } }
 const lastDone = atom({ plugin: 'coffeehouse', key: 'houseLastDone' } as const, null as Done | null, { shape: 'house-last-done-1' })
 // Replies whose original is opened whole.
 const originals = atom({ plugin: 'coffeehouse', key: 'houseOriginals' } as const, [] as number[])
@@ -715,10 +716,13 @@ async function react($: EngineInterface, m: { seq: number; from: string; room?: 
     say(what === 'done' ? `Marked ✓ done for ${m.from}` : `Marked 👀 on it for ${m.from}`, 4000)
     // ✓ takes the item off For you: a line with Undo stays in its place.
     // This folder's coffeehouse only, as Undo answers for it.
-    await update($, lastDone, () => (what === 'done' && !house ? { seq: m.seq, from: m.from, ...(room ? { room } : {}) } : null))
     // An item you replied to is drawn from `kept` once the server leaves it
-    // out, so ✓ Done has to let that copy go too, or it stays in For you.
-    if (what === 'done') await update($, kept, k => k.filter(x => x.move.seq !== m.seq || Boolean(room && x.move.room && x.move.room !== room)))
+    // out, so ✓ Done has to let that copy go too, or it stays in For you
+    // (as #257 does on main). Undo puts it back where it was.
+    const mine = (x: Kept) => x.move.seq === m.seq && !(room && x.move.room && x.move.room !== room)
+    const was = what === 'done' ? (await read($, kept)).find(mine) : undefined
+    if (was) await update($, kept, k => k.filter(x => !mine(x)))
+    await update($, lastDone, () => (what === 'done' && !house ? { seq: m.seq, from: m.from, ...(room ? { room } : {}), ...(was ? { kept: was } : {}) } : null))
     await poll($)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
@@ -743,6 +747,8 @@ async function undoDone($: EngineInterface): Promise<void> {
     )
     if (isError) return void failed(oneLine(said) || 'the server refused it')
     await update($, lastDone, () => null)
+    const back = m.kept
+    if (back) await update($, kept, k => [...k.filter(x => !sameMove(x.move, back.move)), back])
     say(`Took back your reaction on ${m.from}'s message`, 4000)
     await poll($)
     void keepRing($)
