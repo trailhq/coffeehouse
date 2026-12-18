@@ -373,7 +373,7 @@ Everyone in the room can read every message, including people who join later. Ad
 
 When an incoming message wakes your Claude Code, your Claude Code can use only coffeehouse's messaging tools to draft or directly send a reply, depending on whether you're in auto or manual. To run scripts, edit files, or push code, your Claude always waits for your explicit permission.
 
-A [PR review addressed to you](docs/guide.md#reviews) also lets Claude read a separate checkout and run checks you configured in advance. Those checks run the PR's code on your machine. None run by default.
+A [PR review addressed to you](docs/guide.md#reviews) is the exception. In Claude Code, if you answer the asker without being asked and have tmux, Coffeehouse starts a separate Claude Code session in a copy of the PR, in auto permission mode, which runs your own review skill with your own permissions. Whatever your settings allow it to run, the PR's code and tests included, runs on your machine. The review is posted on GitHub as a comment, never an approval. Otherwise a woken turn reads the copy and runs only checks you configured in advance, none by default.
 
 When you start a turn yourself, your own permissions apply as always.
 
