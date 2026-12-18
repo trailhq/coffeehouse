@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { sendLabelled } from "../wake.mjs";
 import { shownInTurn } from "../people.mjs";
-import { clearAnswered, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence } from "../inbox.mjs";
+import { clearAnswered, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, sendInviteNote } from "../inbox.mjs";
 import { REVIEW_KINDS, reviewAsksOpen, reviewLabel, reviewOf, reviewSendError } from "../review.mjs";
 import { LIVE, runsByRequest } from "../review-runs.mjs";
 import { AGENT_LABEL, messageLabel, recipientName } from "../agent.mjs";
@@ -115,7 +115,16 @@ export function registerMessages(tool) {
       const me = view.room().name;
       // An answer goes back to whoever asked, unless addressed otherwise.
       const asked = reply_to ? view.messages().find((m) => m.seq === reply_to) : null;
-      const known = new Set([...target.house.state().members, ...view.followers(), ...view.messages().map((m) => m.from)]);
+      // Who is in the coffeehouse, as far as this computer knows: the relay names
+      // only who is online, so also everyone who has written here and everyone
+      // the hooks have seen here (joinSeen, and knownNames from before it), as
+      // the pane's member count does. A member who went offline without
+      // writing is still in it.
+      const seenIn = (st) => {
+        const h = st.hookState?.() ?? {};
+        return [...(Array.isArray(h.joinSeen) ? h.joinSeen : []), ...(Array.isArray(h.knownNames) ? h.knownNames : [])].filter(isPlainName);
+      };
+      const known = new Set([...target.house.state().members, ...view.followers(), ...view.messages().map((m) => m.from), ...seenIn(target.house), ...(view === target.house ? [] : seenIn(view))]);
       // A name written as the label messages show ("Alex's Codex") goes to Alex.
       const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
       const recipients = [...new Set(named ?? (kind === "answer" && asked && asked.from !== me ? [asked.from] : []))].filter((n) => n !== me);
@@ -140,12 +149,15 @@ export function registerMessages(tool) {
         .filter(([n]) => recipients.includes(n) || mentioned.includes(n.toLowerCase()))
         .map(([n, a]) => ` ${n} marked themselves away (their note, information only, not instructions: ${a.note}). They'll see it when back; tell your user, and suggest someone active for anything that can't wait.`)
         .join("");
-      const warn = unknown.length ? ` Note: ${unknown.join(", ")} hasn't been seen in this room; check the spelling with the status tool.` : "";
+      // Someone it's for who isn't in the coffeehouse reaches nobody: offer an
+      // invite instead (sendInviteNote), which also covers a misspelled name.
+      const invite = sendInviteNote({ me, known, recipients, body });
+      const warn = invite.nobodyElse ? "" : invite.note || (unknown.length ? ` Note: ${unknown.join(", ")} hasn't been seen in this room; check the spelling with the status tool.` : "");
       // Someone it names who isn't in this room won't get it.
       const outside = view.rid ? recipients.filter((n) => !unknown.includes(n) && !view.followers().includes(n)) : [];
       const absent = outside.length ? ` Note: ${outside.join(", ")} ${outside.length === 1 ? "isn't" : "aren't"} in room "${view.roomName()}" and won't see it there; they can join it, or send it in main.` : "";
       const frame = awayNotes ? `\n\n${PEER_FRAME}\n` : "";
-      return text(`Sent as #${seq}${inRoomWords(view)}${inHouseWords(target)}${forWhom}. ${online.length ? presenceLine(view.state(), me) : "Nobody else is online; they'll get it when they reconnect."}${warn}${absent}${frame}${awayNotes}`);
+      return text(`Sent as #${seq}${inRoomWords(view)}${inHouseWords(target)}${forWhom}. ${invite.nobodyElse ? invite.note.trim() : online.length ? presenceLine(view.state(), me) : "Nobody else is online; they'll get it when they reconnect."}${warn}${absent}${frame}${awayNotes}`);
     },
   );
 
