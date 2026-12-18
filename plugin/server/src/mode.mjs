@@ -31,7 +31,9 @@ export function setMode(home, mode, now = Date.now()) {
   // Someone whose questions were already answered everywhere chose that for
   // every coffeehouse; choosing auto doesn't take any of it away.
   const everywhere = mode === "auto" && before.mode === undefined && before.autoAnswer === true;
-  updateSettings(home, { mode, modeAt: modeOf(before) === mode ? before.modeAt ?? now : now, autoAnswer: mode === "auto", ...(everywhere && { answerIn: ALL }) });
+  // Going to manual takes back "Always allow" for review decisions
+  // (settings.sendDecisions, chosen in that message's dialog).
+  updateSettings(home, { mode, modeAt: modeOf(before) === mode ? before.modeAt ?? now : now, autoAnswer: mode === "auto", ...(everywhere && { answerIn: ALL }), ...(mode === "manual" && before.sendDecisions === true && { sendDecisions: false }) });
 }
 
 // Whether a repo publishes this coffeehouse: its invite is saved in the repo

@@ -229,8 +229,18 @@ test("the check on a send, and what is noted once it went", () => {
   assert.deepEqual(sentForYou(r.store).map((m) => m.seq), [2]);
   noteSentForYou(r.store, 1);
   assert.deepEqual(sentForYou(r.store).map((m) => m.seq), [2], "only my own messages");
+  // "Always allow" for review decisions, picked in that message's dialog: its
+  // own setting, told to the check on a send, and taken back by manual.
+  assert.equal(check(answer).decisions, undefined);
+  assert.deepEqual(hook(r, "send-decisions"), { ok: true });
+  assert.equal(settings(r.home).sendDecisions, true);
+  assert.equal(check(answer).decisions, true);
+  assert.equal(modeOf(settings(r.home)), "auto", "the mode isn't touched");
   hook(r, "mode", ["manual"]);
   assert.equal(modeOf(settings(r.home)), "manual");
+  assert.equal(settings(r.home).sendDecisions, false);
+  hook(r, "mode", ["auto"]);
+  assert.equal(check(answer).decisions, undefined, "back in auto, their decisions ask again");
 });
 
 test("in auto a question that arrives mid-turn is to be answered then; one left unanswered is named once before the turn ends", () => {

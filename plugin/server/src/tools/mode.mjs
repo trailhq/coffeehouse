@@ -26,6 +26,7 @@ function modeWords() {
   const here = store.room() && !answersHere(s, store.current());
   return (
     `Messages: auto. What you ask for is sent without asking again, and teammates' questions are answered from what your agent knows (${change}).` +
+    (s.sendDecisions === true ? " Review decisions you make are sent without asking too, in a turn you typed; going to manual takes that back." : "") +
     (here ? " Not in this coffeehouse: its invite is saved in this repo, so anyone who can open the repo can ask. Answers here wait for your yes; say \"answer here too\" to change that." : "")
   );
 }

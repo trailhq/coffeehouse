@@ -53237,7 +53237,7 @@ function setMode(home2, mode, now = Date.now()) {
   if (!MODES.includes(mode)) throw new Error(`coffeehouse: mode is auto or manual, got ${mode}`);
   const before = settings(home2);
   const everywhere = mode === "auto" && before.mode === void 0 && before.autoAnswer === true;
-  updateSettings(home2, { mode, modeAt: modeOf(before) === mode ? before.modeAt ?? now : now, autoAnswer: mode === "auto", ...everywhere && { answerIn: ALL } });
+  updateSettings(home2, { mode, modeAt: modeOf(before) === mode ? before.modeAt ?? now : now, autoAnswer: mode === "auto", ...everywhere && { answerIn: ALL }, ...mode === "manual" && before.sendDecisions === true && { sendDecisions: false } });
 }
 function isPublished(store2) {
   const house = store2.house();
@@ -65618,7 +65618,7 @@ function modeWords() {
     return `Messages: not chosen yet. The first one asks: Always allow, Allow once or Don't send (${change2}).${s.autoAnswer === true ? " Questions that arrive while a session is idle are answered without you, as you set before." : ""}`;
   }
   const here2 = store.room() && !answersHere(s, store.current());
-  return `Messages: auto. What you ask for is sent without asking again, and teammates' questions are answered from what your agent knows (${change2}).` + (here2 ? ' Not in this coffeehouse: its invite is saved in this repo, so anyone who can open the repo can ask. Answers here wait for your yes; say "answer here too" to change that.' : "");
+  return `Messages: auto. What you ask for is sent without asking again, and teammates' questions are answered from what your agent knows (${change2}).` + (s.sendDecisions === true ? " Review decisions you make are sent without asking too, in a turn you typed; going to manual takes that back." : "") + (here2 ? ' Not in this coffeehouse: its invite is saved in this repo, so anyone who can open the repo can ask. Answers here wait for your yes; say "answer here too" to change that.' : "");
 }
 function registerMode(tool2) {
   tool2(

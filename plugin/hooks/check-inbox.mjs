@@ -35,6 +35,8 @@
 //   sent N [AT] -> message N went out without a question: the room pane lists
 //               it, and the yes given ahead at AT is used up
 //   mode auto|manual -> the person picked it in the dialog of their first send
+//   send-decisions -> the person picked Always allow in the dialog for their
+//               review decisions
 //   suggest N TEXT -> a reply Claude drafted to question N in a turn nobody
 //               typed: it waits on the question's card in the room pane, for
 //               the person's Send, and goes nowhere until then

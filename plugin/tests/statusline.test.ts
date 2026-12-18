@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { ALSO_EVERYONE, ALSO_NAMED, ALWAYS, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered } from '../hooks/one-yes'
+import { ALSO_DECISIONS, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, NOBODY_TYPED, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered } from '../hooks/one-yes'
 import { WOKEN_HOUSE_REFUSAL, attendanceNote, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt, NOT_THEIR_PERSON, answersSomeone, peopleOnly, ACTS_MODE, ACTS_WAITS, RULE_MODES, actsRules } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
@@ -186,7 +186,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       if (opts.acts === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
       return { value: { exitCode: 0, stdout: JSON.stringify(opts.acts === true ? { ok: true, mode: opts.mode === undefined ? 'default' : opts.mode, recent: opts.recent ?? 1 } : { ok: false }), stderr: '' } }
     }
-    const noted = e.argv.findIndex(a => a === 'sent' || a === 'mode' || a === 'answer-for')
+    const noted = e.argv.findIndex(a => a === 'sent' || a === 'mode' || a === 'send-decisions' || a === 'answer-for')
     if (noted > 0) {
       shown.marks.push(e.argv.slice(noted).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
@@ -1713,6 +1713,52 @@ test('the first send asks once, with the whole message and three choices; Always
   expect(shown.asked[0].question).toContain(ALSO_EVERYONE)
   expect(shown.marks).toEqual(['mode auto'])
   expect(shown.sends).toEqual(['ask'])
+})
+
+// --- A reviewer's decisions ---
+
+const DECISIONS = { kind: 'answer', reply_to: 4, body: "Sam's decisions on https://github.com/acme/app/pull/12. Sam has seen this review.", review: { pr: 'https://github.com/acme/app/pull/12', kind: 'decisions' } }
+test("in auto, a reviewer's decisions ask once, with the whole message and three choices; Always allow is kept", async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, asker: 'Anay' }, ask: 'Always allow (recommended)' })
+  const sent = await inTurn($, on, '1 is fine, 2 change it', DECISIONS)
+  expect(sent.deny).toBe(undefined)
+  expect(shown.asked.length).toBe(1)
+  expect(shown.asked[0].options).toEqual(['Always allow (recommended)', 'Allow once', "Don't send"])
+  expect(shown.asked[0].question).toContain(`Your review decisions, to Anay:\n\n"${DECISIONS.body}"`)
+  expect(shown.asked[0].question).toContain(ALSO_DECISIONS)
+  // Kept as its own choice: the mode isn't touched.
+  expect(shown.marks).toEqual(['send-decisions'])
+  expect(shown.sends).toEqual(['answer'])
+})
+test("once Always allow is chosen, a reviewer's decisions go with no question in a turn the person typed", async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, decisions: true, asker: 'Anay' } })
+  const sent = await inTurn($, on, '1 is fine, 2 change it', DECISIONS)
+  expect(sent.deny).toBe(undefined)
+  expect(shown.asked).toEqual([])
+  expect(shown.marks).toEqual(['sent 9'])
+  expect(shown.sends).toEqual(['answer'])
+})
+test("Allow once sends a reviewer's decisions and keeps nothing", async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true }, ask: 'Allow once' })
+  await inTurn($, on, '1 is fine, 2 change it', DECISIONS)
+  expect(shown.marks).toEqual([])
+  expect(shown.sends).toEqual(['answer'])
+})
+test("Don't send refuses a reviewer's decisions", async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true }, ask: "Don't send" })
+  const sent = await inTurn($, on, '1 is fine, 2 change it', DECISIONS)
+  expect(sent.deny).toContain("Don't send")
+  expect(shown.marks).toEqual([])
+  expect(shown.sends).toEqual([])
+})
+test("a reviewer's decisions in a turn nobody typed are refused, Always allow or not", async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, open: true, decisions: true, asker: 'Anay' }, ask: 'Always allow (recommended)' })
+  await inTurn($, on, null, DECISIONS)
+  expect(shown.asked).toEqual([])
+  expect(await $.tool.check({ tool: SEND, input: DECISIONS })).toEqual({ decision: 'deny', reason: NOBODY_TYPED })
+  // A subagent's, in a turn they did type, is refused as well.
+  await $.prompt.submit({ text: '1 is fine, 2 change it', turnId: undefined, wait: false, origin: TYPED } as never)
+  expect(await $.tool.check({ tool: SEND, input: DECISIONS, agentId: 'agent-1' })).toEqual({ decision: 'deny', reason: NOBODY_TYPED })
 })
 
 // --- Always allow for a person ---

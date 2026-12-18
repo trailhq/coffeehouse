@@ -165,6 +165,7 @@ The person who started a coffeehouse can hand it to another member, say a mainta
    - **Routine** (bugs, missed cases, style, tests) goes back to your Claude, which fixes it in a turn you started and pushes on your yes. Their Claude then checks the fixes. Three rounds at most; what is still open after that goes to a person.
    - **Needs a person** (a change in behaviour, a trade-off, something that can't be undone) is kept for the reviewer, each item with their Claude's recommendation.
 3. **The reviewer decides** their list when they're back: the line above the prompt and `/coffeehouse:inbox` show it, and "show reviews" in any session in that folder lists it, to be answered there. Until then your side reads "not yet seen by" them, and nothing on the list is approved. Their decisions come back to you; anything to change goes round again.
+   In Claude Code in auto, the reviewer's decisions are shown in a box of their own before they go, with the whole message: **Always allow**, **Allow once** or **Don't send**. Always allow is kept, and from then on decisions they make go without that question in a turn they typed; going to manual takes it back. With nobody at the keyboard they are never sent.
    When nothing is left to fix or decide, the line says the pull request is ready for them to approve. Coffeehouse never approves or merges.
 4. **On the pull request.** The reviewer's Claude offers to post the decisions and findings there as a comment, under the reviewer's own GitHub account, after they've read it. Approving and merging stay with people.
 

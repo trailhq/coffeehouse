@@ -31,10 +31,19 @@ import { coffeehouseTool } from './tool-names'
 // - one they said could go when it's ready (the send_later tool), once;
 // - an answer to a teammate's question that waits on them, back to whoever
 //   asked. A question passed to the person is theirs alone to answer.
-// No reviewer's decisions, and nothing from a subagent goes without the
-// person, whatever the mode. A message that looks like it holds a key or a
-// password is always asked about, in either mode, even when they typed or saw
-// it, and refused with nobody there.
+// A reviewer's decisions get a dialog of their own in a turn they typed: the
+// whole message, with Always allow, Allow once or Don't send. Always allow is
+// kept as their own setting (settings.json, `sendDecisions`), and from then on
+// their decisions go without a question in a turn they typed, in auto. With
+// nobody there they never go, whatever was chosen: not in a woken turn, nor
+// one a background task, a schedule or a script began, so text inside a pull
+// request can't tell the author what the reviewer "decided". The server sends
+// only the message the review tool's `decide` wrote, word for word. In manual,
+// or before a mode is chosen, they are held as any message is.
+// Nothing from a subagent goes without the person, whatever the mode. A
+// message that looks like it holds a key or a password is always asked about,
+// in either mode, even when they typed or saw it, and refused with nobody
+// there.
 //
 // The room pane's Send needs none of this: the press is the yes, and the
 // pane sends on its own (room.tsx).
@@ -509,12 +518,14 @@ function ownWords(typed: string, body: string, names: readonly string[]): boolea
 // people.mjs). `offer`: the few people the first send's dialog may offer to
 // always allow, when it goes to people and not the room.
 // `here`: the send names a room, and it is the one they are in.
-export type SendCheck = { mode: 'auto' | 'manual' | null; here?: boolean; own?: boolean; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
+// `decisions`: they chose Always allow for their review decisions.
+export type SendCheck = { mode: 'auto' | 'manual' | null; decisions?: boolean; here?: boolean; own?: boolean; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
 // go: send it, no question (`answer`: the agent's own answer to a teammate;
-// `okay`: the yes given ahead it uses up). choose: the first-send dialog.
+// `okay`: the yes given ahead it uses up). choose: the first-send dialog
+// (`decisions`: the one for a reviewer's decisions).
 // held: as in manual, the permission check decides (`ask`: by asking, even
 // about words they saw). deny: refused, and why.
-export type Verdict = { go: 'asked' | 'answer' | 'okay'; okay?: number } | { choose: true } | { held: true; ask?: true } | { deny: string }
+export type Verdict = { go: 'asked' | 'answer' | 'okay'; okay?: number } | { choose: true; decisions?: true } | { held: true; ask?: true } | { deny: string }
 
 export function judge(check: SendCheck, input: Record<string, unknown>, typed: boolean, s: Said & { earlier?: readonly string[] } = said): Verdict {
   const { body, to, reply_to, room, kind } = input
@@ -526,8 +537,15 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   if ((check.mode === 'manual' && !named) || typeof body !== 'string') return { held: true }
   const review = input.review as { kind?: unknown } | null | undefined
   if (check.secret) return typed ? { held: true } : { deny: LOOKS_SECRET }
-  // A reviewer's decisions are shown to them before they go, always.
-  if (review && review.kind === 'decisions') return { held: true }
+  // A reviewer's decisions are shown to them before they go. In auto, in a
+  // turn they typed, a draft they saw goes on as it did, and any other gets
+  // the dialog with the whole message, until they choose Always allow there.
+  // Held, one in a turn nobody typed is refused by the permission check
+  // (register.ts), whatever they chose.
+  if (review && review.kind === 'decisions') {
+    if (check.mode !== 'auto' || !typed || send.house !== undefined || seen(s, send)) return { held: true }
+    return check.decisions === true ? { go: 'asked' } : { choose: true, decisions: true }
+  }
   // A decision waiting for them comes before every other yes: only their own
   // answer goes to whoever asked, whatever else they asked for or said could
   // go later.
@@ -636,6 +654,13 @@ export const THEN_CLAUDE_CODE = `Claude Code may now ask about Coffeehouse's sen
 export function firstSend(input: Record<string, unknown>, asker: string | null = null, names: readonly string[] | null = null): string {
   const to = Array.isArray(input.to) && input.to.length ? input.to.map(String).join(', ') : asker ?? 'everyone in the room'
   return `Message to ${to}${input.house ? ` in ${String(input.house)}` : ''}:\n\n"${String(input.body ?? '')}"\n\n${names?.length ? ALSO_NAMED : ALSO_EVERYONE}\n\nSend it?`
+}
+// The dialog for a reviewer's decisions: the same three choices, and what
+// this always choice covers.
+export const ALSO_DECISIONS = `Always allow sends the review decisions you make without asking, in a turn you typed. Never while you're away.\nGoing to manual (/coffeehouse:mode) asks again.`
+export function firstDecisions(input: Record<string, unknown>, asker: string | null = null): string {
+  const to = Array.isArray(input.to) && input.to.length ? input.to.map(String).join(', ') : asker ?? 'the author'
+  return `Your review decisions, to ${to}:\n\n"${String(input.body ?? '')}"\n\n${ALSO_DECISIONS}\n\nSend it?`
 }
 export function firstLater(input: Record<string, unknown>): string {
   const to = Array.isArray(input.to) ? input.to.map(String).join(', ') : 'them'

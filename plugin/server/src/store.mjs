@@ -140,6 +140,9 @@ export function adoptRooms(home, oldHome) {
 //   mode         "auto" or "manual": how messages go out (mode.mjs, with
 //                modeAt, when it was chosen, and answerIn, the published
 //                coffeehouses questions are answered in). Absent until chosen.
+//   sendDecisions true once they chose "Always allow" in the dialog for
+//                their review decisions (hooks/one-yes.ts); going to manual
+//                sets it false.
 //   autoAnswer   the switch before mode: answer a teammate's question without
 //                the person, from a turn started while the session sat idle.
 //                Off unless true. Choosing a mode writes it too.

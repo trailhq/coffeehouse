@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takeHere, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, noteHere, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON, ACT_ALONE, ACT_REASON, actsPeople } from '../hooks/one-yes'
+import { ALSO_DECISIONS, ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, firstDecisions, judgeSend, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takeHere, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, noteHere, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON, ACT_ALONE, ACT_REASON, actsPeople } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -448,7 +448,38 @@ test('what goes, what asks and what is refused, by mode', () => {
   // Nothing that looks like a secret goes on its own.
   expect(judge({ mode: 'auto', okay: 5, secret: true }, review, false, none)).toHaveProperty('deny')
   expect(judge({ mode: 'auto', secret: true }, review, true, typed)).toEqual({ held: true })
-  expect(judge({ mode: 'auto', open: true, answers: true }, { ...answer, review: { kind: 'decisions' } }, true, typed)).toEqual({ held: true })
+})
+
+test("a reviewer's decisions get their own dialog in auto, in a turn the person typed, until they choose Always allow", () => {
+  const decisions = { kind: 'answer', reply_to: 4, body: "Sam's decisions on https://github.com/acme/app/pull/12.", review: { pr: 'https://github.com/acme/app/pull/12', kind: 'decisions' } }
+  const typed = { prompts: ['1 is fine, change 2 to keep the old greeting'], before: null }
+  const none = { prompts: null, before: null }
+  // Auto, and they typed this turn: the dialog, then no question once chosen.
+  expect(judge({ mode: 'auto' }, decisions, true, typed)).toEqual({ choose: true, decisions: true })
+  expect(judge({ mode: 'auto', open: true, answers: true }, decisions, true, typed)).toEqual({ choose: true, decisions: true })
+  expect(judge({ mode: 'auto', decisions: true }, decisions, true, typed)).toEqual({ go: 'asked' })
+  // A draft they were shown and said yes to goes on as before, with no dialog.
+  const shown = { prompts: ['yes'], before: `Your decisions, answering #4:\n\n> ${decisions.body}\n\nSend it?` }
+  expect(judge({ mode: 'auto' }, decisions, true, shown)).toEqual({ held: true })
+  // Nobody typed: held, whatever they chose, and never as the agent's own
+  // answer or on a yes given ahead. The permission check then refuses it.
+  for (const check of [{ mode: 'auto' }, { mode: 'auto', decisions: true }, { mode: 'auto', decisions: true, open: true, answers: true }, { mode: 'auto', decisions: true, okay: 5 }] as const) {
+    expect(judge(check, decisions, false, none)).toEqual({ held: true })
+  }
+  // A subagent's is held too.
+  expect(judgeSend({ mode: 'auto', decisions: true }, decisions, 'agent-1')).toEqual({ held: true })
+  // Manual, not chosen yet, and people they always allow: as before.
+  expect(judge({ mode: 'manual', decisions: true }, decisions, true, typed)).toEqual({ held: true })
+  expect(judge({ mode: null, decisions: true }, decisions, true, typed)).toEqual({ held: true })
+  expect(judge({ mode: 'manual', named: true, decisions: true }, decisions, true, typed)).toEqual({ held: true })
+  // A message that looks like a secret is still asked about, and another
+  // coffeehouse still held.
+  expect(judge({ mode: 'auto', decisions: true, secret: true }, decisions, true, typed)).toEqual({ held: true })
+  expect(judge({ mode: 'auto', decisions: true }, { ...decisions, house: 'other' }, true, typed)).toEqual({ held: true })
+  // The dialog shows the whole message and says what Always allow covers.
+  const question = firstDecisions(decisions, 'Anay')
+  expect(question).toContain(`Your review decisions, to Anay:\n\n"${decisions.body}"`)
+  expect(question).toContain(ALSO_DECISIONS)
 })
 
 test("a question passed to the person is answered only by what they then say", () => {

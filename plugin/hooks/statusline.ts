@@ -4,7 +4,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
+import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstDecisions, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -1077,8 +1077,9 @@ function sentSeq(sent: ToolCallResult): number {
 // Claude Code can't draw it, undefined: its own prompt asks instead.
 // `names`: the people it may offer to always allow, when the message goes to
 // a few people and not the room. `claudeAsks`: Claude Code's own settings
-// will ask about the send too, which an always choice is told of.
-async function firstChoice($: EngineInterface, question: string, names: string[] | null = null, claudeAsks = false): Promise<{ picked: 'named' | 'everyone' | 'once' } | { deny: string } | undefined> {
+// will ask about the send too, which an always choice is told of. `always`:
+// what check-inbox keeps for an always choice that names nobody.
+async function firstChoice($: EngineInterface, question: string, names: string[] | null = null, claudeAsks = false, always: string[] = ['mode', 'auto']): Promise<{ picked: 'named' | 'everyone' | 'once' } | { deny: string } | undefined> {
   // One always choice: for the people it goes to, or, for the whole room,
   // for everyone.
   const forThem = names ? alwaysFor(names) : null
@@ -1094,7 +1095,7 @@ async function firstChoice($: EngineInterface, question: string, names: string[]
   if (said === ONCE) return { picked: 'once' }
   if (said !== everyone && !(forThem !== null && said === forThem)) return { deny: saidInstead(said) }
   const named = said === forThem
-  const kept = await inbox($, named ? ['answer-for', JSON.stringify(names)] : ['mode', 'auto'])
+  const kept = await inbox($, named ? ['answer-for', JSON.stringify(names)] : always)
     .then(r => (r as { ok?: unknown } | null)?.ok === true)
     .catch(() => false)
   if (!kept) $.ui.toast("Coffeehouse couldn't keep that choice, so it will ask again.", { timeoutMs: 8000 })
@@ -1141,8 +1142,11 @@ async function sendFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallI
     grantSend(input)
     const own = await $.tool.check({ tool: e.tool, input }).catch(() => null)
     dropGrant()
-    const names = peopleOffered(check)
-    const choice = await firstChoice($, firstSend(input, check.asker ?? null, names), names, own?.decision === 'ask')
+    // A reviewer's decisions: the always choice is for those alone.
+    const names = verdict.decisions ? null : peopleOffered(check)
+    const choice = verdict.decisions
+      ? await firstChoice($, firstDecisions(input, check.asker ?? null), null, own?.decision === 'ask', ['send-decisions'])
+      : await firstChoice($, firstSend(input, check.asker ?? null, names), names, own?.decision === 'ask')
     return choice === undefined ? next(e) : 'deny' in choice ? { deny: choice.deny } : go()
   }
   // Read before the send: a long one may outlive the turn.

@@ -12,7 +12,7 @@ import { insideDir, reviewsRoot } from "../../server/src/review.mjs";
 import { vetSkill } from "../../server/src/review-skill.mjs";
 import { notePrompt, nobodyThere, promptNote } from "../../server/src/attended.mjs";
 import { WOKEN_TOOLS, allowedInWokenReview, noteAutomaticAnswer, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../../server/src/wake.mjs";
-import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, homeDir, isPlainName, projectDirFrom, settings } from "../../server/src/store.mjs";
+import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, homeDir, isPlainName, projectDirFrom, settings, updateSettings } from "../../server/src/store.mjs";
 import { args, emit, house, input, room, SCRIPT, session, store } from "./setup.mjs";
 import { hookStateOr } from "./turn.mjs";
 
@@ -107,6 +107,13 @@ function onMode() {
   emit({ ok });
 }
 
+// "Always allow", picked in the dialog for a reviewer's decisions: kept as
+// their own setting, which going to manual takes back (setMode).
+function onSendDecisions() {
+  updateSettings(homeDir(), { sendDecisions: true });
+  emit({ ok: true });
+}
+
 // "Always allow for <names>", picked in the first send's dialog: those people
 // go on the person's list (people.mjs). The names are the ones sendCheck
 // offered, checked again here; one that is nobody here changes nothing.
@@ -130,7 +137,7 @@ function onAnswerFor() {
 }
 
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { heard: onHeard, inside: onInside, skill: onSkill, answerable: onAnswerable, acts: onActs, sendcheck: onSendcheck, sent: onSent, "take-okay": onTakeOkay, "return-okay": onReturnOkay, mode: onMode, "answer-for": onAnswerFor };
+export const events = { heard: onHeard, inside: onInside, skill: onSkill, answerable: onAnswerable, acts: onActs, sendcheck: onSendcheck, sent: onSent, "take-okay": onTakeOkay, "return-okay": onReturnOkay, mode: onMode, "send-decisions": onSendDecisions, "answer-for": onAnswerFor };
 
 // How this turn is held: "person" (the person started it: every tool),
 // "draft" or "answer" (woken), or null (no wake involved). A wake on its way
@@ -232,6 +239,8 @@ function sendCheck(json, sid = args[2] ?? "") {
   const okay = ahead ? okayFor(house, { to, body: send.body, review: send.review }) : null;
   return {
     mode,
+    // They chose Always allow for their review decisions.
+    ...(s.sendDecisions === true && { decisions: true }),
     // It names the room they are in: nothing more for them to say about where
     // it goes.
     ...(here && send.room && { here: true }),
