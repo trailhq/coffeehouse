@@ -2028,7 +2028,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(String((await ui.find({ type: 'Input', key: 'say' }))?.props.placeholder)).toBe('Ask Priya')
     expect(said).toContain("Priya's Codex can answer your agent now.")
     expect(said).toContain('Try asking:')
-    expect(said).toContain("You don't have to come here to ask.")
+    expect(said).toContain("You don't have to come here to ask. In your chat, just tell your agent:")
     // Not the coffeehouse of one, and no empty For you over it.
     expect(said).not.toContain('is open')
     expect(await ui.find({ type: 'Button', key: 'alone-generate' })).toBeFalsy()

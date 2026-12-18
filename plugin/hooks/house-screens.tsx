@@ -344,10 +344,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
   // That asking works from the chat too: plain words under the box that
   // asks, on the joined screen and the arrival.
-  const joinedNote = (first: string, k = 'joined', yours = 'agent') => (
+  // "your agent" on both: whoever reads it may be on Codex or another agent.
+  const joinedNote = (first: string, k = 'joined') => (
     <Box key={`${k}-chat`} flexDirection="column" {...edge}>
       <Text key={`${k}-chat-t`} size="footnote" dimColor wrap="wrap">
-        {`You don't have to come here to ask. In your chat, just tell your ${yours}: `}<Text weight="medium">{`ask ${first} if…`}</Text>
+        {`You don't have to come here to ask. In your chat, just tell your agent: `}<Text weight="medium">{`ask ${first} if…`}</Text>
       </Text>
     </Box>
   )
@@ -1614,7 +1615,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       {/* Bare while the box asks the one person the screen is about: named by
           the screen, or picked by pressing one of its questions. */}
       {composer(greeting ? { to: greeting } : target, Boolean(greeting) || (welcomed?.length === 1 && target.to === welcomed[0] && !target.reply))}
-      {joined?.length ? joinedNote(joined[0]!) : joinedNote(welcomed![0]!, 'arrival', 'Claude')}
+      {joined?.length ? joinedNote(joined[0]!) : joinedNote(welcomed![0]!, 'arrival')}
     </Box>
   )
   const foot =
