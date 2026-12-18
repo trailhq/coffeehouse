@@ -8,7 +8,9 @@
 // or requesting changes on the host is the person's own act.
 
 import { spawn } from "node:child_process";
-import { plainReview, samePr } from "./review.mjs";
+import fs from "node:fs";
+import { looksSecret } from "./mode.mjs";
+import { plainReview, prRef, samePr } from "./review.mjs";
 
 const GITHUB_PR = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/;
 const MAX_BODY = 60_000;
@@ -88,4 +90,104 @@ export async function postReview({ pr, body, dryRun = false }, runner = run) {
   }
   if (out.code !== 0) return { posted: false, why: `the GitHub CLI (gh) said: ${squash(out.stderr || out.stdout).slice(0, 200) || `exit ${out.code}`}` };
   return { posted: true };
+}
+
+// --- A review the person's own session wrote, posted once ---
+//
+// The session writes its finished review to a file; Coffeehouse posts it, as
+// a comment and never an approval, and first checks GitHub so that a retry or
+// a second computer of the same person doesn't post it twice.
+
+const FULL_COMMIT = /^[0-9a-f]{40}$/i;
+
+// The pieces gh needs from a pull request link; null when it isn't GitHub.
+function ghParts(pr) {
+  if (!GITHUB_PR.test(pr)) return null;
+  const m = /^github\.com\/([^/]+)\/([^/#]+)#(\d+)$/.exec(prRef(pr));
+  return m ? { repo: `${m[1]}/${m[2]}`, number: m[3] } : null;
+}
+
+const NOT_GITHUB = "this pull request isn't on github.com, and Coffeehouse posts only there so far";
+
+// Runs gh, and says in words why it couldn't: { out } or { why }.
+async function gh(runner, args, input = "") {
+  let out;
+  try {
+    out = await runner("gh", args, input);
+  } catch (err) {
+    if (err.code === "ENOENT") return { why: "the GitHub CLI (gh) isn't installed" };
+    return { why: `the GitHub CLI (gh) couldn't be run: ${squash(err.message).slice(0, 160)}` };
+  }
+  if (out.code !== 0) return { why: `the GitHub CLI (gh) said: ${squash(out.stderr || out.stdout).slice(0, 200) || `exit ${out.code}`}`, out };
+  return { out };
+}
+
+// The review a session wrote, read from its result file. Only a non-empty body
+// and a full commit make it postable; an inline comment missing its file, a
+// line or its text is dropped rather than failing the whole review.
+export function readResult(file) {
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return { ok: false, why: "the review file is missing or isn't readable" };
+  }
+  if (!raw || typeof raw !== "object") return { ok: false, why: "the review file isn't a review" };
+  if (typeof raw.body !== "string" || !raw.body.trim()) return { ok: false, why: "the review has no text" };
+  if (typeof raw.commit !== "string" || !FULL_COMMIT.test(raw.commit)) return { ok: false, why: "the review doesn't say which commit it is of" };
+  const comments = (Array.isArray(raw.comments) ? raw.comments : [])
+    .filter((c) => c && typeof c.path === "string" && c.path && Number.isInteger(c.line) && c.line > 0 && typeof c.body === "string" && c.body.trim())
+    .map((c) => ({ path: c.path, line: c.line, body: c.body }));
+  return { ok: true, result: { ...raw, body: raw.body, commit: raw.commit, comments } };
+}
+
+// Whether this person's review of `commit` is already on the pull request:
+// { url } if so (their login reviewed that commit, or any review carries our
+// marker, which covers a second computer), null if not, { why } if GitHub
+// couldn't be asked.
+export async function postedAlready({ pr, commit, key }, runner = run) {
+  const parts = ghParts(pr);
+  if (!parts) return { why: NOT_GITHUB };
+  const who = await gh(runner, ["api", "user", "-q", ".login"]);
+  if (who.why) return { why: who.why };
+  const login = who.out.stdout.trim();
+  const list = await gh(runner, ["api", `repos/${parts.repo}/pulls/${parts.number}/reviews`, "--paginate"]);
+  if (list.why) return { why: list.why };
+  let reviews;
+  try {
+    // --paginate prints one JSON array per page, back to back.
+    reviews = JSON.parse(list.out.stdout.replace(/\]\s*\[/g, ","));
+  } catch {
+    return { why: "the GitHub CLI (gh) gave an answer Coffeehouse couldn't read" };
+  }
+  const marker = markerFor(key);
+  const hit = (Array.isArray(reviews) ? reviews : []).find((r) => (login && r?.user?.login === login && r.commit_id === commit) || (typeof r?.body === "string" && r.body.includes(marker)));
+  return hit ? { url: hit.html_url } : null;
+}
+
+const markerFor = (key) => `<!-- coffeehouse-review ${key} -->`;
+
+const withNotes = (body, comments) => (comments.length ? `${body}\n\n**Other notes**\n\n${comments.map((c) => `- ${c.path}:${c.line}: ${c.body}`).join("\n")}` : body);
+
+// Posts the review as a COMMENT, with the marker as the body's last line. A
+// held result (it may hold a key) is not posted. When GitHub refuses a line
+// (422: the line isn't in the diff), the comments move into the body and it is
+// tried once more. `dryRun` contacts nothing.
+export async function postResult({ pr, commit, key, result, dryRun = false }, runner = run) {
+  const parts = ghParts(pr);
+  if (!parts) return { posted: false, why: NOT_GITHUB };
+  const comments = result.comments ?? [];
+  if (looksSecret([result.body, ...comments.map((c) => c.body)].join("\n"))) return { posted: false, held: true, why: "it may contain a key or password" };
+  if (dryRun) return { posted: false, dryRun: true, why: "dry run: nothing was posted" };
+  const argv = ["api", `repos/${parts.repo}/pulls/${parts.number}/reviews`, "--input", "-"];
+  const send = (body, inline) =>
+    gh(runner, argv, JSON.stringify({ commit_id: commit, event: "COMMENT", body: `${body}\n\n${markerFor(key)}`, comments: inline.map((c) => ({ path: c.path, line: c.line, side: "RIGHT", body: c.body })) }));
+  let sent = await send(result.body, comments);
+  if (sent.why && comments.length && /422/.test(`${sent.out?.stderr ?? ""} ${sent.out?.stdout ?? ""}`)) sent = await send(withNotes(result.body, comments), []);
+  if (sent.why) return { posted: false, why: sent.why };
+  let url = null;
+  try {
+    url = JSON.parse(sent.out.stdout).html_url ?? null;
+  } catch {}
+  return { posted: true, url };
 }
