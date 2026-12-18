@@ -1655,6 +1655,20 @@ test("when the prompt hook never ran, the woken turn's first tool call is refuse
   expect(shown.late).toEqual([])
 })
 
+// The sentence is cut to the room its buttons leave, so the line stays one
+// row: two, and the engine drops it for the pane open above it (80x30).
+test('with no coffeehouse, the line is cut to one row beside its buttons', async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 78 } })
+  const said = (await lineOf(ui)) ?? ''
+  // 78 cells, less `[ Start /house ]` and `[ Hide ]` and a cell before each.
+  expect([...said].length + 1).toBeLessThanOrEqual(78 - ('Start /house'.length + 5) - ('Hide'.length + 5))
+  expect(said.startsWith('☕️ Coffeehouse · Start a coffeehouse')).toBe(true)
+  expect(said.endsWith('…')).toBe(true)
+  await ui.unmount()
+})
+
 test('with no coffeehouse, the button keeps its word beside a docked pane and gives it up only on a narrow band', async ($, on) => {
   engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
   await start($)
