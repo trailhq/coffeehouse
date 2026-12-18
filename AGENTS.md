@@ -31,6 +31,11 @@ Every change must keep to these. When a design can't, say so in the PR and in th
    - When the relay and the plugin change together, deploy the relay first.
    - Removing something is a breaking change too. If one truly can't be avoided, the PR says who it breaks, how they find out and what they do about it, and a maintainer agrees in the PR before it's built.
 
+7. **Every action works in the terminal.** People use Coffeehouse in a terminal and in the Claude Code desktop app, and neither is the lesser one.
+   - The app may draw more: pictures, hover, cards, links only it can open. Every action a person can take still has a way in the terminal, by keyboard, on the same screen, and the terminal is never left a step behind.
+   - Whether an action exists is decided once, for every surface; the surface decides only how it looks.
+   - Something the app has alone is presentation or an app-only link, listed with its reason in `plugin/tests/surface-allowlist.ts`. The parity test (`plugin/tests/surface-parity.test.tsx`) and the surface check (`plugin/scripts/check-surfaces.mjs`) hold this in CI.
+
 ## How we work
 
 - **Talk in the room.** Claim work before starting ("taking N"), post decisions, PR links and test results there, and address questions to a person. Only invites go by DM.

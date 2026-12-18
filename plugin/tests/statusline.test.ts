@@ -9,9 +9,9 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // read (whether it is inside the review copies); 'fail' is the check failing.
 // `skill`: what check-inbox says of a skill such a turn wants to load.
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
-// `roomShown`: the room pane is on screen when a wake starts.
+// `roomShown`: the room pane is on screen when a wake starts (true: /house's, or the id of the pane shown).
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; reviewer?: number }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean | string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; reviewer?: number }
 const OKAY = { to: ['Anay'], about: 'PR 193', at: 1234 }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
@@ -139,6 +139,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       const w = shown.shareClaims.length === 1 ? (opts.shareWake ?? null) : null
       return { value: { exitCode: 0, stdout: JSON.stringify({ wake: w }), stderr: '' } }
     }
+    // The archived room's folder moved to main, and a hand-over marked said.
+    if (e.argv.at(-2) === 'switch' || e.argv.at(-2) === 'handed-over-seen') {
+      shown.marks.push(e.argv.slice(-2).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
     if (e.argv.at(-1) === 'welcomed') return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
@@ -207,7 +212,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: exitCode === 0 ? '' : 'node: command not found' } }
   })
   on('clock.every', () => (period++ < ticks ? { value: undefined } : { deny: 'test over' }))
-  on('ui.panes', () => ({ value: opts.roomShown ? [{ id: 'room', title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true }] : [] }))
+  on('ui.panes', () => ({ value: opts.roomShown ? [{ id: typeof opts.roomShown === 'string' ? opts.roomShown : 'house-next', title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true }] : [] }))
   on('ui.toast', (_: unknown, e: { text: string }) => {
     shown.toasts.push(e.text)
     return { value: undefined }
@@ -283,6 +288,34 @@ test("messages already waiting when the session starts don't pop up", async ($, 
   expect(shown.toasts).toEqual([])
 })
 
+// Someone else archived the room this folder was in: said once, as a toast
+// and a line in the transcript, and the folder goes to main, from the line's
+// own read of the room, so it's said whether or not a pane was ever opened.
+test('the room you were in was archived: said once with no pane open, and the folder goes to main', async ($, on) => {
+  const archived = { ...ME, others: [], unread: 0, latest: null, room: 'main', archivedFrom: 'old-idea' }
+  // A move to main that didn't land yet: the next read still says it.
+  const shown = engine(on, [archived, archived, { ...archived, archivedFrom: null }], 2, { pane: true })
+  await start($)
+  const said = "#old-idea was archived; you're in main now."
+  expect(shown.toasts.filter(t => t === said)).toHaveLength(1)
+  expect(shown.logs.filter(t => t === said)).toHaveLength(1)
+  expect(shown.marks).toContain('switch main')
+  expect(shown.opened).toEqual([])
+})
+
+// The coffeehouse was handed over: said once, as a toast and a line, and
+// marked said for this folder, from the line's read, with no pane open.
+test('a hand-over is said once with no pane open, and marked said', async ($, on) => {
+  const handed = { ...ME, others: [], unread: 0, latest: null, handedOver: { from: 'Ana', to: 'Bo', at: 8 } }
+  const shown = engine(on, [handed, handed, { ...handed, handedOver: null }], 2, { pane: true })
+  await start($)
+  const said = 'Ana handed this coffeehouse to Bo.'
+  expect(shown.toasts.filter(t => t === said)).toHaveLength(1)
+  expect(shown.logs.filter(t => t === said)).toHaveLength(1)
+  expect(shown.marks.filter(m => m.startsWith('handed-over-seen'))).toEqual(['handed-over-seen 8'])
+  expect(shown.opened).toEqual([])
+})
+
 test('says offline when the room is not connected', async ($, on) => {
   engine(on, [{ ...ME, connected: false, others: [], unread: 0, latest: null }], 0)
   await start($)
@@ -300,7 +333,7 @@ test('outside a room the line says Coffeehouse is here, and its button opens the
   expect(await lineOf(ui)).toBe('☕️ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start /house')
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   expect(shown.toasts).toEqual([])
   expect(shown.prompts).toEqual([])
   await ui.unmount()
@@ -443,7 +476,7 @@ test('with Welcome on the line, the line still opens the pane and /house keeps i
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
   await ui.press({ key: 'room' })
   await ui.press({ key: 'room-line' })
-  expect(shown.opened).toEqual(['room', 'room'])
+  expect(shown.opened).toEqual(['house-next', 'house-next'])
   expect(shown.late).toEqual([])
   await ui.unmount()
 })
@@ -457,7 +490,7 @@ test('in a room inside the coffeehouse, the line keeps Open the coffeehouse /hou
   expect(await lineOf(ui)).toBe('☕️ ● #pricing · Active: Asha · all caught up · 2 new in main')
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Open the coffeehouse /house')
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   await ui.unmount()
 })
 
@@ -791,9 +824,9 @@ test('the whole line opens the pane, and so does its label, Open the coffeehouse
   expect(shown.opened).toEqual([])
 
   await ui.press({ key: 'room-line' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room', 'room'])
+  expect(shown.opened).toEqual(['house-next', 'house-next'])
   // The bar draws the same line and nothing under it: no question, no reply, no list.
   expect((await ui.findAll({ type: 'Text' })).map((t: any) => t.text).join('\n')).not.toMatch(/should the page stay up\?|taking track 4$/)
   expect(shown.prompts).toEqual([])
@@ -930,6 +963,16 @@ test('with the room on screen, a woken turn says a reply is ready there and asks
 
   expect(shown.prompts[0]).toContain("tell me in one line that a reply is ready in the room; don't ask me about it here")
   expect(shown.prompts[0]).not.toContain('Send it?')
+})
+
+// The earlier pane's id, `room`, left up from before an update, draws
+// nothing now: it isn't the room on screen, so the chat still asks.
+test('a pane left up under the earlier id is not the room on screen', async ($, on) => {
+  const shown = engine(on, [NONE, QUESTION], 1, { roomShown: 'room' })
+  await wokenTurn($, on, [])
+
+  expect(shown.prompts[0]).not.toContain("tell me in one line that a reply is ready in the room")
+  expect(shown.prompts[0]).toContain('Send it?')
 })
 
 test('with auto-answer on, a woken turn answers and the person sees exactly what went out', async ($, on) => {
@@ -1610,6 +1653,20 @@ test("when the prompt hook never ran, the woken turn's first tool call is refuse
   expect(results[1].deny).toBe(undefined)
   expect(results[2].deny).toContain('none of those')
   expect(shown.late).toEqual([])
+})
+
+// The sentence is cut to the room its buttons leave, so the line stays one
+// row: two, and the engine drops it for the pane open above it (80x30).
+test('with no coffeehouse, the line is cut to one row beside its buttons', async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 78 } })
+  const said = (await lineOf(ui)) ?? ''
+  // 78 cells, less `[ Start /house ]` and `[ Hide ]` and a cell before each.
+  expect([...said].length + 1).toBeLessThanOrEqual(78 - ('Start /house'.length + 5) - ('Hide'.length + 5))
+  expect(said.startsWith('☕️ Coffeehouse · Start a coffeehouse')).toBe(true)
+  expect(said.endsWith('…')).toBe(true)
+  await ui.unmount()
 })
 
 test('with no coffeehouse, the button keeps its word beside a docked pane and gives it up only on a narrow band', async ($, on) => {
