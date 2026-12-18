@@ -237,7 +237,8 @@ test("a code says who made it, sealed with the invite; an older code, or a name 
 // Your Name.
 
 test("the invite's placeholder is not a name", () => {
-  assert.match(inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" }), new RegExp(`with your name in place of ${PLACEHOLDER_NAME}:\\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F ${PLACEHOLDER_NAME}`));
+  // The invite is the npx join, which asks for the name, so it has no placeholder in it.
+  assert.doesNotMatch(inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" }), new RegExp(PLACEHOLDER_NAME));
   for (const name of ["Your Name", "your name", " Your  Name ", "Their Name", "My Name"]) assert.equal(isPlaceholderName(name), true, name);
   for (const name of ["Maya", "Name", "Your", "Yourname Jones"]) assert.equal(isPlaceholderName(name), false, name);
 });

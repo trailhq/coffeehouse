@@ -32441,7 +32441,7 @@ function installText(repository2) {
 }
 function inviteReply(lead, install, message, caveat = "Send it by DM: anyone with it can read the coffeehouse.") {
   const last = (text2) => String(text2).trim().split("\n").filter((l) => !/^It's just for you/.test(l)).at(-1);
-  if (/^https?:\/\/\S+$/m.test(String(message))) {
+  if (isWholeInvite(message)) {
     return [
       `${lead} Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.`,
       "",
@@ -32472,18 +32472,15 @@ function isPlaceholderName(name) {
 function placeholderNameAnswer(name) {
   return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
 }
-function inviteText(invite, { code = null, oneTime = false, link = null } = {}) {
-  if (code && link) {
-    return [
-      "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.",
-      link,
-      ...oneTime ? ["It's just for you: it works once, within 12 hours."] : []
-    ].join("\n");
-  }
+var JOIN_COMMAND = "npx @trailhq/coffeehouse join";
+function isWholeInvite(message) {
+  return /^(https?:\/\/\S+|npx @trailhq\/coffeehouse join \S+)$/m.test(String(message));
+}
+function inviteText(invite, { code = null, oneTime = false } = {}) {
   if (code) {
     return [
-      `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
-      `/coffeehouse:join ${code} ${PLACEHOLDER_NAME}`,
+      "Join my coffeehouse so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:",
+      `${JOIN_COMMAND} ${code}`,
       ...oneTime ? ["It's just for you: it works once, within 12 hours."] : []
     ].join("\n");
   }
@@ -32662,11 +32659,6 @@ function relayPrefix(relayUrl, builtIn) {
   const relay = origin(relayUrl);
   if (!relay || relay === origin(builtIn)) return "";
   return `${relay.startsWith("http://") ? relay : relay.replace(/^https:\/\//, "")}/`;
-}
-function inviteLink(code, relayUrl, { builtIn, env = process.env } = {}) {
-  const where2 = relayPrefix(relayUrl, builtIn);
-  if (where2 && !env.COFFEEHOUSE_SITE_URL?.trim()) return null;
-  return `${siteUrl(env)}/join#${where2}${code}`;
 }
 function isRepoSlug(text2) {
   const m = /^([\w.-]+)\/([\w.-]+)$/.exec(String(text2 ?? ""));
@@ -45250,9 +45242,8 @@ async function invitation() {
   if (got.unreachable) return `No invite was made: ${UNREACHABLE(room.relayUrl)}`;
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
-    const link = inviteLink(got.code, room.relayUrl, { builtIn: BUILT_IN_RELAY });
     const code = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
-    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code, oneTime: got.oneTime === true, link }), caveat);
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code, oneTime: got.oneTime === true }), caveat);
   }
   if (isPrivate) {
     const why2 = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;

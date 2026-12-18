@@ -993,10 +993,13 @@ export function inviteMessages(said: string): { install: string; join: string } 
   return blocks.length === 2 && install && join ? { install, join } : null
 }
 
-// Whether an invite is a link to a /join page (a line of its own that is a
-// web address) rather than a join command.
+// Whether an invite is the whole message to paste: an npx join, which
+// installs Coffeehouse itself, or a link to a /join page from earlier
+// plugins, rather than a /coffeehouse:join command that needs the install
+// command beside it. The server's isWholeInvite (server/src/agent.mjs) is
+// the same check.
 export function isInviteLink(invite: string): boolean {
-  return /^https?:\/\/\S+$/m.test(invite)
+  return /^(https?:\/\/\S+|npx @trailhq\/coffeehouse join \S+)$/m.test(invite)
 }
 
 // The code in a join command, to show on a line of its own; null for an
@@ -1174,6 +1177,22 @@ async function startRoom($: EngineInterface): Promise<void> {
 // The tools that put this folder in a room or take it out: once Claude has
 // run one, the pane shows where things stand.
 const ROOM_CHANGERS = coffeehouseTool('start', 'join', 'leave')
+const ENTERING = coffeehouseTool('start', 'join')
+
+// A coffeehouse just started or joined from the chat: in the app, where the
+// pane docks beside the chat, the room pane opens by itself, as it does when
+// a session starts in a room, so the person sees where they are without
+// pressing /house. It takes no keys (they may be typing in the prompt box).
+// Not for a subagent's call, not where the pane is already open (started
+// from its own form), and not in a terminal, where it would sit over the
+// chat. A person who closed the pane before still gets it here: entering a
+// coffeehouse is a fresh ask.
+async function openAfterEntering($: EngineInterface, tool: string, agentId: string | undefined, now: RoomView | null): Promise<void> {
+  if (!ENTERING.test(tool) || agentId !== undefined || paneOpen || now?.kind !== 'room') return
+  const inApp = (await $.session.surfaces()).some(s => s !== 'terminal')
+  if (!inApp) return
+  await roomActions.house()
+}
 
 export const roomHooks: Hooks = on => {
   ticking = false
@@ -1257,7 +1276,8 @@ export const roomHooks: Hooks = on => {
     const said = typeof (done as { text?: unknown })?.text === 'string' ? ((done as { text: string }).text) : ''
     const fresh = inviteMessages(said)
     await update($, madeInvite, () => (fresh ? { ...fresh, oneTime: /works once/.test(said) } : null)).catch(() => undefined)
-    await poll($, true).catch(() => undefined)
+    const now = await poll($, true).catch(() => null)
+    await openAfterEntering($, e.tool, e.agentId, now).catch(() => undefined)
     return done
   })
 

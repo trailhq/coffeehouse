@@ -1528,20 +1528,24 @@ test("the invite tool's answer is read as its two messages, and anything else as
   expect(inviteMessages('```text\nonly one\n```')).toBe(null)
 })
 
-// An invite link is one message, the same whether the agent shows it or Copy
-// invite copies it. A private room's invite link as inviteText writes it, and
+// The npx join is one message, the same whether the agent shows it or Copy
+// invite copies it: it installs Coffeehouse itself, so no install command
+// goes with it. A private room's invite as inviteText writes it, and
 // inviteReply's answer with it (server/src/agent.mjs). This file can't import
 // that one, so standalone.test.mjs checks both are still these exact strings.
-const LINK_INVITE = "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.\nhttps://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F\nIt's just for you: it works once, within 12 hours."
-const linkSaid = (message: string) =>
+const NPX_INVITE = "Join my coffeehouse so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F\nIt's just for you: it works once, within 12 hours."
+const npxSaid = (message: string) =>
   `Here is the invite for a teammate. Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.\n\n\`\`\`text\n${message}\n\`\`\`\nSend it by DM: anyone with it can read the coffeehouse.`
 
-test('an invite link is read as one message, and Copy invite copies it as the agent shows it', () => {
-  const made = inviteMessages(linkSaid(LINK_INVITE))
-  expect(made).toEqual({ install: '', join: LINK_INVITE })
-  expect(inviteToPaste(made!)).toBe(LINK_INVITE)
-  // A join command, even one naming a relay on this machine, isn't a link,
-  // and still goes with the install command.
+test('the npx invite is read as one message, and Copy invite copies it as the agent shows it', () => {
+  const made = inviteMessages(npxSaid(NPX_INVITE))
+  expect(made).toEqual({ install: '', join: NPX_INVITE })
+  expect(inviteToPaste(made!)).toBe(NPX_INVITE)
+  // A link to a /join page, from an earlier plugin's answer, is whole too.
+  const link = "Join my coffeehouse. Open this link to take your seat.\nhttps://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F"
+  expect(inviteToPaste(inviteMessages(npxSaid(link))!)).toBe(link)
+  // A /coffeehouse:join command, even one naming a relay on this machine,
+  // still goes with the install command.
   expect(isInviteLink(JOIN_TEXT)).toBe(false)
   expect(isInviteLink('/coffeehouse:join http://localhost:8787/K7QM-4XPA-9RTW-HD3F Your Name')).toBe(false)
   expect(inviteToPaste({ install: INSTALL, join: JOIN_TEXT })).toContain(INSTALL)
@@ -2448,5 +2452,28 @@ for (const [where, info] of [
     expect((await ui.findAll({ type: 'Text' })).map(t => t.text)).not.toContain('Café ↗')
     expect(await keyed(ui, 'cafe-open')).toBeFalsy()
     await ui.unmount()
+  })
+}
+
+// Joined or started from the chat: in the app the room pane opens by itself,
+// as it does when a session starts in a room. Not in a terminal, not for a
+// subagent's call, and not for leaving.
+for (const c of [
+  { name: 'a join from the chat, in the app, opens the room pane', tool: 'join', surface: 'desktop' as const, opens: true },
+  { name: 'a start from the chat, in the app, opens the room pane', tool: 'start', surface: 'desktop' as const, opens: true },
+  { name: 'a join in a terminal leaves the pane shut', tool: 'join', surface: 'terminal' as const, opens: false },
+  { name: "a subagent's join leaves the pane shut", tool: 'join', surface: 'desktop' as const, opens: false, agentId: 'a1' },
+  { name: 'leaving opens nothing', tool: 'leave', surface: 'desktop' as const, opens: false },
+]) {
+  test(c.name, async ($, on) => {
+    let inRoom = false
+    on('tool.call', () => {
+      inRoom = c.tool !== 'leave'
+      return { result: 'Joined.', text: 'Joined.' }
+    })
+    const { opened } = await roomSession($, on, { status: () => (inRoom ? STATUS : { inRoom: false }) }, c.surface)
+    const before = opened.filter(id => id === 'house-next').length
+    await $.tool.call({ tool: `mcp__plugin_coffeehouse_coffeehouse__${c.tool}`, ...(c.agentId ? { agentId: c.agentId } : {}) } as unknown as Parameters<typeof $.tool.call>[0])
+    expect(opened.filter(id => id === 'house-next').length - before).toBe(c.opens ? 1 : 0)
   })
 }
