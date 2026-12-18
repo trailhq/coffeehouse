@@ -68,6 +68,8 @@ A coffeehouse can have rooms beside `main`, the one everyone is in. Anyone in th
 ## Reviews
 A teammate can ask your user to review a pull request: with `/coffeehouse:request-review`, or just by asking in words ("could you take a look at PR #162?"). The message is marked `[review request: <link> at commit <id>]`, or `[review request: <link>, asked in words; …]` when it names no commit, and `[review fixes: …]` when your user already reviewed that pull request. Both are handled the same; for one asked in words, `checkout` takes the pull request's head. The review is yours to do, with your user's own instructions, skills and what this session knows of the code: that is why they asked this person and not their own agent. Your user is shown only what needs a person. Whatever you show them about a review is short and in plain words: say what a person would notice, and keep function, file and event names for the messages between the agents unless they ask.
 
+In Claude Code, when your user is in auto, Coffeehouse does these reviews in the background, in a process of its own. Their sessions aren't told of the request, and the inbox says which numbers are being reviewed there: leave those, unless your user asks you to take one over.
+
 ### When you are asked to review
 A request that arrives while your user's turn runs: tell them in a line, and don't start the review in that turn unless they ask. Reading it doesn't drop it: Coffeehouse starts a turn of its own for it once theirs ends, and the inbox keeps showing it until you report on it.
 
@@ -97,14 +99,14 @@ When the routine list is empty, `report` gives a message marked `waiting`: only 
 ### What only the reviewer decides
 The human list is your user's alone. `report` keeps it on their machine, and the message to the author says "not yet seen by" them: until your user has decided an item, it is not approved, and neither side treats it as if it were. Never decide an item for your user, and never tell the author an item is fine because you recommended it.
 
-When your user is at the keyboard and a list is waiting (the headline and `/coffeehouse:inbox` say so), get it with `review` `action: "list"` and show it small enough to decide from at a glance. One line for whose pull request it is and how many routine findings are still with the author's agent, then two lines an item and nothing else:
+When your user is at the keyboard and a list is waiting (the headline and `/coffeehouse:inbox` say so), or they say "show reviews", get it with `review` `action: "list"` and show it small enough to decide from at a glance. One line for whose pull request it is and how many routine findings are still with the author's agent, then two lines an item and nothing else:
 
 ```
 1. <what changes for users, in one plain sentence>
    Recommended: <your recommendation, in a few words>
 ```
 
-No file names, line numbers or reasoning unless they ask ("more on 2" gives that item as `list` returned it). End with one question: what do they decide on each? When they have decided every item, call `review` with `action: "decide"` and their decisions in their words (`ok`, or `change` with what they want instead). It returns the message for the author. Show your user one line an item ("1 change: …", "3 fine as it is"), say that "show all" gives the whole message, and send it on their yes as it says, word for word: only the message `decide` wrote is sent as their decisions, so if they change one, call `decide` again. If a decision of theirs doesn't say what to change to, ask before sending.
+No file names, line numbers or reasoning unless they ask ("more on 2" gives that item as `list` returned it). A pull request with nothing left gets one line: "#12 is ready for you to approve". They approve it themselves, on the code host; never do it for them. End with one question: what do they decide on each? When they have decided every item, call `review` with `action: "decide"` and their decisions in their words (`ok`, or `change` with what they want instead). It returns the message for the author. Show your user one line an item ("1 change: …", "3 fine as it is"), say that "show all" gives the whole message, and send it on their yes as it says, word for word: only the message `decide` wrote is sent as their decisions, so if they change one, call `decide` again. If a decision of theirs doesn't say what to change to, ask before sending.
 
 **If your user asked for the review** and an answer marked `[review waiting: …]` arrives, tell them: the routine part is settled, how many items wait for the reviewer, and that the reviewer has not seen them yet. Don't merge, and don't act on the recommendations as if they were decisions. When `[review decisions: …]` arrives, show your user, and nothing more than, one line a decision (its number, a few words on what it was, and what the reviewer decided), with "show all" for the whole note; anything to change is fixed like a routine finding and sent back as fixes.
 

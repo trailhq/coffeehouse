@@ -107,17 +107,14 @@ const HAND_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 const handName = (v: unknown): v is string => typeof v === 'string' && HAND_NAME.test(v)
 const handAt = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
+// The last hand-over of the coffeehouse in a status, its names plain, or null.
+export function handedOverIn(s: { handedOver?: { from?: unknown; to?: unknown; at?: unknown } | null }): { from: string; to: string; at: number } | null {
+  const h = s.handedOver
+  return h && handName(h.from) && handName(h.to) && handAt(h.at) ? { from: h.from, to: h.to, at: h.at } : null
+}
+
 // How many waiting questions get a card of their own; the rest are counted.
 export const MAX_ASKS = 2
-
-// The people left off the list, in words. They spoke this week and are
-// mostly not here, so the count says so: a bare "+11 more" reads as eleven
-// people present.
-export function moreLine(more: number, offline: number | null): string {
-  if (offline === null) return `+${more} more spoke this week`
-  if (offline === more) return `+${more} more spoke this week, all offline now`
-  return `+${more} more spoke this week, ${offline} offline now`
-}
 
 // "39m ago" → "39m", "just now" → "now".
 export function shortAgo(ago: string): string {
@@ -155,10 +152,6 @@ export function someNames(names: string[], max = 3): string {
 // How many rows a message may take in the pane before it is clipped, with a
 // press to read the rest.
 export const CLIP_ROWS = 5
-
-// The feed clips tighter, so a few long messages can't push People off the
-// pane: two rows each, and `▸ n more lines` for the rest.
-export const FEED_CLIP_ROWS = 2
 
 // How many rows a message takes at `width` columns: each of its lines, wrapped,
 // so one long paragraph counts as the rows it fills, not as one line.
@@ -210,23 +203,6 @@ export function heardHow(
   const verb = kind === 'ask' ? 'asked' : kind === 'answer' ? 'answered' : 'told'
   const names = to.map(n => (n === me ? 'you' : n))
   return { who: mine ? 'You' : from, verb, to: names.length ? names.join(', ') : 'the room', mine, forMe: !mine && me !== undefined && to.includes(me) }
-}
-
-// Who a new message came from and went to, as the pane heads it: "Aarsh
-// replied to you" for an answer to my question, else "Shubhra to the room",
-// "Vidushi asked Rushil", "Prats answered you".
-export function freshHow(m: Pick<Fresh, 'from' | 'kind' | 'to' | 'replyToMe'>, me: string | undefined): { who: string; rest: string; replyToMe: boolean } {
-  if (m.replyToMe) return { who: m.from, rest: ' replied to you', replyToMe: true }
-  const to = m.to.map(n => (n === me ? 'you' : n))
-  const verb = m.kind === 'ask' ? 'asked' : m.kind === 'answer' ? 'answered' : 'to'
-  return { who: m.from, rest: ` ${verb} ${to.length ? to.join(', ') : 'the room'}`, replyToMe: false }
-}
-
-// What a teammate's message was, as a few words: "Asked Karthik Ravi",
-// "Told the room", "Answered Shrish, Rushabh".
-export function saidHow(kind: string, to: string[]): string {
-  const verb = kind === 'ask' ? 'Asked' : kind === 'answer' ? 'Answered' : 'Told'
-  return `${verb} ${to.length ? to.join(', ') : 'the room'}`
 }
 
 // Who sits where: questions that need you first, as cards, then the ones you
@@ -373,7 +349,7 @@ export function roomView(s: Status): RoomView {
     awayNotes: Object.fromEntries(Object.entries(s.awayNotes ?? {}).filter(([, note]) => typeof note === 'string' && note.trim() !== '')),
     handOverToYou: s.handOverToYou && handName(s.handOverToYou.from) && handAt(s.handOverToYou.at) ? { from: s.handOverToYou.from, at: s.handOverToYou.at } : null,
     handOverPending: s.handOverPending && handName(s.handOverPending.to) && handAt(s.handOverPending.at) ? { to: s.handOverPending.to, at: s.handOverPending.at } : null,
-    handedOver: s.handedOver && handName(s.handedOver.from) && handName(s.handedOver.to) && handAt(s.handedOver.at) ? { from: s.handedOver.from, to: s.handedOver.to, at: s.handedOver.at } : null,
+    handedOver: handedOverIn(s),
   }
 }
 
@@ -401,32 +377,9 @@ export function letters(initials: string | undefined): string {
   return (initials ?? '').replace(/[^A-Z0-9?]/g, '').slice(0, 2) || '?'
 }
 
-// A colour mixed toward white by `amount` (0 to 1), as a hex colour.
-export function lighter(hex: string, amount: number): string {
-  return (
-    '#' +
-    [1, 3, 5]
-      .map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * amount))
-      .map(n => n.toString(16).padStart(2, '0'))
-      .join('')
-  )
-}
-
-// A person's badge as a picture, for the desktop app, VS Code and the phone:
-// their initials in a circle, a little bigger than a line of text. Tinted,
-// not solid: a soft wash of their colour behind, and their colour, a little
-// lighter, on the letters. Calmer than a block of colour, and still tells
-// people apart. The same everywhere in the pane, at the size it's drawn.
+// A person's badge, as the room pane draws it, a little bigger than a line
+// of text.
 export const BADGE_SIZE = 20
-export function badgeSvg(colour: string | undefined, initials: string | undefined, size = BADGE_SIZE): string {
-  const r = size / 2
-  const fill = badgeColour(colour)
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">` +
-    `<circle cx="${r}" cy="${r}" r="${r}" fill="${fill}" fill-opacity=".22"/>` +
-    `<text x="${r}" y="${r}" dy=".35em" text-anchor="middle" font-size="${+(size * 0.42).toFixed(1)}" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(fill, 0.5)}">${letters(initials)}</text></svg>`
-  )
-}
 
 // A clipped message's words as plain text, since the surface cuts them where
 // its rows end and the markdown left open there would show its marks: no
@@ -573,10 +526,4 @@ export function historyText(messages: Heard[], me: string | undefined): string {
 // its own paragraphs stay inside the quote.
 function quote(text: string): string {
   return text.split('\n').map(l => (l.trim() ? `> ${l}` : '>')).join('\n')
-}
-
-// How many people's cells fit across the pane, each `cell` columns wide with
-// a column between: one to four.
-export function gridColumns(columns: number, cell: number): number {
-  return Math.max(1, Math.min(4, Math.floor((columns + 1) / (cell + 1))))
 }

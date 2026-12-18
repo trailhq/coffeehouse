@@ -170,10 +170,10 @@ try {
   assert.ok(locked.ok, locked.text);
   assert.match(locked.text, /now requires GitHub sign-in/);
   await until(async () => /Waiting on sign-in/.test((await b.call("status")).text), "bob pushed out");
-  assert.match((await b.call("send", { kind: "tell", body: "hi" })).text, /Queued but not delivered/);
+  assert.match((await b.call("send", { kind: "tell", body: "hi" })).text, /^Not sent: not connected to the relay/);
   console.log("room locked; bob's status:", (await b.call("status")).text.split("\n").find((l) => /Waiting/.test(l)));
 
-  // Bob signs in and his queued message goes out.
+  // Bob signs in and is let back in.
   await b.call("verify");
   await until(async () => /Signed in with GitHub as bob/.test((await b.call("status")).text), "bob signed in");
   await until(async () => /Bob \(GitHub bob\)/.test((await a.call("status")).text), "alice sees bob's login");

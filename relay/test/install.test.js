@@ -67,9 +67,9 @@ test("a send says which event it is and who sent it; when and where it happened 
   assert.equal("event" in send({}), false);
 });
 
-async function setup() {
+async function setup(extraEnv = {}) {
   const METRICS = fakeD1();
-  const env = { METRICS };
+  const env = { METRICS, ...extraEnv };
   env.DIRECTORY = namespace(Directory, env);
   env.ROOMS = namespace(Room, env);
   const room = env.ROOMS.getByName(HOUSE);
@@ -154,6 +154,13 @@ test("a message keeps the agent of the connection it was sent on; one from befor
   }
   const sent = (await events()).filter((e) => e.event === "message_sent");
   assert.deepEqual(sent.map((e) => e.agent), ["claude-code", "codex", null, "codex"], "never what the send says");
+});
+
+test("a refused send names the message it refuses, so the client tells that send", opts, async () => {
+  const { join, say } = await setup({ LIMIT_SENDS: { limit: async () => ({ success: false }) } });
+  const asha = join("Asha", { counted: true, install: INSTALL });
+  await say(asha, { type: "send", id: "m1", payload: "hi" });
+  assert.deepEqual(asha.sent.at(-1), { type: "error", error: "sending too fast; wait a minute and send again", id: "m1" });
 });
 
 test("a send that doesn't say which event it is records none", opts, async () => {

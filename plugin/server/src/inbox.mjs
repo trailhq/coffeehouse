@@ -3,7 +3,7 @@
 // here, so the bar and the inbox never disagree. Only Node built-ins and the
 // local store, so the hooks can import it without the bundled server.
 
-import { heldReviews } from "./review.mjs";
+import { heldReviews, prName } from "./review.mjs";
 import { PENDING_MS, isPlainName, oneLine } from "./store.mjs";
 
 // Who else is in the room, split by whether they are really there. `active`
@@ -279,7 +279,7 @@ export function headlineItems(store, now = Date.now()) {
   return {
     // Reviews where something waits on my decision: whose pull request, how
     // many items, and whether I have been shown the list.
-    decisions: sections.decisions.filter((e) => e.human.length).map((e) => ({ who: plain(e.author), count: e.human.length, seen: e.seen === true })),
+    decisions: sections.decisions.filter((e) => e.human.length).map((e) => ({ who: plain(e.author), pr: prName(e.pr), count: e.human.length, seen: e.seen === true })),
     waitingOnMe: sections.waitingOnYou.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     replies: sections.replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     answeredForYou: sections.answeredForYou.map(({ ask, answer }) => ({ who: plain(ask.from), quote: firstWords(answer.body) })),
