@@ -4,6 +4,8 @@
 // read the state through these live bindings, never a copy, so a change made
 // with a setter here is seen everywhere at once.
 
+// First: a review session's server stops there, before the store below.
+import "./review-gate.mjs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -156,10 +158,6 @@ export const HOUSE = z
     'Only when the user names another coffeehouse of theirs on this computer, by its name (the room tool\'s list names them; usually its repo\'s folder, like "assign"). Left out: this folder\'s coffeehouse. When a name could be a room here or another coffeehouse, ask the user which.',
   );
 
-// The server of a background reviewer (background.mjs): its session's id.
-// Nothing runs until Claude Code's module says it holds that session.
-export const REVIEWER = process.env.COFFEEHOUSE_REVIEWER || null;
-
 // The rooms this folder's repo already has (repo.mjs), kept for the join tool's
 // repo_room, and written for the session-start hook without their invites.
 export let repoRooms = [];
@@ -177,15 +175,6 @@ export const setUnlistTried = (t) => (unlistTried = t);
 export let standingCodeRun = null;
 export const setStandingCodeRun = (r) => (standingCodeRun = r);
 
-// The text last shown to the person for posting on a pull request, waiting
-// for their yes: posting sends this one, so what goes up is what they read.
-export let draftedPost = null;
-// The decisions message `decide` last wrote in this session: the only one
-// send lets out as a review's decisions.
-export let draftedDecisions = null;
-export const setDraftedPost = (d) => (draftedPost = d);
-export const setDraftedDecisions = (d) => (draftedDecisions = d);
-
 // The report last drafted in this session and shown to the person, waiting
 // for their yes: filing sends this one, so what goes out is what they read.
 export let drafted = null;
@@ -196,8 +185,6 @@ export const setDrafted = (d) => (drafted = d);
 // None of it carries over to a room started or joined next.
 export function forgetRoomInMemory() {
   drafted = null;
-  draftedPost = null;
-  draftedDecisions = null;
   signIn = null;
   registerTried = null;
   unlistTried = null;

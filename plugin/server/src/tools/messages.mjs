@@ -4,12 +4,11 @@ import { z } from "zod";
 import { sendLabelled } from "../wake.mjs";
 import { shownInTurn } from "../people.mjs";
 import { clearAnswered, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, sendInviteNote } from "../inbox.mjs";
-import { backgroundReviews, noteReviewerSent } from "../background.mjs";
-import { REVIEW_KINDS, keepReady, reviewAsksOpen, dropHeld, formatHeld, markHeldSeen, reviewLabel, reviewOf, reviewSendError } from "../review.mjs";
-import { removeCopy } from "../review-copy.mjs";
+import { REVIEW_KINDS, reviewAsksOpen, reviewLabel, reviewOf, reviewSendError } from "../review.mjs";
+import { LIVE, runsByRequest } from "../review-runs.mjs";
 import { AGENT_LABEL, messageLabel, recipientName } from "../agent.mjs";
 import { KINDS, REACT, REACTIONS, isPlainName, settings } from "../store.mjs";
-import { MAX_BODY_CHARS, log, home, FEATURES, store, text, fail, PEER_FRAME, HOUSE, REVIEWER, draftedDecisions, setDraftedDecisions } from "../context.mjs";
+import { MAX_BODY_CHARS, log, home, FEATURES, store, text, fail, PEER_FRAME, HOUSE } from "../context.mjs";
 import { houseReady, houseTarget, inHouseWords, otherHousesLine, requireRoom, roomStore, inRoomWords } from "../houses.mjs";
 
 // Peer messages are framed as information so the reading agent doesn't take
@@ -31,20 +30,13 @@ export function formatMessages(messages, view = store.current()) {
 }
 
 // The inbox for /coffeehouse:inbox: every section named, with how to show it.
-function formatSections({ decisions = [], waitingOnYou, replies, answeredForYou, rest }, view = store) {
-  if (!decisions.length && !waitingOnYou.length && !replies.length && !answeredForYou.length && !rest.length) {
+function formatSections({ waitingOnYou, replies, answeredForYou, rest }, view = store) {
+  if (!waitingOnYou.length && !replies.length && !answeredForYou.length && !rest.length) {
     return "Nothing new: no question is waiting on your user, and there are no replies, no answers sent for them, and no other unread messages.";
   }
   const section = (title, how, messages) => `== ${title} (${messages.length}) ==\n${messages.length ? `${how}\n\n${formatMessages(messages, view)}` : "None."}`;
-  // The person opened their inbox, so they are shown their lists.
-  if (decisions.length) markHeldSeen(view);
   return [
     PEER_FRAME,
-    ...(decisions.length
-      ? [
-          `== Reviews waiting on your decision (${decisions.length}) ==\nReviews this user's own agent did for a teammate. Show each list as it is, first, with the recommendations; the user decides each item (then review, action decide).\n\n${formatHeld(decisions)}`,
-        ]
-      : []),
     section("Waiting on you", "Questions asked of your user that nobody has answered yet, oldest first. Show each in full, never summarized.", waitingOnYou),
     section("Replies to you", "Answers to your user's own messages. Show each in full.", replies),
     section(
@@ -72,6 +64,7 @@ export function registerMessages(tool) {
         "In a turn that Coffeehouse started, do what its prompt says. " +
         "kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). " +
         "to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. " +
+        "When they ask for a teammate to review a pull request (\"ask Bob to review <link>\"), send a review request: kind ask, to the reviewer, and review with kind request, the link and its head commit (from the code host). Never type a [review request: …] label in the body: Coffeehouse writes it. " +
         "Never include secrets, credentials, .env contents or private notes.",
       inputSchema: {
         kind: z.enum(KINDS),
@@ -93,7 +86,7 @@ export function registerMessages(tool) {
             base: z.string().optional().describe("The branch it merges into"),
           })
           .optional()
-          .describe("Only for a message that is part of a pull request's review (see the coffeehouse skill): request and fixes are asks addressed to the reviewer; findings, waiting and decisions are answers"),
+          .describe("Only for a request to review a pull request (see the coffeehouse skill): kind request, an ask addressed to the reviewer by name. Coffeehouse sends the line saying a review is posted itself"),
         passed: z.boolean().optional().describe("true only on an answer that says a teammate's question was passed to your user to decide; the question stays open until they answer"),
         room: z.string().trim().max(40).optional().describe('Only when the user names another room of this coffeehouse that they are in ("main" for its first room). Left out, the message goes to the room the user is in.'),
         house: HOUSE,
@@ -115,17 +108,9 @@ export function registerMessages(tool) {
       if (review) {
         const why = reviewSendError(review, { kind, to, reply_to });
         if (why) return fail(`Not sent: ${why}.`);
-        // A reviewer's decisions end their list, so they are sent only as
-        // `decide` wrote them in this session, from what the person decided.
-        if (review.kind === "decisions") {
-          const same = (a, b) => String(a).replace(/\s+/g, " ").trim() === String(b).replace(/\s+/g, " ").trim();
-          if (!draftedDecisions || draftedDecisions.pr !== review.pr || draftedDecisions.seq !== reply_to || !same(draftedDecisions.body, body)) {
-            return fail(
-              "Not sent: a review's decisions go out only as the review tool's action decide wrote them in this session, for this pull request and request number, word for word. " +
-                "Call the review tool with action decide and your user's decisions, show them the message, and send that text on their yes.",
-            );
-          }
-        }
+        // The line saying a review is on GitHub is Coffeehouse's to send, once
+        // it posted that review (review-announce.mjs), never an agent's.
+        if (review.kind === "posted") return fail("Not sent: Coffeehouse tells the room itself once a review is posted on GitHub. Send nothing about it.");
       }
       const me = view.room().name;
       // An answer goes back to whoever asked, unless addressed otherwise.
@@ -153,26 +138,6 @@ export function registerMessages(tool) {
         );
       } catch (err) {
         return fail(`Not sent: ${err.message}.`);
-      }
-      // A background reviewer's review went out: its run is done (background.mjs).
-      if (REVIEWER && review && reply_to) {
-        try {
-          noteReviewerSent(home, REVIEWER, reply_to);
-        } catch (err) {
-          log(`coffeehouse: couldn't note the background review as sent: ${err.message}`);
-        }
-      }
-      // The reviewer's decisions went out: their list is done, and so is the copy.
-      if (review?.kind === "decisions") {
-        const changes = draftedDecisions?.changes;
-        setDraftedDecisions(null);
-        try {
-          const done = dropHeld(view, review.pr);
-          if (done) removeCopy(view, done.commit);
-          if (done && !done.routine && !changes) keepReady(view, done);
-        } catch (err) {
-          log(`coffeehouse: couldn't clear the finished review: ${err.message}`);
-        }
       }
       const { others: online } = roomPresence(view.state(), me);
       const forWhom = recipients.length ? ` to ${recipients.join(", ")}` : " to everyone";
@@ -279,12 +244,25 @@ export function registerMessages(tool) {
       // during a turn is still to do, and the turn Coffeehouse starts for it
       // reads it here.
       const unreadSeqs = new Set(unread.map((m) => m.seq));
-      const background = backgroundReviews(view);
-      const inBackground = reviewAsksOpen(view).filter((m) => ["queued", "running"].includes(background.get(m.seq)?.state));
-      const toReview = reviewAsksOpen(view).filter((m) => !unreadSeqs.has(m.seq) && !inBackground.includes(m));
-      const elsewhere = inBackground.length ? `\n\nCoffeehouse is reviewing ${inBackground.map((m) => `#${m.seq}`).join(", ")} in the background: don't review or answer ${inBackground.length === 1 ? "it" : "them"} here.` : "";
-      const reviewed = unread.filter((m) => background.get(m.seq)?.state === "done");
-      const reviewsDone = reviewed.length ? `\n\nCoffeehouse reviewed ${reviewed.map((m) => `#${m.seq}`).join(", ")} in the background already: nothing to do for ${reviewed.length === 1 ? "it" : "them"}.` : "";
+      // A request with a run (review-runs.mjs; a failed one is given back and
+      // has none) is that run's: said by where it stands, never listed as one
+      // to review here.
+      const runs = runsByRequest(view);
+      const open = reviewAsksOpen(view);
+      const withRun = (state) => [...new Map([...open, ...unread].map((m) => [m.seq, m])).values()].filter((m) => state(runs.get(m.seq)));
+      const nums = (list) => list.map((m) => `#${m.seq}`).join(", ");
+      const inBackground = withRun((r) => r && !r.inSession && (r.state === "queued" || LIVE.has(r.state)));
+      const toReview = open.filter((m) => !unreadSeqs.has(m.seq) && !runs.has(m.seq));
+      const elsewhere = inBackground.length ? `\n\nCoffeehouse is reviewing ${nums(inBackground)} in a session of its own: don't review or answer ${inBackground.length === 1 ? "it" : "them"} here.` : "";
+      const reviewed = withRun((r) => r && ["posted", "outdated"].includes(r.state)).filter((m) => unreadSeqs.has(m.seq));
+      const drafted = withRun((r) => r?.state === "drafted");
+      const held = withRun((r) => r?.state === "held");
+      const unposted = withRun((r) => r?.state === "failed" && r.kept);
+      const reviewsDone =
+        (reviewed.length ? `\n\nCoffeehouse reviewed ${nums(reviewed)} already: nothing to do for ${reviewed.length === 1 ? "it" : "them"}.` : "") +
+        drafted.map((m) => `\n\nThe review for #${m.seq} is written and kept for your user: it waits for them to read it (${runs.get(m.seq).draft ?? runs.get(m.seq).resultFile}) and say post. Don't review it again.`).join("") +
+        held.map((m) => `\n\nThe review for #${m.seq} is held, not posted: ${runs.get(m.seq).why ?? "it may contain a key or password"}. It waits for your user to look (${runs.get(m.seq).resultFile}). Don't review it again.`).join("") +
+        unposted.map((m) => `\n\nThe review for #${m.seq} is written but wasn't posted: ${runs.get(m.seq).why ?? "posting it failed"}. It is kept in ${runs.get(m.seq).kept}. Don't review it again: once your user has fixed what stopped it and says post, in their own words, call review with action post and its number.`).join("");
       const reviewsLeft = elsewhere + reviewsDone + (toReview.length
         ? `\n\n== Review requests not yet reviewed (${toReview.length}) ==\nRead before, still waiting for your review (review, action checkout, with its number).\n\n${formatMessages(toReview, view)}`
         : "");

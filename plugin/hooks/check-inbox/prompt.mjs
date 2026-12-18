@@ -6,7 +6,6 @@ import { newRoomOffer, presenceLine } from "../../server/src/inbox.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
 import { answersSomeone, namedOnly } from "../../server/src/people.mjs";
 import { modeOf } from "../../server/src/mode.mjs";
-import { heldReviews, prName, readyToApprove } from "../../server/src/review.mjs";
 import { isShortWake, wakeRules } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, isRoomName, autoJoinNote, homeDir, isPlainName, noteAutoJoin, settings } from "../../server/src/store.mjs";
 import { actsNamesFor } from "./checks.mjs";
@@ -70,7 +69,7 @@ export function promptNotes() {
   // the module is told they were (it sends them itself if this never runs).
   // They are the person's standing words; no message chooses a prompt's text.
   if (isShortWake(input.prompt)) {
-    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: answersSomeone(settings(homeDir()), store), review: store.hookState().wakeReview === true, people: namedOnly(settings(homeDir()), store), acts: claudeCode ? actsNamesFor(store.hookState().wakeSeq) : null }));
+    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: answersSomeone(settings(homeDir()), store), review: store.hookState().wakeReview === true, posted: store.hookState().wakePosted === true, people: namedOnly(settings(homeDir()), store), acts: claudeCode ? actsNamesFor(store.hookState().wakeSeq) : null }));
     // With them, the permission mode Claude Code says this session is in, for
     // when the module asks whether the turn may run tools (event "acts"): the
     // module isn't told it. Kept with the wake and the session it is for, so
@@ -124,22 +123,6 @@ export function promptNotes() {
   // the "joined the coffeehouse" notice leaves the line above the prompt. A turn
   // Coffeehouse started itself isn't the person, and leaves it.
   if (!isShortWake(input.prompt) && (store.hookState().joins ?? []).length) store.updateHookState({ joins: [] });
-  // Reviews this person's agent did while they were away, with decisions
-  // only they can make: said once per list, when they next write.
-  const ready = new Set(readyToApprove(store).map((e) => e.seq));
-  const waiting = heldReviews(store).filter((e) => !e.seen && isPlainName(e.author) && (e.human.length || ready.has(e.seq)));
-  const told = store.hookState().reviewsToldAt ?? 0;
-  const untold = waiting.filter((e) => e.at > told);
-  if (untold.length) {
-    store.updateHookState({ reviewsToldAt: Math.max(...untold.map((e) => e.at)) });
-    const items = untold.reduce((n, e) => n + e.human.length, 0);
-    lines.push(
-      `coffeehouse: ${untold.map((e) => `${q(e.author)}'s pull request ${prName(e.pr)}`).join(" and ")} ${untold.length === 1 ? "was" : "were"} reviewed for your user. ` +
-        (items
-          ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so ("show reviews") or once their request is done.`
-          : `Nothing is left to fix or decide, so ${untold.length === 1 ? "it is" : "they are"} ready for them to approve, which only they do. Tell them in one line.`),
-    );
-  }
   // The repo's room, joined by itself at session start or on a move into
   // this folder (see autoJoinPlan): said once, when the person next writes.
   try {

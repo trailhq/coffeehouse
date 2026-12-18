@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentTag, clientFeatures } from "../../server/src/agent.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
+import { inReviewSession } from "../../server/src/review-session.mjs";
 import { MAIN_ROOM, Store, findHouse, otherHouses, roomNameFrom, adoptRooms, agentSessionDir, bindSession, boundProjectDir, homeDir, hookProjectDir, oldHomes, pluginVersion } from "../../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
@@ -36,7 +37,7 @@ export const event = args[0];
 // Whether this run has answered already (see emit): a session's start says
 // one thing, not two.
 export let emitted = false;
-const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work"].includes(event);
+const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work"].includes(event);
 // What every event shares, set by setUp() in check-inbox.mjs's order;
 // `room` is read after the pretool hold (readRoom).
 export let input, session, claudePid, bound, folderHouse, looking, house, store, room;
@@ -46,6 +47,14 @@ export let input, session, claudePid, bound, folderHouse, looking, house, store,
 // home adopted, the session, its folder's coffeehouse and room, and the
 // session's binding to its folder.
 export async function setUp() {
+  // A review session (server/src/review-session.mjs) is not in a coffeehouse:
+  // nothing is joined, offered or told, before any store is opened. Only the
+  // module's events expect an answer, and it is the empty one; status says
+  // only that this is a review session, so the module draws no line.
+  if (inReviewSession()) {
+    if (fromMod) process.stdout.write(event === "status" ? '{"reviewSession":true}\n' : "{}\n");
+    process.exit(0);
+  }
   input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
   for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
   // The session's folder, as its hooks see it: the one it's in now, wherever

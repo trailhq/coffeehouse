@@ -832,7 +832,6 @@ test("the inbox sorts what's new into waiting on me, replies, answered for me an
   assert.deepEqual(seqs(s.rest), [1, 3, 4, 7, 9], "everything else unread, each message in one section only");
 
   assert.deepEqual(headlineItems(store, now), {
-    decisions: [],
     waitingOnMe: [{ who: "Prats", quote: "should the page stay up while we move?" }],
     replies: [{ who: "Nithin", quote: "yes, taking track 4 today" }],
     answeredForYou: [{ who: "Revanth", quote: "PR 9 is stacked on PR 8." }],
@@ -1496,12 +1495,14 @@ test("a review field is kept only when it is a plain link, a full commit id and 
   }
 });
 
-test("a review request is an ask to a named reviewer, and findings answer it", () => {
+test("a review request is an ask to a named reviewer, and the posted line answers it", () => {
   assert.equal(reviewSendError(REVIEW, { kind: "ask", to: ["Sam"] }), null);
   assert.match(reviewSendError(REVIEW, { kind: "ask", to: [] }), /addressed to the reviewer by name/);
   assert.match(reviewSendError(REVIEW, { kind: "tell", to: ["Sam"] }), /is an ask/);
-  assert.equal(reviewSendError({ ...REVIEW, kind: "findings" }, { kind: "answer", reply_to: 4 }), null);
-  assert.match(reviewSendError({ ...REVIEW, kind: "decisions" }, { kind: "tell" }), /kind answer, with reply_to/);
+  assert.equal(reviewSendError({ ...REVIEW, kind: "posted" }, { kind: "answer", reply_to: 4 }), null);
+  assert.match(reviewSendError({ ...REVIEW, kind: "posted" }, { kind: "tell" }), /kind answer, with reply_to/);
+  // The kinds of the room-side review rounds are no longer understood.
+  for (const kind of ["findings", "fixes", "waiting", "decisions"]) assert.match(reviewSendError({ ...REVIEW, kind }, { kind: "answer", reply_to: 4 }), /a kind: request, posted/);
   assert.match(reviewSendError({ ...REVIEW, commit: "abc" }, { kind: "ask", to: ["Sam"] }), /full commit id/);
 });
 
