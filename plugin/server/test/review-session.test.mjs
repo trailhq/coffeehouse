@@ -2,7 +2,7 @@
 // but does nothing.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,7 +39,8 @@ test("a review session's hooks neither join nor offer a room", () => {
       env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: repo, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "", ...env },
     }).toString();
   for (const event of ["session", "prompt", "tool", "stop"]) assert.equal(run(event, { [REVIEW_SESSION_ENV]: "x" }), "", event);
-  assert.deepEqual(JSON.parse(run("status", { [REVIEW_SESSION_ENV]: "x" })), {});
+  assert.deepEqual(JSON.parse(run("status", { [REVIEW_SESSION_ENV]: "x" })), { reviewSession: true });
+  assert.deepEqual(JSON.parse(run("mode", { [REVIEW_SESSION_ENV]: "x" })), {});
   // Nothing was written: no room, no note that one was joined.
   const written = fs.readdirSync(home, { recursive: true }).filter((f) => /room\.json|auto-join/.test(String(f)));
   assert.deepEqual(written, []);
@@ -63,4 +64,13 @@ test("a review session's server refuses every tool", async () => {
   } finally {
     await s.client.close();
   }
+});
+
+test("a review session's pull request report exits without reading the store or posting", () => {
+  const home = tmp("coffeehouse-rs-home-");
+  const script = path.join(path.dirname(HOOK), "report-pr.mjs");
+  const ran = spawnSync(process.execPath, [script, "5"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_NO_COUNT: "0", CLAUDE_PROJECT_DIR: repoWithInvite(), [REVIEW_SESSION_ENV]: "x" }, encoding: "utf8" });
+  assert.equal(ran.status, 0);
+  assert.equal(ran.stdout, "");
+  assert.deepEqual(fs.readdirSync(home), []);
 });

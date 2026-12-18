@@ -168,9 +168,10 @@ let otherHousesRead = null;
 const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context"].includes(event);
 // A review session (server/src/review-session.mjs) is not in a coffeehouse:
 // nothing is joined, offered or told, before any store is opened. Only the
-// module's events expect an answer, and it is the empty one.
+// module's events expect an answer, and it is the empty one; status says
+// only that this is a review session, so the module draws no line.
 if (inReviewSession()) {
-  if (fromMod) process.stdout.write("{}\n");
+  if (fromMod) process.stdout.write(event === "status" ? '{"reviewSession":true}\n' : "{}\n");
   process.exit(0);
 }
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");

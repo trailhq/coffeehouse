@@ -306,6 +306,20 @@ test('outside a room the line says Coffeehouse is here, and its button opens the
   await ui.unmount()
 })
 
+// A review session: check-inbox says so in status, and the module draws no
+// line and starts nothing.
+test('in a review session the line is empty and nothing is woken', async ($, on) => {
+  const shown = engine(on, [{ reviewSession: true }], 0, { pane: true })
+  await start($)
+
+  expect(headline({ reviewSession: true } as never)).toBeUndefined()
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBeUndefined()
+  expect(shown.prompts).toEqual([])
+  expect(shown.toasts).toEqual([])
+  await ui.unmount()
+})
+
 test('when the repo has a room to join, the line says that instead', async ($, on) => {
   engine(on, [{ inRoom: false, dir: '/work/app', offer: { kind: 'repo' } }], 0, { pane: true })
   await start($)

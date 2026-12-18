@@ -52,6 +52,9 @@ type OtherHouse = { house: string; forMe: number; ask?: (AskThere & { room?: str
 
 type Status = {
   inRoom: boolean
+  // A review session (see server/src/review-session.mjs): Coffeehouse does
+  // nothing there, so no line is drawn.
+  reviewSession?: boolean
   // The room inside the coffeehouse this folder is in ("main" for its
   // first), and the other rooms it follows. Absent from an older script.
   room?: string
@@ -423,6 +426,7 @@ function outsideLine(s: Status): Headline {
 // thing that is also true. Outside a room, that Coffeehouse is here. Only
 // messages meant for me can lead; everything else unread is in the count.
 export function headline(s: Status): Headline | undefined {
+  if (s.reviewSession === true) return undefined
   if (!s.inRoom) return outsideLine(s)
   const none = { notes: {}, unread: 0 }
   if (!s.connected) return { ...none, icon: '○', lead: 'Coffeehouse offline · reconnecting', tone: 'trouble' }
