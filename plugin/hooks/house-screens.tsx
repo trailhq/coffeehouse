@@ -26,10 +26,9 @@ import { inviteCode } from './room'
 import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, reactionLine, repliedToOf, rootOf, routeOf, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
-import { contextOf, heldDraft, homeModel, keyOf } from './house-model'
-import { terminalHome } from './house-terminal'
-import { appHome } from './house-app'
-import type { Tool } from './house-kit'
+import { contextOf, heldDraft, homeModel, keyOf, openedModel } from './house-model'
+import { terminalHome, terminalMessage } from './house-terminal'
+import { appHome, appMessage } from './house-app'
 import { kitOf } from './house-kit'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, ROW_IN, RULE, TL_COL, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
 
@@ -37,7 +36,7 @@ import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, 
 export type { Actions, El, HouseData, SendBox, Target } from './house-model'
 
 export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
-  const { Box, Text, Button, Markdown, Input } = el
+  const { Box, Text, Button, Input } = el
   const { can, view, heard, people, me } = d
   // The screens below still draw both looks in one place; the ones split
   // into a model and a renderer per look (house-model.ts) don't read this.
@@ -46,7 +45,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // an app lays out by its own measure.
   const { narrow, short } = can
   const c = contextOf(d)
-  const { screen, under, room, fresh, moves, moveAt, find, forMe } = c
+  const { screen, under, room, fresh, moves, find, forMe } = c
   const kit = kitOf(el, c, act)
   const { Pic, keep, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, sectionHead } = kit
 
@@ -670,38 +669,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
   )
 
-  // On an opened move: its one main action, which starts the sentence in
-  // Claude's prompt (the person presses Enter there), and Done.
-  const moveActs = (m: Msg) => {
-    const x = moveAt(m.seq)
-    if (!x || !moves?.yours.includes(x)) return null
-    const pr = x.pr
-    const where = pr ? `${pr.url}` : ''
-    const main =
-      x.kind === 'review' && pr
-        ? { label: 'Review it', text: `Review ${where} (${x.who} asked in #${x.seq})` }
-        : (x.kind === 'changes' || x.kind === 'comments') && pr
-          ? { label: 'Fix it', text: `Apply ${x.who}'s review on ${where}` }
-          : x.kind === 'fix' && pr
-            ? { label: 'Fix it', text: `Apply ${x.who}'s notes in #${x.seq} on ${where}` }
-            : x.kind === 'approved' && pr
-              ? { label: 'Merge it', text: `Merge ${where}` }
-              : null
-    const prLine = pr ? `${pr.title ? pr.title : `PR ${pr.number}`} · ${pr.state}` : null
-    // Nothing left to draw: the bar (the terminal's words) holds the rest.
-    if (!main && !prLine) return graphic ? <Box key="mv-acts" /> : null
-    return (
-      <Box key="mv-acts" flexDirection="column" gap="xs">
-        {prLine ? small('mv-acts-pr', prLine) : null}
-        <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
-          {/* No Reply here: the box under the message is the reply. */}
-          {main ? <Button key="mv-main" label={main.label} variant="primary" onPress={() => act.fill(main.text, { room: x.room, seq: x.seq, what: main.label.split(' ')[0]!.toLowerCase() })} /> : null}
-          {/* Draft, On it and Done are on the bar, the terminal's words. */}
-        </Box>
-      </Box>
-    )
-  }
-
   const roomScreen = () => {
     // Activity, home with Whose move: a model of what is on it, drawn for
     // the surface's look (house-terminal.tsx, house-app.tsx).
@@ -760,90 +727,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             box show at any height. */}
         <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0, overflowY: 'scroll' as const })}>
           {rows.length ? rows : alone && !onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', onlyForYou ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.')}</Box>}
-        </Box>
-      </Box>
-    )
-  }
-
-  // ------------------------------------------------------------ inside a message
-
-  // Opening any message opens its whole thread, as in Slack: the first
-  // message on top, every reply under it in order.
-  // The hover bar on an opened message and on each reply: the same as in
-  // the room, minus Reply, which is the box at the foot.
-  // The terminal draws the same as words under the message.
-  const openedBar = (key: string, x: Msg, draft: boolean) => {
-    const num = <Box key={`${key}-num`} paddingX={1}><Text size="caption" dimColor>{`#${x.seq}`}</Text></Box>
-    const drawn = (items: (Tool | null)[]) => (graphic ? toolBar(key, items, num) : toolWords(`${key}-tools`, items))
-    // Yours: only while you wait on someone for it, the same two as Waiting
-    // on: Nudge, or Done to stop waiting.
-    if (x.from === me) {
-      const w = moves?.waiting.find(v => (!v.room || v.room === room) && (v.seq === x.seq || v.key.startsWith(`seq:${x.seq}|`)))
-      if (!w) return null
-      return drawn([
-        tool(`${key}-nudge`, `Nudge ${w.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'ask' ? 'question' : 'message'} #${x.seq}${w.room ? ` in #${w.room}` : ''}, for ${w.who}`)),
-        tool(`${key}-stop`, `Done: you're not waiting on ${w.who} any more`, 'Done', 'done', () => act.stopWaiting(w)),
-      ])
-    }
-    const r: HouseReply = { seq: x.seq, from: x.from, kind: x.kind }
-    const onIt = x.needs ? x.needs.mine === 'seen' : (x.reactions ?? []).some(a => a.who === me && a.what === 'seen')
-    return drawn([
-      draft && !x.needs?.draft ? tool(`${key}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)) : null,
-      onIt ? null : tool(`${key}-seen`, `On it: tell ${x.from} you're on it`, 'On it', 'seen', () => act.react(x, 'seen')),
-      tool(`${key}-done`, `Done: tell ${x.from} it's done`, 'Done', 'done', () => act.react(x, 'done')),
-    ])
-  }
-  // A message here you can act on greys under the pointer, as a room row
-  // does, so the bar sits on the edge of what it acts on.
-  // Every message keeps the same room around it, so lit or not they line up.
-  const waitingOn = (seq: number) => Boolean(moves?.waiting.some(v => (!v.room || v.room === room) && (v.seq === seq || v.key.startsWith(`seq:${seq}|`))))
-  const lit = (x: { from: string; seq: number }) => (graphic ? { paddingRight: 'sm' as const, paddingY: 'xs' as const, ...round, ...(x.from !== me || waitingOn(x.seq) ? { hover: { backgroundColor: CARD } } : {}) } : {})
-  const messageScreen = (opened: number) => {
-    const seq = rootOf(opened, heard)
-    const m = find(seq)
-    if (!m) return <Box key="message" flexDirection="column" gap="sm" {...edge}>{[backRow(), small('gone', 'This message is no longer kept here.')]}</Box>
-    const t = threadOf(seq, heard)
-    const seat = seatOf(people, m.from)
-    const reacted = reactionLine(m, me)
-    const mine = forMe(m)
-    // A reply Claude drafted for it, held for the person: in place of "No
-    // reply yet" and of asking for a draft.
-    const held = m.from === me ? undefined : (m.needs?.draft ?? moves?.yours.find(x => x.seq === seq && (!x.room || x.room === room))?.draft)
-    const waiting = !held && m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done')
-    return (
-      <Box key="message" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
-        {backRow()}
-        {/* In a terminal the thread is what scrolls, under ‹ Back: a long
-            one never pushes the box below out of sight. */}
-        <Box key="thread" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...(graphic ? {} : { overflowY: 'scroll' as const })}>
-        <Box key="msg" flexDirection="row" alignItems="flex-start" gap={1} {...lit(m)}>
-          {face('msg-face', { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look }, 30)}
-          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
-            {head('msg-head', routeOf(m, me, room), shortAgo(m.ago))}
-            <Markdown key="msg-body" text={m.body} />
-            {waiting ? small('msg-wait', '○ No reply yet') : null}
-            {reacted ? small('msg-react', reacted) : null}
-            {held ? draftBlock(heldDraft(act, 'msg', { seq: m.seq, from: m.from, kind: m.kind }, held, { after: 'back', foot: true })) : null}
-            {moveActs(m)}
-            {graphic ? null : openedBar('msg-bar', m, !held)}
-          </Box>
-          {graphic ? openedBar('msg-bar', m, !held) : null}
-        </Box>
-        {t.replies.map(r => {
-          const rs = seatOf(people, r.from)
-          return (
-            <Box key={`re-${r.seq}`} flexDirection="row" alignItems="flex-start" gap={1} paddingLeft={graphic ? 4 : 2} minWidth={0} {...lit(r)}>
-              {face(`re-${r.seq}-face`, { name: r.from, colour: r.colour ?? rs?.colour, initials: r.initials ?? rs?.initials, isAgent: rs?.isAgent, role: rs?.role }, 22)}
-              <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-                {head(`re-${r.seq}-head`, routeOf(r, me, room), shortAgo(r.ago), 'footnote', true)}
-                <Markdown key={`re-${r.seq}-body`} text={r.body} />
-                {reactionLine(r, me) ? small(`re-${r.seq}-react`, reactionLine(r, me)) : null}
-                {graphic ? null : openedBar(`re-${r.seq}-bar`, find(r.seq) ?? r, false)}
-              </Box>
-              {graphic ? openedBar(`re-${r.seq}-bar`, find(r.seq) ?? r, false) : null}
-            </Box>
-          )
-        })}
         </Box>
       </Box>
     )
@@ -1532,8 +1415,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     switch (s.kind) {
       case 'people':
         return peopleScreen()
-      case 'message':
-        return messageScreen(s.seq)
+      case 'message': {
+        // A model of the thread, drawn for the surface's look.
+        const m = openedModel(c, act, s.seq)
+        return graphic ? appMessage(el, kit, m) : terminalMessage(el, kit, m)
+      }
       case 'person':
         return personScreen(s.name)
       case 'rooms':

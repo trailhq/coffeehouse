@@ -9,9 +9,9 @@
 
 import type { Elements, UiPressArgument } from 'claude-code'
 import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
-import { letters, preview } from './room-scene'
+import { letters, preview, shortAgo } from './room-scene'
 import type { InRoom, People, Route, Screen, Seat } from './house-scene'
-import { HOME, initialsOf, repliedToOf, routeOf, routeText, seatLabel, seatOf } from './house-scene'
+import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf } from './house-scene'
 import type { Abilities } from './surface'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
@@ -455,5 +455,137 @@ export function homeModel(c: Ctx, act: Actions): HomeModel {
       open: d.closedOpen,
       items: d.closedOpen ? mv.closed.map(x => ({ key: keyOf(x.key), line: x.line, why: `${x.why ?? 'closed'} · ${x.ago}` })) : [],
     },
+  }
+}
+
+// ------------------------------------------------------------ inside a message
+
+// ‹ Back, on every screen but the tabs: to the room, or the screen under it.
+export const backTo = (c: Ctx, s: Screen) => (s.kind === 'room' ? `#${c.room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : 'Back')
+export const backAction = (c: Ctx, act: Actions): Action => action('back', `Back to ${backTo(c, c.under)}`, '‹ Back', undefined, act.back)
+
+// One message of an opened thread, the first or a reply.
+export type Post = {
+  key: string
+  seq: number
+  face: Faceable
+  route: Route
+  ago: string
+  body: string
+  reacted: string
+  // Its tools: On it, Done and, on the first, Draft; on your own message
+  // you wait on, Nudge and Done. Null where it has none (yours, not waited
+  // on). Reply is the box at the foot.
+  tools: Action[] | null
+  // It has tools, or isn't yours: it greys under the pointer, as a room row.
+  hoverable: boolean
+}
+export type OpenedModel = {
+  back: Action
+  // No longer kept here.
+  gone: boolean
+  root: (Post & {
+    // An ask nobody answered or marked done yet.
+    waiting: boolean
+    // A reply Claude drafted for it, held for the person, in place of "No
+    // reply yet" and of asking for a draft.
+    held: Held | null
+    // On one of your For you items: its pull request, and its one main
+    // action, which starts the sentence in Claude's prompt. Null on any
+    // other message.
+    acts: { pr: string | null; main: Action | null } | null
+  }) | null
+  replies: Post[]
+}
+
+// The tools on an opened message and on each reply: the same as in the
+// room, minus Reply, which is the box at the foot. `draft`: Draft is
+// offered (the first message, with no draft held).
+function openedTools(c: Ctx, act: Actions, key: string, x: Msg, draft: boolean): Action[] | null {
+  // Yours: only while you wait on someone for it, the same two as Waiting
+  // on: Nudge, or Done to stop waiting.
+  if (x.from === c.me) {
+    const w = c.moves?.waiting.find(v => (!v.room || v.room === c.room) && (v.seq === x.seq || v.key.startsWith(`seq:${x.seq}|`)))
+    if (!w) return null
+    return [
+      action(`${key}-nudge`, `Nudge ${w.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'ask' ? 'question' : 'message'} #${x.seq}${w.room ? ` in #${w.room}` : ''}, for ${w.who}`)),
+      action(`${key}-stop`, `Done: you're not waiting on ${w.who} any more`, 'Done', 'done', () => act.stopWaiting(w)),
+    ]
+  }
+  const r: HouseReply = { seq: x.seq, from: x.from, kind: x.kind }
+  const onIt = x.needs ? x.needs.mine === 'seen' : (x.reactions ?? []).some(a => a.who === c.me && a.what === 'seen')
+  return [
+    draft && !x.needs?.draft ? action(`${key}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)) : null,
+    onIt ? null : action(`${key}-seen`, `On it: tell ${x.from} you're on it`, 'On it', 'seen', () => act.react(x, 'seen')),
+    action(`${key}-done`, `Done: tell ${x.from} it's done`, 'Done', 'done', () => act.react(x, 'done')),
+  ].filter((a): a is Action => a !== null)
+}
+
+// On an opened For you item: its pull request, and its one main action.
+function openedActs(c: Ctx, act: Actions, m: Msg): { pr: string | null; main: Action | null } | null {
+  const x = c.moveAt(m.seq)
+  if (!x || !c.moves?.yours.includes(x)) return null
+  const pr = x.pr
+  const where = pr ? `${pr.url}` : ''
+  const main =
+    x.kind === 'review' && pr
+      ? { label: 'Review it', text: `Review ${where} (${x.who} asked in #${x.seq})` }
+      : (x.kind === 'changes' || x.kind === 'comments') && pr
+        ? { label: 'Fix it', text: `Apply ${x.who}'s review on ${where}` }
+        : x.kind === 'fix' && pr
+          ? { label: 'Fix it', text: `Apply ${x.who}'s notes in #${x.seq} on ${where}` }
+          : x.kind === 'approved' && pr
+            ? { label: 'Merge it', text: `Merge ${where}` }
+            : null
+  return {
+    pr: pr ? `${pr.title ? pr.title : `PR ${pr.number}`} · ${pr.state}` : null,
+    main: main ? action('mv-main', main.label, main.label, undefined, () => act.fill(main.text, { room: x.room, seq: x.seq, what: main.label.split(' ')[0]!.toLowerCase() })) : null,
+  }
+}
+
+const waitingOn = (c: Ctx, seq: number) => Boolean(c.moves?.waiting.some(v => (!v.room || v.room === c.room) && (v.seq === seq || v.key.startsWith(`seq:${seq}|`))))
+
+// Opening any message opens its whole thread, as in Slack: the first
+// message on top, every reply under it in order.
+export function openedModel(c: Ctx, act: Actions, opened: number): OpenedModel {
+  const { d, me, room, moves, find } = c
+  const back = backAction(c, act)
+  const seq = rootOf(opened, d.heard)
+  const m = find(seq)
+  if (!m) return { back, gone: true, root: null, replies: [] }
+  const t = threadOf(seq, d.heard)
+  const seat = seatOf(d.people, m.from)
+  const held = m.from === me ? undefined : (m.needs?.draft ?? moves?.yours.find(x => x.seq === seq && (!x.room || x.room === room))?.draft)
+  return {
+    back,
+    gone: false,
+    root: {
+      key: 'msg',
+      seq: m.seq,
+      face: { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look },
+      route: routeOf(m, me, room),
+      ago: shortAgo(m.ago),
+      body: m.body,
+      reacted: reactionLine(m, me),
+      tools: openedTools(c, act, 'msg-bar', m, !held),
+      hoverable: m.from !== me || waitingOn(c, m.seq),
+      waiting: !held && m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done'),
+      held: held ? heldDraft(act, 'msg', { seq: m.seq, from: m.from, kind: m.kind }, held, { after: 'back', foot: true }) : null,
+      acts: openedActs(c, act, m),
+    },
+    replies: t.replies.map(r => {
+      const rs = seatOf(d.people, r.from)
+      return {
+        key: `re-${r.seq}`,
+        seq: r.seq,
+        face: { name: r.from, colour: r.colour ?? rs?.colour, initials: r.initials ?? rs?.initials, isAgent: rs?.isAgent, role: rs?.role },
+        route: routeOf(r, me, room),
+        ago: shortAgo(r.ago),
+        body: r.body,
+        reacted: reactionLine(r, me),
+        tools: openedTools(c, act, `re-${r.seq}-bar`, find(r.seq) ?? r, false),
+        hoverable: r.from !== me || waitingOn(c, r.seq),
+      }
+    }),
   }
 }

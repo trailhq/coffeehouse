@@ -9,7 +9,7 @@
 //   with none to show. (Today's surfaces that draw this pane all do.)
 
 import type { RenderNode } from 'claude-code'
-import type { El, HomeModel, MoveItem } from './house-model'
+import type { El, HomeModel, MoveItem, OpenedModel, Post } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
 import { CARD, toolSvg } from './house-pictures'
@@ -130,6 +130,56 @@ export function appHome(el: El, kit: Kit, can: Abilities, m: HomeModel, happenin
       {kit.waitingSection(m, moveRow)}
       {kit.sentFor(m)}
       {kit.closedFoot(m)}
+    </Box>
+  )
+}
+
+// An opened message and its thread. Each message greys under the pointer,
+// with its tools on a bar at its top right; the whole pane scrolls.
+export function appMessage(el: El, kit: Kit, m: OpenedModel): RenderNode {
+  const { Box, Markdown, Text } = el
+  const { face, head, small, edge, round, toolBar, draftBlock, backRow } = kit
+  const root = m.root
+  if (m.gone || !root) return kit.goneMessage()
+  const bar = (p: Post) =>
+    p.tools
+      ? toolBar(`${p.key}-bar`, p.tools, (
+          <Box key={`${p.key}-bar-num`} paddingX={1}>
+            <Text size="caption" dimColor>{`#${p.seq}`}</Text>
+          </Box>
+        ))
+      : null
+  // Every message keeps the same room around it, so lit or not they line up.
+  const lit = (p: Post) => ({ paddingRight: 'sm' as const, paddingY: 'xs' as const, ...round, ...(p.hoverable ? { hover: { backgroundColor: CARD } } : {}) })
+  return (
+    <Box key="message" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge} overflowY="scroll">
+      {backRow()}
+      <Box key="thread" flexDirection="column" gap="sm" flexGrow={1} minHeight={0}>
+        <Box key="msg" flexDirection="row" alignItems="flex-start" gap={1} {...lit(root)}>
+          {face('msg-face', root.face, 30)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
+            {head('msg-head', root.route, root.ago)}
+            <Markdown key="msg-body" text={root.body} />
+            {root.waiting ? small('msg-wait', '○ No reply yet') : null}
+            {root.reacted ? small('msg-react', root.reacted) : null}
+            {root.held ? draftBlock(root.held) : null}
+            {/* Nothing left to draw: the bar holds the rest. */}
+            {root.acts ? (root.acts.main || root.acts.pr ? kit.mainActs(root.acts) : <Box key="mv-acts" />) : null}
+          </Box>
+          {bar(root)}
+        </Box>
+        {m.replies.map(r => (
+          <Box key={r.key} flexDirection="row" alignItems="flex-start" gap={1} paddingLeft={4} minWidth={0} {...lit(r)}>
+            {face(`${r.key}-face`, r.face, 22)}
+            <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+              {head(`${r.key}-head`, r.route, r.ago, 'footnote', true)}
+              <Markdown key={`${r.key}-body`} text={r.body} />
+              {r.reacted ? small(`${r.key}-react`, r.reacted) : null}
+            </Box>
+            {bar(r)}
+          </Box>
+        ))}
+      </Box>
     </Box>
   )
 }

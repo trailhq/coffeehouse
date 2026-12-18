@@ -12,7 +12,7 @@
 // plugin/tests/surface-allowlist.ts).
 
 import type { RenderNode } from 'claude-code'
-import type { El, HomeModel, MoveItem } from './house-model'
+import type { El, HomeModel, MoveItem, OpenedModel, Post } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
 import type { Abilities } from './surface'
@@ -133,6 +133,47 @@ export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, hap
       {kit.waitingSection(m, moveRow)}
       {kit.sentFor(m)}
       {kit.closedFoot(m)}
+    </Box>
+  )
+}
+
+// An opened message and its thread: ‹ Back, then each message with its
+// tools as words under it. The thread is what scrolls, under ‹ Back: a long
+// one never pushes the box below out of sight.
+export function terminalMessage(el: El, kit: Kit, m: OpenedModel): RenderNode {
+  const { Box, Markdown } = el
+  const { face, head, small, edge, toolWords, draftBlock, backRow } = kit
+  const root = m.root
+  if (m.gone || !root) return kit.goneMessage()
+  const bar = (p: Post) => (p.tools ? toolWords(`${p.key}-bar-tools`, p.tools) : null)
+  return (
+    <Box key="message" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge}>
+      {backRow()}
+      <Box key="thread" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} overflowY="scroll">
+        <Box key="msg" flexDirection="row" alignItems="flex-start" gap={1}>
+          {face('msg-face', root.face, 30)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
+            {head('msg-head', root.route, root.ago)}
+            <Markdown key="msg-body" text={root.body} />
+            {root.waiting ? small('msg-wait', '○ No reply yet') : null}
+            {root.reacted ? small('msg-react', root.reacted) : null}
+            {root.held ? draftBlock(root.held) : null}
+            {root.acts && (root.acts.main || root.acts.pr) ? kit.mainActs(root.acts) : null}
+            {bar(root)}
+          </Box>
+        </Box>
+        {m.replies.map(r => (
+          <Box key={r.key} flexDirection="row" alignItems="flex-start" gap={1} paddingLeft={2} minWidth={0}>
+            {face(`${r.key}-face`, r.face, 22)}
+            <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+              {head(`${r.key}-head`, r.route, r.ago, 'footnote', true)}
+              <Markdown key={`${r.key}-body`} text={r.body} />
+              {r.reacted ? small(`${r.key}-react`, r.reacted) : null}
+              {bar(r)}
+            </Box>
+          </Box>
+        ))}
+      </Box>
     </Box>
   )
 }

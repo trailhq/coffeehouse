@@ -12,7 +12,7 @@ import { pressedKey as rekeyed, pressing } from './pressed'
 import type { Route, Screen } from './house-scene'
 import { seatOf } from './house-scene'
 import type { Action, Actions, Ctx, El, Faceable, Held, HomeModel, MoveItem, Msg, ToolIcon } from './house-model'
-import { action, mark } from './house-model'
+import { action, backAction, backTo as backToOf, mark } from './house-model'
 import { CHIP, CLEAR, RULE, SEND, faceSvg, sendSvg, toolSvg } from './house-pictures'
 
 // An action on a message or an item, as a tool row draws it: on desktop an
@@ -23,7 +23,7 @@ export type Kit = ReturnType<typeof kitOf>
 
 export function kitOf(el: El, c: Ctx, act: Actions) {
   const { Box, Text, Button, Input, Svg } = el
-  const { d, me, room, under } = c
+  const { d, me } = c
   const { can, people } = d
   // Tints, rounded corners and the room a highlight reaches past what it
   // holds: the app's look. The terminal would draw a border as a frame.
@@ -173,8 +173,11 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   const count = (key: string, n: number) => <Text key={key} size="footnote" dimColor weight="semibold">{String(n)}</Text>
 
   // ‹ and where it goes back to: the room's name, or the screen under it.
-  const backTo = (s: Screen) => (s.kind === 'room' ? `#${room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : 'Back')
-  const backRow = () => press('back', `Back to ${backTo(under)}`, act.back, <Text dimColor size="footnote">‹ Back</Text>)
+  const backTo = (s: Screen) => backToOf(c, s)
+  const backRow = () => {
+    const b = backAction(c, act)
+    return press(b.id, b.label, b.run, <Text dimColor size="footnote">{b.name}</Text>)
+  }
 
 
   // A reply typed right under the message it answers, so what you reply to
@@ -321,5 +324,20 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
     ) : null
   const reconnecting = (on: boolean) => (on ? <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box> : null)
 
-  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting }
+  // ------------------------------------------------------------ inside a message
+
+  // An opened For you item's pull request and its main action, the same on
+  // every surface. Only where there is one of them to draw.
+  const mainActs = (a: { pr: string | null; main: Action | null }) => (
+    <Box key="mv-acts" flexDirection="column" gap="xs">
+      {a.pr ? small('mv-acts-pr', a.pr) : null}
+      <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
+        {/* No Reply here: the box under the message is the reply. */}
+        {a.main ? <Button key={a.main.id} label={a.main.label} variant="primary" onPress={a.main.run} /> : null}
+      </Box>
+    </Box>
+  )
+  const goneMessage = () => <Box key="message" flexDirection="column" gap="sm" {...edge}>{[backRow(), small('gone', 'This message is no longer kept here.')]}</Box>
+
+  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage }
 }
