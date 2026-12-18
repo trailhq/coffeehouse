@@ -106,6 +106,9 @@ export type RoomView =
       // The coffeehouse on screen when it isn't this folder's: its name as
       // the switcher has it.
       lookingAt?: string
+      // The coffeehouse shown is one made for a session the person shared
+      // (share_session): the pane offers to close it.
+      shared?: boolean
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]
@@ -263,9 +266,14 @@ export type OpenRoom = Place & { file: string; here: boolean; invite?: string }
 // What the room pane lists in a folder with no room, as check-inbox's
 // `rooms` prints it: this folder, the name last used, the rooms the person
 // is in elsewhere and the repo rooms they could join.
+export type ListedRoom = { index: number; label: string; visibility: 'public' | 'private'; joinable: boolean; ask: string[]; members?: number }
 export type RoomsHere = {
-  here: Place & { noFolder: boolean; repo: boolean; published: boolean }
+  // asked: this folder's room is listed for its repo with only whom to ask.
+  here: Place & { noFolder: boolean; repo: boolean; published: boolean; asked?: boolean }
   name: string | null
+  // The rooms the relay lists for this folder's repo, as the last start
+  // found them (none until then): by their number in that list.
+  listed?: ListedRoom[]
   joined: Place[]
   open: OpenRoom[]
 }

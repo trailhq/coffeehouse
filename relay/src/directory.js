@@ -66,10 +66,17 @@ export class Directory extends DurableObject {
 
   // A repo's room, registered or updated by one of its members (index.js
   // checks that). A private room's entry never carries an invite.
-  // False when the repo already lists MAX_REPO_ROOMS other rooms.
+  // When the repo already lists MAX_REPO_ROOMS other rooms, an entry with an
+  // invite (a room someone chose to share) takes the place of the oldest
+  // public entry without one (listed by default, with only whom to ask), so
+  // default listings never crowd out a chosen one. False when there's none.
   async setRoom({ room, visibility, label, sealed = null, ask = [] }) {
     const listed = this.sql.exec(`SELECT 1 FROM rooms WHERE room = ?`, room).toArray().length > 0;
-    if (!listed && this.sql.exec(`SELECT COUNT(*) AS n FROM rooms`).toArray()[0].n >= MAX_REPO_ROOMS) return false;
+    if (!listed && this.sql.exec(`SELECT COUNT(*) AS n FROM rooms`).toArray()[0].n >= MAX_REPO_ROOMS) {
+      const oldest = sealed && visibility !== "private" ? this.sql.exec(`SELECT room FROM rooms WHERE visibility = 'public' AND sealed IS NULL ORDER BY at ASC LIMIT 1`).toArray()[0] : null;
+      if (!oldest) return false;
+      this.sql.exec(`DELETE FROM rooms WHERE room = ?`, oldest.room);
+    }
     this.sql.exec(
       `INSERT OR REPLACE INTO rooms (room, visibility, label, sealed, ask, at) VALUES (?, ?, ?, ?, ?, ?)`,
       room,
