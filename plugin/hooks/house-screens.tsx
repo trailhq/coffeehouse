@@ -1391,11 +1391,14 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       // included. Desktop scrolls the whole pane.
       <Box key="moves" flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
-        {happening()}
+        {/* In a short terminal pane For you comes first, so its first item
+            shows in the rows a hand-over leaves; who's here follows it. */}
+        {short ? null : happening()}
         <Box key="mv-yours" flexDirection="column" gap="sm">
           {sectionHead('mv-yours-h', 'For you', mv.yours.length, true)}
           {mv.yours.length ? mv.yours.map((x, i) => moveRow(x, false, i === 0)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
         </Box>
+        {short ? happening() : null}
         {mv.waiting.length ? (
           <Box key="mv-waiting" flexDirection="column" gap="sm">
             {sectionHead('mv-waiting-h', 'Waiting on', mv.waiting.length, false)}
