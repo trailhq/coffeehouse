@@ -108,7 +108,7 @@ const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 
 
 // One session per test (the kit's hooks are set before the first $), so
 // each screen is its own test on each surface.
-async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, command: string, requestId: string) {
+async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, command: string, requestId: string, props: { bodyColumns?: number; placement?: string; scroll?: { offset: number; bodyRows: number } } = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   on('process.run', (_, e) => {
     if (e.argv.includes('history')) return ran(JSON.stringify({ messages: HISTORY }))
@@ -141,7 +141,7 @@ async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, co
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface, isInteractive: true })
   await $.command.run({ command, args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return (await $.ui.mount({ ...PANE, requestId, surface })) as unknown as Mounted
+  return (await $.ui.mount({ ...PANE, props: { ...PANE.props, ...props }, requestId, surface } as never)) as unknown as Mounted
 }
 
 const actionId = (key: unknown) => String(key).replace(/~\d+$/, '')
@@ -273,6 +273,28 @@ for (const pane of PANES) {
         }
       })
     }
+    // The same screen in a small terminal: 40 cells across and seven rows
+    // above the prompt (an 80x30 window). Narrow and short only move things
+    // about: every action the terminal has is still there, by the same way
+    // in, with nothing excused.
+    if (pane.name !== 'house-next') continue
+    test(`parity: ${id} (terminal, narrow and short)`, async ($, on) => {
+      const ui = await house($, on, 'terminal', step.status, pane.command, pane.requestId, { bodyColumns: 40, placement: 'inline', scroll: { offset: 0, bodyRows: 7 } })
+      let missing: string | null = null
+      for (const p of step.terminalPath ?? step.path) {
+        if (!(await pressAction(ui, p))) {
+          missing = p
+          break
+        }
+      }
+      const small = missing ? null : await actionsOn(ui)
+      await ui.unmount()
+      if (!small) throw new Error(`${id}: a small terminal can't get to this screen: nothing to press for "${missing}" (AGENTS.md, principle 7).`)
+      const t = SEEN[id]!.terminal
+      if (!Array.isArray(t)) throw new Error(`${id}: the terminal walk didn't get there`)
+      const lost = t.filter(a => !small.includes(a))
+      if (lost.length) throw new Error(`${id}: a small terminal loses ${lost.map(a => `"${a}"`).join(', ')}: narrow and short may move an action, never drop it (AGENTS.md, principle 7).`)
+    })
   }
   test(`parity: ${pane.name}: every allowlist entry still excuses something`, () => {
     // Run after the walk above; a screen that failed leaves its entries unused.
