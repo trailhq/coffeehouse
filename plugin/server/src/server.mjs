@@ -11,14 +11,15 @@
 
 // First, so a Node too old to run the rest says so and stops.
 import "./node-version.mjs";
+// Then, so a review session's server stops here (review-gate.mjs).
+import "./review-gate.mjs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { experimentalWakeDeclared } from "./agent.mjs";
-import { reviewerHeld } from "./background.mjs";
 import { readInstall } from "./install.mjs";
 import { boundPluginRoot, boundPluginVersion, pruneSessions } from "./store.mjs";
 import { holdsNow, newerPlugin, settle } from "./swap.mjs";
 import { useEnvironmentProxy } from "./proxy.mjs";
-import { FEATURES, HOST_PID, NO_FOLDER, PLUGIN_ROOT, REVIEWER, VERSION, autoJoining, connection, drafted, draftedDecisions, draftedPost, fail, followRequestSession, home, log, server, sessionDir, signIn, standingCodeRun, store } from "./context.mjs";
+import { FEATURES, HOST_PID, NO_FOLDER, PLUGIN_ROOT, VERSION, autoJoining, connection, drafted, fail, followRequestSession, home, log, server, sessionDir, signIn, standingCodeRun, store } from "./context.mjs";
 import { connect, markOffline, safeFollow } from "./connection.mjs";
 import { dropHouse, others } from "./houses.mjs";
 import { autoJoin } from "./joining.mjs";
@@ -55,7 +56,6 @@ pruneSessions(home);
 // Every tool works on the session's current folder.
 const tool = (name, config, handler) =>
   server.registerTool(name, config, async (args, extra) => {
-    if (REVIEWER && !reviewerHeld(home, REVIEWER)) return fail("This is a background review, and Coffeehouse's check on what it may do isn't running, so nothing can be done here. Stop.");
     followRequestSession(extra?._meta);
     safeFollow();
     // Feedback needs no room, so it works before the folder is known.
@@ -128,7 +128,7 @@ function swapAnswer(now = Date.now()) {
   // and those to the person's other coffeehouses: only this process would
   // hear whether they went.
   const queued = [connection, ...[...others.values()].map((o) => o.conn)].reduce((n, c) => n + (c?.pending?.size ?? 0), 0);
-  ({ holds, since: holdingSince } = holdsNow({ drafted, draftedPost, draftedDecisions, signIn, pendingJoins, autoJoining, standingCodeRun, queued }, holdingSince, now));
+  ({ holds, since: holdingSince } = holdsNow({ drafted, signIn, pendingJoins, autoJoining, standingCodeRun, queued }, holdingSince, now));
   return { type: "swap", to: ready, holds };
 }
 if (process.send) {

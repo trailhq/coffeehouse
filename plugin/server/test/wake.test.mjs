@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { clientFeatures } from "../src/agent.mjs";
 import { newKey } from "../src/crypto.mjs";
 import { Store, bindAgentSession, updateSettings } from "../src/store.mjs";
-import { AUTOMATIC_NOTE_MS, WAKE_MARK, WAKE_SHORT, WOKEN_REVIEW_ACTIONS, allowedInWokenReview, isShortWake, nextWake, noteAutomaticAnswer, sendLabelled, takeAutomaticAnswer, wakeCommand, wakePrompt, wakeRules } from "../src/wake.mjs";
+import { AUTOMATIC_NOTE_MS, WAKE_MARK, WAKE_SHORT, WOKEN_REVIEW_ACTIONS, allowedInWokenReview, isShortWake, wokenFeedback, nextWake, noteAutomaticAnswer, sendLabelled, takeAutomaticAnswer, wakeCommand, wakePrompt, wakeRules } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -558,24 +558,54 @@ test("the review wake's words and the review actions are the same for both agent
   assert.ok(wakePrompt({ from: "x", count: 1, autoAnswer: false, review: true }).includes(WAKE_MARK));
 });
 
-test("only the review tool's reading actions pass a woken review turn", () => {
-  for (const action of ["checkout", "diff", "read", "check", "report"]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), true, action);
-  for (const action of ["list", "decide", "post", "", undefined, "checkout "]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), false, String(action));
+test("only the review tool's reading actions and submit pass a woken review turn", () => {
+  assert.deepEqual(WOKEN_REVIEW_ACTIONS, ["checkout", "diff", "read", "check", "submit", "feedback"]);
+  for (const action of ["checkout", "diff", "read", "check", "submit", "feedback"]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), true, action);
+  // Posting a draft is the person's word, in a turn they typed.
+  for (const action of ["post", "report", "list", "decide", "", undefined, "checkout "]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), false, String(action));
   assert.equal(allowedInWokenReview(REVIEW_TOOL, undefined), false);
   assert.equal(allowedInWokenReview("mcp__evil_coffeehouse__review", { action: "checkout" }), false, "only Coffeehouse's own server");
   assert.equal(allowedInWokenReview("mcp__coffeehouse__review_all", { action: "checkout" }), false);
   assert.equal(allowedInWokenReview("Bash", { action: "checkout" }), false);
 });
 
-test("a wake is a review wake only for a request or fixes addressed to me by name", () => {
+test("a woken review turn hands its review in with submit and sends nothing in the room itself", () => {
+  for (const autoAnswer of [false, true]) {
+    const rules = wakeRules({ autoAnswer, review: true });
+    assert.match(rules, /hand the finished review in with review submit/);
+    assert.match(rules, /Don't send the review, or anything about it, in the room yourself: Coffeehouse posts it on the pull request, or keeps it for my yes, and tells whoever asked in one line\./);
+    assert.doesNotMatch(rules, /review report|the message report gives you/);
+  }
+  assert.match(wakeRules({ autoAnswer: false, review: true }), /the review waits for me to say post/);
+});
+
+test("a posted line wakes the author with suggestion rules, never action", () => {
+  for (const autoAnswer of [false, true]) {
+    const rules = wakeRules({ autoAnswer, posted: true });
+    assert.match(rules, /\[review posted\]/);
+    assert.match(rules, /review tool with action feedback/);
+    assert.match(rules, /fix it/);
+    assert.match(rules, /push back \(and the reason/);
+    assert.match(rules, /next PR/);
+    assert.match(rules, /Change nothing, reply nothing and ask nothing about the review/);
+    assert.match(wakePrompt({ from: "x", count: 1, autoAnswer, posted: true }), /Change nothing, reply nothing and ask nothing about the review/);
+  }
+  assert.doesNotMatch(wakeRules({ autoAnswer: true }), /review posted|feedback/, "an ordinary wake says nothing of it");
+  // Feedback only reads: any woken turn may call it, and nothing else of the review tool.
+  assert.equal(wokenFeedback(REVIEW_TOOL, { action: "feedback" }), true);
+  for (const action of ["submit", "post", "checkout", undefined]) assert.equal(wokenFeedback(REVIEW_TOOL, { action }), false, String(action));
+  assert.equal(wokenFeedback("mcp__evil_coffeehouse__review", { action: "feedback" }), false);
+});
+
+test("a wake is a review wake only for a request addressed to me by name", () => {
   const cases = [
     [{ review: REVIEW }, true, "a request to me"],
-    [{ review: { ...REVIEW, kind: "fixes" } }, true, "fixes to look at again"],
+    [{ review: { ...REVIEW, kind: "fixes" } }, false, "a kind of the old review rounds is a plain ask"],
     [{}, false, "an ordinary question"],
     [{ review: REVIEW, to: ["Sam"] }, false, "a request to someone else never wakes me at all"],
     [{ review: REVIEW, to: null }, false, "a request to nobody by name"],
     [{ review: { ...REVIEW, commit: "abc" } }, false, "a field that can't be read is a plain ask"],
-    [{ review: { ...REVIEW, kind: "findings" }, kind: "answer", reply_to: 1 }, false, "findings are for the author's agent to read, not a review to do"],
+    [{ review: { ...REVIEW, kind: "posted" }, kind: "answer", reply_to: 1 }, false, "a posted line is for the author's agent to read, not a review to do"],
   ];
   for (const [extra, review, why] of cases) {
     const { store } = room();
@@ -620,7 +650,7 @@ test("a review request read during a running turn still wakes the session once t
   assert.equal(wake?.seq, 1);
   assert.equal(wake.review, true);
   assert.match(wake.prompt, /^A Coffeehouse review request from "Priya"'s Codex arrived while this session was idle/);
-  assert.match(wake.prompt, /the inbox tool shows it until you report on it, even once read/);
+  assert.match(wake.prompt, /the inbox tool shows it until it is answered, even once read/);
   assert.equal(store.hookState().pendingWake?.review, true, "its turn may review");
   assert.equal(nextWake({ store, seen }), null, "once");
 });
@@ -712,7 +742,7 @@ test("one person's sessions in two folders of the same room don't both wake for 
   assert.equal(nextWake({ store: b.store, seen: b.seen }), null, "the second sees the person's claim");
   assert.equal(b.store.hookState().wakeSeq, 1, "and lets the message go");
   // Claude Code's claim through the hook is the same person-wide claim.
-  for (const s of [a, b]) s.store.appendMessage(ask(2, { review: { ...REVIEW, kind: "fixes", commit: "b".repeat(40) } }));
+  for (const s of [a, b]) s.store.appendMessage(ask(2, { review: { ...REVIEW, commit: "b".repeat(40) } }));
   const claim = (folder) => JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "rules", "--features=commands,wake"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
   assert.deepEqual(claim(b.folder), { claimed: true, review: true });
   assert.deepEqual(claim(a.folder), { claimed: false, review: false });
@@ -764,20 +794,21 @@ test("an idle session wakes once for a note addressed to me, not only for a ques
   assert.equal(nextWake({ store, seen }), null, "once");
 });
 
-test("a review request is done once answered, reported or replaced by a later one, and a read one is let go after a few days", async () => {
-  const { reviewAsksWaiting, holdReview, REVIEW_OPEN_MS } = await import("../src/review.mjs");
+test("a review request is done once answered, declined or replaced by a later one, and a read one is let go after a few days", async () => {
+  const { reviewAsksWaiting, REVIEW_OPEN_MS } = await import("../src/review.mjs");
   const { store } = room();
   store.appendMessage(ask(1, { review: REVIEW }));
   store.appendMessage(ask(2, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/13" } }));
   store.appendMessage(ask(3, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/14" } }));
   store.markRead(3);
   assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [1, 2, 3], "read or not, none is reviewed yet");
-  store.appendMessage({ seq: 4, ts: Date.now(), from: "Alex", kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } });
-  holdReview(store, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/13" }, seq: 2, author: "Priya", human: [], rounds: 0 });
+  store.appendMessage({ seq: 4, ts: Date.now(), from: "Alex", kind: "answer", reply_to: 1, body: "Reviewed on GitHub.", review: { ...REVIEW, kind: "posted" } });
+  // ✓ done is how the person declines one.
+  store.appendMessage({ seq: 5, ts: Date.now(), from: "Alex", kind: "react", body: "done", reply_to: 2 });
   assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [3]);
-  store.appendMessage(ask(5, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/14", kind: "fixes", commit: "b".repeat(40) } }));
-  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [5], "the fixes take the request's place");
-  store.markRead(5);
+  store.appendMessage(ask(6, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/14", commit: "b".repeat(40) } }));
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [6], "a later request takes the earlier one's place");
+  store.markRead(6);
   assert.deepEqual(reviewAsksWaiting(store, Date.now() + REVIEW_OPEN_MS + 1000).map((m) => m.seq), [], "read, and days old");
 });
 
@@ -797,9 +828,9 @@ function wokenFor(extra, { autoAnswer = false } = {}) {
 test("a turn woken for a review may use the review tool to read, and is refused everything else", () => {
   const { tool, home, folder, store } = wokenFor({ review: REVIEW });
   assert.equal(store.hookState().reviewing.s1, true);
-  for (const action of ["checkout", "diff", "read", "check", "report"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "allow", action);
+  for (const action of ["checkout", "diff", "read", "check", "submit", "feedback"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "allow", action);
   assert.equal(tool("mcp__coffeehouse__inbox"), "allow");
-  for (const action of ["list", "decide", "post"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "deny", `${action} needs the person`);
+  for (const action of ["post", "report", "list", "decide"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "deny", `${action} needs the person`);
   assert.equal(tool(REVIEW_TOOL), "deny");
   assert.equal(tool("Bash", { command: "npm test" }), "deny");
   assert.equal(tool("shell", { command: ["git", "push"] }), "deny");
@@ -810,7 +841,7 @@ test("a turn woken for a review may use the review tool to read, and is refused 
   // The first stop keeps the turn going for the unread question: still held.
   hook("stop", { home, folder });
   assert.equal(tool("Bash", { command: "npm test" }), "deny");
-  assert.equal(tool(REVIEW_TOOL, { action: "report", seq: 1 }), "allow");
+  assert.equal(tool(REVIEW_TOOL, { action: "submit", seq: 1 }), "allow");
   hook("stop", { home, folder, input: { stop_hook_active: true } });
   assert.equal(store.hookState().reviewing.s1, false, "the turn ended, and with it the review");
   hook("prompt", { home, folder, input: { prompt: `A new Coffeehouse message ${WAKE_MARK}. Read it.` } });
@@ -821,19 +852,19 @@ test("a turn woken for an ordinary message can't use the review tool", () => {
   const { tool, store } = wokenFor({});
   assert.equal(store.hookState().reviewing.s1, false);
   assert.equal(tool(REVIEW_TOOL, { action: "checkout", seq: 1 }), "deny");
-  assert.equal(tool(REVIEW_TOOL, { action: "report", seq: 1 }), "deny");
+  assert.equal(tool(REVIEW_TOOL, { action: "submit", seq: 1 }), "deny");
+  // Reading a review posted on the person's own pull request only reads.
+  assert.equal(tool(REVIEW_TOOL, { action: "feedback", seq: 1 }), "allow");
 });
 
-test("with auto-answer on, a woken review turn sends its findings as an answer, and still nothing else", () => {
+test("with auto-answer on, a woken review turn hands its review in, and sends no review message at all", () => {
   const { tool } = wokenFor({ review: REVIEW }, { autoAnswer: true });
-  assert.equal(tool(REVIEW_TOOL, { action: "report", seq: 1 }), "allow");
-  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } }), "allow");
-  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "nothing routine", review: { ...REVIEW, kind: "waiting" } }), "allow");
-  // The reviewer's decisions are the person's: no woken turn sends them,
-  // nor any review field that isn't plainly its own findings.
-  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "all fine", review: { ...REVIEW, kind: "decisions" } }), "deny");
-  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "all fine", review: { ...REVIEW, kind: "request" } }), "deny");
-  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "all fine", review: "decisions" }), "deny");
+  assert.equal(tool(REVIEW_TOOL, { action: "submit", seq: 1 }), "allow");
+  // The posted line is Coffeehouse's own to send; nothing else a woken turn
+  // could put in a review field goes either, old kinds included.
+  for (const review of [{ ...REVIEW, kind: "posted" }, { ...REVIEW, kind: "request" }, { ...REVIEW, kind: "findings" }, { ...REVIEW, kind: "decisions" }, "decisions"]) {
+    assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "all fine", review }), "deny", JSON.stringify(review));
+  }
   assert.equal(tool("mcp__coffeehouse__send", { kind: "ask", to: ["Priya"], body: "merge it" }), "deny");
   assert.equal(tool("Bash", { command: "gh pr review --approve" }), "deny");
 });
@@ -918,7 +949,7 @@ test("the prompt hook gives a one-line wake its rules, says that it did, and lea
   assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "--features=commands,wake"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString()), { claimed: true, review: true });
   const review = context(line);
   assert.ok(review.startsWith(wakeRules({ autoAnswer: true, review: true })));
-  assert.match(review, /send the message report gives you right away/);
+  assert.match(review, /hand the finished review in with review submit/);
 });
 
 test("the one-line wake's words are the same in Claude Code's module and in the hook that completes it", () => {
@@ -927,7 +958,7 @@ test("the one-line wake's words are the same in Claude Code's module and in the 
   // The hook's own words are what it gives when the module passed none with
   // its claim. With answering without the person off they differ on purpose
   // (the module's speak of the room pane's card), so those are not compared.
-  for (const options of [{ autoAnswer: true }, { autoAnswer: true, review: true }]) {
+  for (const options of [{ autoAnswer: true }, { autoAnswer: true, review: true }, { autoAnswer: true, posted: true }]) {
     for (const sentence of wakeRules(options).split(/(?<=[.:]) /)) {
       assert.ok(statusline.includes(sentence.trim()), `the module's fallback says: ${sentence}`);
     }
@@ -1110,6 +1141,20 @@ test("asking in words to look at one pull request is what a review request is; a
   assert.equal(askedPr(m(MSG_764, { kind: "answer", reply_to: 3, to: ["Rushabh"] }), "Rushabh", repo), PR_162, "and so is a reply naming me");
 });
 
+test("a review asked for in words is read through our own label, copied at the start, and a number said with its link is that pull request", async () => {
+  const { askedPr, asksForReview } = await import("../src/review.mjs");
+  const ask = (body) => ({ from: "Alice", kind: "ask", to: ["Bob"], body });
+  const PR_257 = "https://github.com/trailhq/coffeehouse/pull/257";
+  // Word for word as an agent sent it on 2026-12-18.
+  const sent = "[review request: https://github.com/trailhq/coffeehouse/pull/257, asked in words] Bob, asking again: could you review PR #257?";
+  // In a plain folder, in the repository's, and in another's.
+  for (const repo of [null, "trailhq/coffeehouse", "acme/app"]) assert.equal(askedPr(ask(sent), "Bob", repo), PR_257, String(repo));
+  assert.equal(askedPr(ask(`Could you review PR #257 (${PR_257})?`), "Bob", "acme/app"), PR_257);
+  // The label alone asks for nothing, and one further in is a quote of it.
+  assert.equal(asksForReview("[review request: https://github.com/trailhq/coffeehouse/pull/257, asked in words] done, thanks"), false);
+  assert.equal(asksForReview("Sam asked [review request: x] Bob: could you review it?"), false);
+});
+
 test("#764 with no earlier review is a review request: it wakes a review turn, waits, shows as a Review card, and my ✓ declines it", async () => {
   const { reviewAsksWaiting, reviewAsksOpen, reviewAskFor } = await import("../src/review.mjs");
   const { home, folder, store } = room({ name: "Rushabh" });
@@ -1125,7 +1170,7 @@ test("#764 with no earlier review is a review request: it wakes a review turn, w
   assert.equal(woke.review, true, "its wake is a review turn");
   assert.deepEqual(reviewAsksOpen(store).map((x) => [x.seq, x.review.kind, x.review.pr]), [[764, "request", PR_162]]);
   assert.equal(reviewAskFor(store, 764).review.commit, null, "its commit is the pull request's head, taken at checkout");
-  assert.deepEqual(calls, ["api user --jq .login", `pr view ${PR_162} --json author,reviews`], "gh is asked only whose it is and whether I reviewed it");
+  assert.deepEqual(calls, ["api user --jq .login", `pr view ${PR_162} --json author`], "gh is asked only whose it is");
   const status = JSON.parse(execFileSync(process.execPath, [HOOK, "status"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
   assert.deepEqual(status.needsYou.find((x) => x.seq === 764)?.review, { kind: "request", pr: PR_162 }, "the pane's card offers the review");
   hook("prompt", { home, folder, input: { prompt: woke.prompt } });
@@ -1137,29 +1182,21 @@ test("#764 with no earlier review is a review request: it wakes a review turn, w
   conn.close();
 });
 
-test("#764 when I reviewed #162 on GitHub only is a fixes round; PTAL after it takes its place, and gh isn't asked twice", async () => {
+test("#764 after I reviewed #162 is a request again, for its new head; PTAL after it takes its place, and gh isn't asked twice", async () => {
   const { reviewAsksOpen } = await import("../src/review.mjs");
   const { store } = room({ name: "Rushabh" });
+  // What a review of the old rounds left in the room is ignored.
+  store.appendMessage({ seq: 1, ts: Date.now(), from: "Rushabh", kind: "answer", reply_to: 0, body: "Routine (2) …", review: { pr: PR_162, commit: "c".repeat(40), kind: "findings" } });
   const { conn, deliver, calls } = await arrivals(store, { reviewers: { 162: ["anaynanonets", "RushabhNagda11"] } });
   await deliver(764, MSG_764);
-  assert.deepEqual(reviewAsksOpen(store).map((x) => [x.seq, x.review.kind]), [[764, "fixes"]]);
+  assert.deepEqual(reviewAsksOpen(store).map((x) => [x.seq, x.review.kind]), [[764, "request"]]);
   await deliver(766, "Pushed one more fix to PR #162, PTAL");
-  assert.deepEqual(reviewAsksOpen(store).map((x) => [x.seq, x.review.kind]), [[766, "fixes"]], "it takes the place of #764");
+  assert.deepEqual(reviewAsksOpen(store).map((x) => [x.seq, x.review.kind]), [[766, "request"]], "it takes the place of #764");
   assert.equal(calls.length, 2);
-  conn.close();
-});
-
-test("a pull request I reviewed in the room is a fixes round without asking gh; a mention or an ask of someone else asks nothing", async () => {
-  const { reviewAsksOpen } = await import("../src/review.mjs");
-  const { store } = room({ name: "Rushabh" });
-  store.appendMessage({ seq: 1, ts: Date.now(), from: "Rushabh", kind: "answer", reply_to: 0, body: "Routine (2) …", review: { pr: PR_162, commit: "c".repeat(40), kind: "findings" } });
-  const { conn, deliver, calls } = await arrivals(store);
-  await deliver(764, MSG_764);
-  assert.deepEqual(reviewAsksOpen(store).map((x) => [x.seq, x.review.kind]), [[764, "fixes"]]);
   await deliver(767, "FYI PR #170 is merged.");
   await deliver(768, "Could you review PR #170?", { to: ["Sam"] });
-  assert.deepEqual(reviewAsksOpen(store).map((x) => x.seq), [764]);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(reviewAsksOpen(store).map((x) => x.seq), [766], "a mention or an ask of someone else asks nothing");
+  assert.equal(calls.length, 2);
   assert.equal(store.messages().find((x) => x.seq === 768).askedReview, undefined);
   conn.close();
 });
@@ -1215,9 +1252,9 @@ test("the review of one asked in words works on the pull request's head, taken o
     await server.call("review", { action: "checkout", seq: 3 });
     await server.call("review", { action: "diff", seq: 3 });
     assert.deepEqual(store.readJson("review-heads.json", {})[3], { commit: head, branch: "smaller", base: "main" });
-    assert.deepEqual(fs.readFileSync(path.join(bin, "calls"), "utf8").trim().split("\n"), [`pr view ${PR_162} --json headRefOid,headRefName,baseRefName`, "api user --jq .login", `pr view ${PR_162} --json author,reviews`], "asked once, for that pull request");
+    assert.deepEqual(fs.readFileSync(path.join(bin, "calls"), "utf8").trim().split("\n"), [`pr view ${PR_162} --json headRefOid,headRefName,baseRefName`, "api user --jq .login", `pr view ${PR_162} --json author`], "asked once, for that pull request");
     fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho 'HTTP 404: Not Found' >&2\nexit 1\n", { mode: 0o755 });
-    store.appendMessage(ask(4, { from: "Karthik", to: ["Rushabh"], body: "Please re-review PR #162.", askedReview: { pr: PR_162, kind: "fixes" } }));
+    store.appendMessage(ask(4, { from: "Karthik", to: ["Rushabh"], body: "Please re-review PR #162.", askedReview: { pr: PR_162, kind: "request" } }));
     const failed = await server.call("review", { action: "checkout", seq: 4 });
     assert.equal(failed.isError, true);
     assert.match(failed.text, /asks your user in words to review https:\/\/github\.com\/trailhq\/coffeehouse\/pull\/162, and its head commit couldn't be found: the GitHub CLI \(gh\) said: HTTP 404: Not Found/);
@@ -1317,24 +1354,26 @@ test("with no gh to say whose it is, a pull request I asked others to review isn
   assert.equal(await askedReviewFor(store, { seq: 2, ts: Date.now(), from: "Karthik", kind: "ask", to: ["Rushabh"], body: "Could you look at PR #170?" }, { run, repoOf: async () => "trailhq/coffeehouse" }), null);
 });
 
-test("a gh that fails is asked again: signing in later tells a fixes round from a first request", async () => {
+test("a gh that fails is asked again: signing in later tells my own pull request from a teammate's", async () => {
   const { askedReviewFor, askedReviewCache } = await import("../src/asked-review.mjs");
   const { store } = room({ name: "Rushabh" });
   const cache = askedReviewCache();
   let signedIn = false;
   let prFails = true;
+  const logged = [];
   const run = async (args) => {
     if (!signedIn) throw new Error("not logged in");
     if (args[1] === "user") return "rushabh-gh\n";
     if (prFails) throw new Error("HTTP 502");
-    return JSON.stringify({ author: { login: "karthik-gh" }, reviews: [{ author: { login: "rushabh-gh" }, state: "APPROVED" }] });
+    return JSON.stringify({ author: { login: "rushabh-gh" } });
   };
-  const ask = () => askedReviewFor(store, { seq: 9, ts: Date.now(), from: "Karthik", kind: "ask", to: ["Rushabh"], body: MSG_764 }, { cache, run, repoOf: async () => "trailhq/coffeehouse" });
+  const ask = () => askedReviewFor(store, { seq: 9, ts: Date.now(), from: "Karthik", kind: "ask", to: ["Rushabh"], body: MSG_764 }, { cache, run, repoOf: async () => "trailhq/coffeehouse", log: (l) => logged.push(l) });
   assert.equal((await ask()).kind, "request");
   signedIn = true;
   assert.equal((await ask()).kind, "request");
   prFails = false;
-  assert.equal((await ask()).kind, "fixes");
+  assert.equal(await ask(), null, "my own pull request is never reviewed this way");
+  assert.match(logged.at(-1), /#9 asks for a review of .*\/pull\/162, which is your own pull request/, "and the log says why");
 });
 
 test("a slow gh holds up no message and no echo of my own send; the wake waits for it, and comes even after a newer message's", async () => {
@@ -1387,7 +1426,7 @@ test("a message left undecided by a process that ended is decided by the next on
   next.conn.decideAllAsked(); // as it does once connected
   await next.decided();
   assert.deepEqual(store.undecided(), []);
-  assert.deepEqual(reviewAsksOpen(store).map((m) => [m.seq, m.review.kind]), [[764, "fixes"]]);
+  assert.deepEqual(reviewAsksOpen(store).map((m) => [m.seq, m.review.kind]), [[764, "request"]]);
   const woke = nextWake({ store, seen });
   assert.deepEqual([woke?.seq, woke?.review], [764, true]);
   next.conn.close();

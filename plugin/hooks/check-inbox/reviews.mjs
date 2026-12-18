@@ -1,34 +1,41 @@
-// Reviews: started in the background, and what a turn is told of them.
+// Reviews: started in sessions of their own, and what a turn is told of them.
 
 import { spawn } from "node:child_process";
-import path from "node:path";
-import { readCache as readPrCache } from "../../server/src/pr-state.mjs";
-import { backgroundReviews, claudeHere, holdReviewer, nextReview, reviewsToStart, runReview } from "../../server/src/background.mjs";
-import { prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting } from "../../server/src/review.mjs";
+import { cleanUpRuns, givenBackAt, headsFor, runsToStart, takeReviews } from "../../server/src/review-runs.mjs";
+import { claudeHere, runReview, runnerEnv } from "../../server/src/review-runner.mjs";
+import { tmuxAvailable } from "../../server/src/tmux.mjs";
+import { reviewAsksWaiting } from "../../server/src/review.mjs";
 import { nobodyThere } from "../../server/src/attended.mjs";
 import { homeDir } from "../../server/src/store.mjs";
 import { args, emit, room, SCRIPT, store } from "./setup.mjs";
 
-// Reviews in the background (server/src/background.mjs). The module asks, in a
-// session the person has open, for what waits to be queued and the next one
-// started; the review then runs apart from this session, which may close.
-function onReviewStart() {
-  const next = room && !nobodyThere(homeDir(), args[1]) ? nextReview(store) : null;
-  if (next) spawn(process.execPath, [SCRIPT, "review-run", next.session, claudeHere()], { detached: true, stdio: "ignore", windowsHide: true }).unref();
-  emit({ started: next?.seq ?? null });
+// Reviews in sessions of their own (server/src/review-runs.mjs). The module
+// asks, in a session the person has open, for what waits to be queued and
+// the next run taken; the run then goes on apart from this session, which
+// may close: a process of its own (review-runner.mjs) starts the review's
+// tmux session, watches it and posts what it writes. Every run whose runner
+// died gets a new one. A request asked in words is reviewed at its pull
+// request's head, looked up first (briefly: the module waits for this).
+// Without tmux nothing is taken: the request wakes a session instead. The
+// clean-up runs on every ask, whether anything is taken or not.
+async function onReviewStart() {
+  let taken = { start: null, orphans: [] };
+  if (tmuxAvailable()) {
+    if (room && !nobodyThere(homeDir(), args[1])) taken = takeReviews(store, Date.now(), { heads: await headsFor(store) });
+    else cleanUpRuns(homeDir());
+  }
+  const runs = [taken.start, ...taken.orphans].filter(Boolean);
+  const claude = runs.length ? claudeHere() : null;
+  for (const run of runs) spawn(process.execPath, [SCRIPT, "review-run", run.key, claude], { detached: true, stdio: "ignore", windowsHide: true, env: runnerEnv() }).unref();
+  emit({ started: taken.start?.key ?? null, watched: taken.orphans.map((r) => r.key) });
 }
 
 async function onReviewRun() {
-  await runReview(homeDir(), args[1], { claude: args[2], plugin: path.resolve(path.dirname(SCRIPT), "..") });
-}
-
-// Whether session args[1] is a reviewer started so, and for which request.
-function onReviewer() {
-  emit({ seq: holdReviewer(homeDir(), args[1])?.seq ?? null });
+  await runReview(homeDir(), args[1], { claude: args[2] });
 }
 
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { "review-start": onReviewStart, "review-run": onReviewRun, reviewer: onReviewer };
+export const events = { "review-start": onReviewStart, "review-run": onReviewRun };
 
 // What the agent is told mid-turn of a request to review a pull request among
 // `fresh`: reading it doesn't drop it (see reviewAsksWaiting), and the review
@@ -45,25 +52,13 @@ export function reviewLater(fresh) {
   );
 }
 
-// The reviews the line above the prompt names: those going on in the
-// background, and those ready for the person to approve.
+// Whether a review waits for a session of the person's to start it.
 export function reviewsNow() {
-  const kept = backgroundReviews(store);
-  const open = reviewAsksOpen(store).filter((m) => ["queued", "running"].includes(kept.get(m.seq)?.state));
-  const oldest = open.sort((a, b) => (kept.get(b.seq).state === "running") - (kept.get(a.seq).state === "running") || a.seq - b.seq);
-  // What GitHub said when it was last read (prsDue).
-  const { prs = {}, login } = readPrCache(homeDir());
-  const onHost = (e) => {
-    const at = new URL(e.pr);
-    const on = prs[`${at.host}${at.pathname.replace(/\/pull\/(\d+)\/?$/, "#$1")}`.toLowerCase()];
-    if (!on?.state) return null;
-    return on.state === "OPEN" && !(on.reviews ?? []).some((r) => r.login === login && r.state === "APPROVED" && Date.parse(r.at) > e.at);
-  };
-  return { reviewing: oldest.map((m) => prName(m.review.pr)), ready: readyToApprove(store, onHost).map((e) => prName(e.pr)), ...(reviewsToStart(store) && { reviewsToStart: true }) };
+  return runsToStart(store) ? { reviewsToStart: true } : {};
 }
 
 // When a request that may be older than the last wake came up for one: read as
-// a request late, or given back by the background.
+// a request late, or given back by a review session that failed.
 export function lateReview(m) {
-  return m ? (backgroundReviews(store).get(m.seq)?.endedAt ?? m.askedReview?.at) : undefined;
+  return m ? (givenBackAt(store, m.seq) ?? m.askedReview?.at) : undefined;
 }

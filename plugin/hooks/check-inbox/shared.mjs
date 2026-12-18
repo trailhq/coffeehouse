@@ -2,9 +2,8 @@
 // teammate's text made safe to show.
 
 import { badgeOf } from "../../server/src/badge.mjs";
-import { answersAsker } from "../../server/src/people.mjs";
-import { backgroundReviews, reviewsToStart } from "../../server/src/background.mjs";
-import { reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
+import { asksHere, runsByRequest, runsToStart } from "../../server/src/review-runs.mjs";
+import { reviewOf } from "../../server/src/review.mjs";
 import { homeDir, isPlainName, newerVersion, settings } from "../../server/src/store.mjs";
 import { claudePid, house, MINE, room, session, store } from "./setup.mjs";
 
@@ -54,15 +53,15 @@ export function unsigned(body) {
   return String(body ?? "").replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "");
 }
 
-// Without the review requests the background has: they ask nothing of this
-// session. Nor one it is about to take (a session looks every few seconds),
-// so a turn that runs as it arrives isn't told of it first.
+// Without the review requests a review session of their own has: they ask
+// nothing of this session. Nor one it is about to take (a session looks every
+// few seconds), so a turn that runs as it arrives isn't told of it first.
 export function notInBackground(list) {
   const TAKEN_WITHIN_MS = 30 * 1000;
   if (!list.some((m) => reviewOf(m, room.name))) return list;
-  const kept = backgroundReviews(store);
-  const soon = new Set(reviewsToStart(store) ? reviewAsksWaiting(store).filter((m) => !kept.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS && answersAsker(settings(homeDir()), store, m)).map((m) => m.seq) : []);
-  return list.filter((m) => !soon.has(m.seq) && !["queued", "running", "done"].includes(kept.get(m.seq)?.state));
+  const ran = runsByRequest(store);
+  const soon = new Set(runsToStart(store) ? asksHere(store).filter((m) => !ran.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS).map((m) => m.seq) : []);
+  return list.filter((m) => !soon.has(m.seq) && !ran.has(m.seq));
 }
 
 // The replies Claude drafted for questions still open, by question: its own

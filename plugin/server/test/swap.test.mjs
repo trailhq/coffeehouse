@@ -585,16 +585,16 @@ test("a newer version is named only once it has stayed put a while: files may st
 });
 
 test("the server holds a move while something waits for the person's yes, but not forever", () => {
-  const none = { drafted: null, draftedPost: null, draftedDecisions: null, signIn: null, pendingJoins: new Map(), autoJoining: null, standingCodeRun: null, queued: 0 };
+  const none = { drafted: null, signIn: null, pendingJoins: new Map(), autoJoining: null, standingCodeRun: null, queued: 0 };
   let since = null;
   let holds;
   ({ holds, since } = holdsNow(none, since, 0));
   assert.deepEqual(holds, []);
   ({ holds, since } = holdsNow({ ...none, drafted: { report: "r" }, signIn: { status: "waiting" } }, since, 1000));
   assert.deepEqual(holds, ["a feedback report waiting for a yes", "a GitHub sign-in"]);
-  ({ holds, since } = holdsNow({ ...none, draftedPost: { body: "b" } }, since, 1000 + HOLD_MAX_MS - 1));
-  assert.deepEqual(holds, ["a pull request review waiting for a yes"]);
-  ({ holds, since } = holdsNow({ ...none, draftedPost: { body: "b" } }, since, 1000 + HOLD_MAX_MS + 1));
+  ({ holds, since } = holdsNow({ ...none, drafted: { report: "r" } }, since, 1000 + HOLD_MAX_MS - 1));
+  assert.deepEqual(holds, ["a feedback report waiting for a yes"]);
+  ({ holds, since } = holdsNow({ ...none, drafted: { report: "r" } }, since, 1000 + HOLD_MAX_MS + 1));
   assert.deepEqual(holds, [], "a draft left for a long time no longer holds the session back: sending it then fails, and the person drafts again");
   ({ holds, since } = holdsNow({ ...none, signIn: { status: "done" } }, since, 1000 + HOLD_MAX_MS + 2));
   assert.deepEqual([holds, since], [[], null], "a finished sign-in holds nothing");
@@ -602,14 +602,14 @@ test("the server holds a move while something waits for the person's yes, but no
 
 // The real server, as the supervisor runs it.
 
-test("a message the person sent that hasn't reached the relay yet holds a move: it lives only in the old server", () => {
-  const none = { drafted: null, draftedPost: null, draftedDecisions: null, signIn: null, pendingJoins: new Map(), autoJoining: null, standingCodeRun: null };
-  assert.deepEqual(holdsNow({ ...none, queued: 2 }, null, 0).holds, ["a message waiting to reach the relay"]);
+test("a send still waiting for the relay's answer holds a move: only the old server can tell the person how it went", () => {
+  const none = { drafted: null, signIn: null, pendingJoins: new Map(), autoJoining: null, standingCodeRun: null };
+  assert.deepEqual(holdsNow({ ...none, queued: 2 }, null, 0).holds, ["a message waiting for the relay's answer"]);
   assert.deepEqual(holdsNow({ ...none, queued: 0 }, null, 0).holds, []);
-  // Unlike a draft, it isn't let go after a while: they were told it would go
-  // when the relay is back, and moving would lose it without a word.
+  // Unlike a draft, it isn't let go after a while: moving would leave the
+  // person's send unanswered.
   const long = holdsNow({ ...none, drafted: { report: "r" }, queued: 1 }, 0, HOLD_MAX_MS + 1);
-  assert.deepEqual(long.holds, ["a message waiting to reach the relay"]);
+  assert.deepEqual(long.holds, ["a message waiting for the relay's answer"]);
 });
 
 test("under a supervisor the server finds its session by the agent's process, and names the hooks' newer folder", async () => {

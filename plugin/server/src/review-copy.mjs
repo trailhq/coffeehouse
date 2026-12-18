@@ -223,6 +223,24 @@ function findClones(roots, key) {
   return { found, hosts };
 }
 
+// Whether the person already works on the pull request's repository: the
+// folder of this coffeehouse's session is a checkout of it, or they have a
+// clone of it where checkoutReview looks for one (`roots`). Reads only, and
+// runs no git: sessions ask it every few seconds while a request waits.
+export function worksOn(store, pr, { roots }) {
+  const key = prRepo(pr)?.key;
+  if (!key) return false;
+  for (let dir = path.resolve(store.projectDir); ; dir = path.dirname(dir)) {
+    const remotes = remotesOf(dir);
+    if (remotes) {
+      if (remotes.some((r) => remoteKey(r.url) === key)) return true;
+      break;
+    }
+    if (dir === path.dirname(dir)) break;
+  }
+  return findClones(roots, key).found.length > 0;
+}
+
 // Where Coffeehouse keeps the clones it makes for reviews: under its own
 // folder, one per repository, shared by every project.
 export function clonesRoot(store) {

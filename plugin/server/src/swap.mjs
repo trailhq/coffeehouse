@@ -74,8 +74,6 @@ export const HOLD_MAX_MS = 30 * 60 * 1000;
 export function holdsNow(held, since, now) {
   const holds = [];
   if (held.drafted) holds.push("a feedback report waiting for a yes");
-  if (held.draftedPost) holds.push("a pull request review waiting for a yes");
-  if (held.draftedDecisions) holds.push("a review's decisions waiting to be sent");
   if (held.signIn?.status === "waiting") holds.push("a GitHub sign-in");
   if (held.pendingJoins?.size) holds.push("an invite being joined");
   if (held.autoJoining) holds.push("joining the repo's room");
@@ -83,8 +81,8 @@ export function holdsNow(held, since, now) {
   if (!holds.length && !held.queued) return { holds, since: null };
   const start = since ?? now;
   const kept = now - start > HOLD_MAX_MS ? [] : holds;
-  // A message sent while the relay was out of reach waits in the server's
-  // memory to go on the next connect. It holds for as long as it waits: the
-  // person was told it will go, and stopping the server would lose it.
-  return { holds: held.queued ? [...kept, "a message waiting to reach the relay"] : kept, since: start };
+  // A send the relay hasn't answered yet is known only to this server, which
+  // tells the person whether it went. It holds for as long as it waits:
+  // stopping the server would leave that send unanswered.
+  return { holds: held.queued ? [...kept, "a message waiting for the relay's answer"] : kept, since: start };
 }

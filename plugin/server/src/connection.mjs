@@ -2,6 +2,7 @@
 // moves between folders and rooms.
 
 import { askedReviewFor } from "./asked-review.mjs";
+import { announceRuns } from "./review-announce.mjs";
 import { plainClient } from "./agent.mjs";
 import { RelayConnection } from "./relay-client.mjs";
 import { adoptRepoCode, adoptRepoToken } from "./rooms.mjs";
@@ -51,6 +52,9 @@ export function connect(room) {
       noCount: countsOff(),
       install: installFor(room.relayUrl),
       askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+      // A review posted on GitHub gets its line in the room from whichever of
+      // the person's servers is connected there (review-announce.mjs).
+      onLive: (c) => announceRuns(c),
     }),
   );
   connection.connect();
