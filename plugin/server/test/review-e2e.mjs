@@ -197,7 +197,7 @@ const line = await until("the room's line about the review", async () => {
   const said = await author.call("history", { limit: 10 });
   return said.includes("[review posted:") && said;
 });
-assert.match(line, new RegExp(`ANSWER from Saxena[^\\n]*to Rushabh[^\\n]*\\n\\[review posted: ${pr} at commit ${commit}[^\\]]*\\]\\nReview of #12 posted on GitHub: ${posted.url.replace(/[.?]/g, "\\$&")}, and the review says it looks good`));
+assert.match(line, new RegExp(`ANSWER from Saxena[^\\n]*to Rushabh[^\\n]*\\n\\[review posted: ${pr} at commit ${commit}[^\\]]*\\]\\nReview of #12 posted on GitHub: ${posted.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, and the review says it looks good`));
 const lineSeq = Number(line.match(/#(\d+) [^\n]*ANSWER from Saxena/)?.[1] ?? line.match(/#(\d+)[^\n]*\n\[review posted/)?.[1]);
 assert.ok(Number.isInteger(lineSeq), "the line has a number");
 assert.equal(hook(reviewerDir, homes.reviewer, reviewerGh, "status").reviewAsks, 0, "the request is answered");
