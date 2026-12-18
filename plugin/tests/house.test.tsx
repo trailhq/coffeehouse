@@ -1192,3 +1192,25 @@ test("/house in the app doesn't ask for the keyboard", async ($, on) => {
   expect(opens.length).toBeGreaterThan(0)
   expect(opens.every(o => o.focus === undefined)).toBe(true)
 })
+
+test("in a terminal, the box keeps the first key: typing doesn't redraw its words, and it empties after a send", async ($, on) => {
+  const { calls } = await house($, on, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const said = async () => (await ui.find({ type: 'Input', key: 'say' }))?.props.value
+  for (const words of ['one', 'two', 'three']) {
+    // The first key and the rest: the drawn value stays as it was, so the
+    // field keeps what the person typed.
+    const drawn = await said()
+    await ui.input({ key: 'say', text: words[0]!, kind: 'change' })
+    expect(await said()).toBe(drawn)
+    await ui.input({ key: 'say', text: words, kind: 'change' })
+    expect(await said()).toBe(drawn)
+    await ui.input({ key: 'say', text: words })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { body: words } })
+    // Sent: the box is drawn empty with a value it didn't have, which is what
+    // empties a terminal field.
+    expect(await said()).not.toBe(drawn)
+    expect(['', undefined]).toContain(await said())
+  }
+  await ui.unmount()
+})

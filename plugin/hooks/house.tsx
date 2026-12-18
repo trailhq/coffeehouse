@@ -387,11 +387,21 @@ async function goTo($: EngineInterface, to: Screen): Promise<void> {
   if (to.kind === 'invite' || to.kind === 'newroom') toFoot($)
 }
 
+// A field drawn with a value is set to it whenever the value it is drawn
+// with changes, and a change to no value at all empties it. So in a terminal
+// the value a field is drawn with never changes while the person types:
+// letting it go at the first key (as the app does, below) emptied the field
+// under that key, and "hello" went as "ello". It changes only to put text in
+// or empty the box, between '' and none when it is to be emptied again
+// (steadyEmpty).
+const steady = () => drawnOn === 'terminal'
+const steadyEmpty = (drawn: string | null): string | null => (drawn === '' ? null : '')
+
 // The person typed in the box at the foot: the app keeps their words, so
 // the pane is redrawn only when the send icon or the box's height changes.
 async function typeFoot($: EngineInterface, text: string): Promise<void> {
   await update($, draft, () => text)
-  if ((await read($, drawnDraft)) !== null) await update($, drawnDraft, () => null)
+  if (!steady() && (await read($, drawnDraft)) !== null) await update($, drawnDraft, () => null)
   const has = text.trim() !== ''
   const long = text.length > 40 || text.includes('\n')
   if ((await read($, hasDraft)) !== has) await update($, hasDraft, () => has)
@@ -403,21 +413,23 @@ async function typeFoot($: EngineInterface, text: string): Promise<void> {
 // drops what was typed.
 async function setFoot($: EngineInterface, text: string): Promise<void> {
   await update($, draft, () => text)
-  await update($, drawnDraft, () => text)
+  const drawn = steady() && text === '' ? steadyEmpty(await read($, drawnDraft)) : text
+  await update($, drawnDraft, () => drawn)
   await update($, hasDraft, () => text.trim() !== '')
   await update($, longDraft, () => text.length > 40 || text.includes('\n'))
 }
 
 async function typeReply($: EngineInterface, text: string): Promise<void> {
   await update($, replyText, () => text)
-  if ((await read($, drawnReply)) !== null) await update($, drawnReply, () => null)
+  if (!steady() && (await read($, drawnReply)) !== null) await update($, drawnReply, () => null)
   const has = text.trim() !== ''
   if ((await read($, hasReply)) !== has) await update($, hasReply, () => has)
 }
 
 async function setReply($: EngineInterface, text: string): Promise<void> {
   await update($, replyText, () => text)
-  await update($, drawnReply, () => text)
+  const drawn = steady() && text === '' ? steadyEmpty(await read($, drawnReply)) : text
+  await update($, drawnReply, () => drawn)
   await update($, hasReply, () => text.trim() !== '')
 }
 
