@@ -225,7 +225,7 @@ const PANES: Pane[] = [
       { screen: 'a room not joined', status: ROOM_HOME, path: ['to-rooms', 'room-assign'] },
       { screen: 'new room', status: ROOM_HOME, path: ['to-rooms', 'new-room'], over: 'room home' },
       { screen: 'add people', status: ROOM_HOME, path: ['invite-top'], over: 'room home' },
-      // What /house-classic alone had, in this pane now.
+      // What the earlier pane alone had, in this pane now.
       { screen: 'setup', status: SETUP, path: [] },
       { screen: 'setup, joining from a repo', status: SETUP, path: ['join-/code/docs'] },
       { screen: 'setup, listed for the repo', status: LISTED, path: [] },
@@ -235,18 +235,6 @@ const PANES: Pane[] = [
       { screen: 'activity, just marked done', status: ACTIVITY, path: ['mv-seq_207_Prats-t-done'] },
       { screen: 'activity, a reply', status: REPLY, path: [] },
       { screen: 'activity, a reply, original opened', status: REPLY, path: ['original-207'] },
-    ],
-  },
-  {
-    // /house-classic: one feed, whose sections open in place.
-    name: 'room',
-    command: 'house-classic',
-    requestId: 'room',
-    steps: [
-      { screen: 'feed', status: ACTIVITY, path: [] },
-      { screen: 'feed, older script', status: ROOM_HOME, path: [] },
-      { screen: 'feed, offered the coffeehouse', status: OFFERED, path: [] },
-      { screen: 'feed, your offer waiting', status: OFFERING, path: [] },
     ],
   },
 ]

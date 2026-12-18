@@ -306,11 +306,12 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
 const LAUNCH = 'Launch post is up for review'
 
-test('/house opens this pane, the earlier one is /house-classic, and the app opens it by itself in a room', async ($, on) => {
+test('/house opens this pane, the only command that does, and the app opens it by itself in a room', async ($, on) => {
   // The desktop app starts its sessions with nobody at a terminal.
   const { registered, opened, auto } = await house($, on, 'desktop', false)
   expect(registered).toContain('house')
-  expect(registered).toContain('house-classic')
+  // The earlier pane's /house-classic is gone: /house is the one way in.
+  expect(registered).not.toContain('house-classic')
   expect(auto).toEqual(['house-next'])
   expect(opened).toEqual(['house-next', 'house-next'])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -323,13 +324,14 @@ test('the terminal, and anyone who closed the pane, open it with /house', async 
   expect(term.opened).toEqual(['house-next'])
 })
 
-// One Coffeehouse pane at a time: /house closes the earlier one if it is
-// open, so there are never two tabs called Coffeehouse.
+// One Coffeehouse pane at a time: the earlier pane is gone, and one left up
+// from before an update closes when /house opens, so there are never two
+// tabs called Coffeehouse.
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`/house-classic keeps its name and opens this pane, the only one, with the keyboard in a terminal (${surface})`, async ($, on) => {
+  test(`/house opens this pane, the only one, with the keyboard in a terminal (${surface})`, async ($, on) => {
     const { opens, up, opened } = await house($, on, surface)
     opened.length = 0
-    await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
     expect(opened).toEqual(['house-next'])
     expect(up).toEqual(['house-next'])
     expect(opens.at(-1)?.focus).toBe(surface === 'terminal' ? true : undefined)
@@ -342,13 +344,10 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(closed).toContain('room')
     expect(up).toEqual(['house-next'])
   })
-
-
 }
 
-// The earlier pane read the room every 5 seconds in every session in a
-// room, pane or none: two node runs each time. Now only the line above the
-// prompt reads it on a timer until a pane opens.
+// Only the line above the prompt reads the room on a timer until a pane
+// opens: a session in a room with no pane runs nothing more for it.
 test('in a room with no pane open, only the line above the prompt reads the room on a timer', async ($, on) => {
   const { timersAtStart } = await house($, on, 'terminal')
   expect(timersAtStart).toBe(1)
@@ -1175,8 +1174,7 @@ test('in a terminal, + Invite is in the top row, and you are in the line of name
 })
 
 // A toast is gone in a few seconds and a terminal keeps no list of them:
-// what was sent, or why it wasn't, stays in the transcript, as /house-classic
-// writes it.
+// what was sent, or why it wasn't, stays in the transcript.
 test('a send and a reaction from the pane leave a line in the transcript, in a terminal too', async ($, on) => {
   const { logs, toasts } = await house($, on, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -1591,7 +1589,7 @@ test('in a short terminal pane a hand-over is one row, buttons beside its words'
   await ui.unmount()
 })
 
-// ---------------------------------------------------------------- what /house-classic had
+// ---------------------------------------------------------------- what the earlier pane had
 
 const INVITE_SAID = 'Invite made.\n\n```text\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name\n```\n\n```text\nclaude plugin install coffeehouse\n```'
 const ONE = { ...STATUS, room: 'main', rooms: [{ name: 'main', joined: true, here: true }], elsewhere: [], members: [{ name: 'Shrish', me: true, state: 'active' }], needsYou: [], needsYouCount: 0, freshSeqs: [], freshCount: 0, memberCount: 1, visibility: 'public' } as unknown as Status
@@ -1635,7 +1633,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the coffeehouse is offered to whoever works there.')
     expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
     await ui.unmount()
-    // Not now: kept for this folder, under the key /house-classic kept.
+    // Not now: kept for this folder, under the key the earlier pane kept.
     rooms = REPO()
     await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
     const again = await $.ui.mount({ ...PANE, surface })

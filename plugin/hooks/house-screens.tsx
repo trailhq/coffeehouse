@@ -226,8 +226,8 @@ export function faceSvg(f: Faceable, state?: string): string {
 const ICON = 16
 const chevronSvg = (lit: boolean, up: boolean, accent = false) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="${up ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4'}" fill="none" stroke="${lit && accent ? '#d97757' : '#8a877f'}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
-// A message's tools, drawn as the current pane draws them (room.tsx): a
-// 16px stroke on a 16 by 16 frame, the Claude one in the accent colour.
+// A message's tools: a 16px stroke on a 16 by 16 frame, the Claude one in
+// the accent colour.
 const TOOL_PATHS = {
   reply: '<path d="M6.5 4 3 7.5 6.5 11"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 3.5 3.5v1"/>',
   claude: '<path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/>',

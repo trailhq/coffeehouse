@@ -311,16 +311,15 @@ test("a session's start says which room the folder is in, and where messages go"
 // command the plugin's module registers, and the registration is then dropped
 // without a word: the pane's command would stop existing, and its button with
 // it. The test harness answers command.register itself, so only this catches it.
-// /house-classic keeps its name and opens the same pane as /house.
 test("no skill has the name of a command that opens the pane", () => {
   const plugin = path.join(path.dirname(HOOK), "..");
   const skills = fs.readdirSync(path.join(plugin, "skills"));
   const source = fs.readFileSync(path.join(plugin, "hooks", "room.tsx"), "utf8");
   const registered = [...source.matchAll(/\$\.command\.register\(\{\s*name:\s*'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(registered, ["house", "house-classic"]);
+  assert.deepEqual(registered, ["house"]);
   for (const name of registered) assert.ok(!skills.includes(name), `the skill ${name} would take /${name} from the pane`);
   const ran = [...source.matchAll(/on\('command\.run',\s*\{\s*command:\s*'([^']+)'/g)].map((m) => m[1]).filter((n) => n !== "cd");
-  assert.deepEqual(ran.sort(), ["house", "house-classic"], "/room is the room skill's, not the pane's");
+  assert.deepEqual(ran.sort(), ["house"], "/room is the room skill's, not the pane's");
   assert.ok(skills.includes("room"));
 });
 

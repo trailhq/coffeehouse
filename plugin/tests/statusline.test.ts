@@ -9,7 +9,7 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // read (whether it is inside the review copies); 'fail' is the check failing.
 // `skill`: what check-inbox says of a skill such a turn wants to load.
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
-// `roomShown`: the room pane is on screen when a wake starts (true: /house-classic's, or the id of the pane shown).
+// `roomShown`: the room pane is on screen when a wake starts (true: /house's, or the id of the pane shown).
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
 type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean | string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; reviewer?: number }
 const OKAY = { to: ['Anay'], about: 'PR 193', at: 1234 }
@@ -212,7 +212,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: exitCode === 0 ? '' : 'node: command not found' } }
   })
   on('clock.every', () => (period++ < ticks ? { value: undefined } : { deny: 'test over' }))
-  on('ui.panes', () => ({ value: opts.roomShown ? [{ id: typeof opts.roomShown === 'string' ? opts.roomShown : 'room', title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true }] : [] }))
+  on('ui.panes', () => ({ value: opts.roomShown ? [{ id: typeof opts.roomShown === 'string' ? opts.roomShown : 'house-next', title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true }] : [] }))
   on('ui.toast', (_: unknown, e: { text: string }) => {
     shown.toasts.push(e.text)
     return { value: undefined }
@@ -965,14 +965,14 @@ test('with the room on screen, a woken turn says a reply is ready there and asks
   expect(shown.prompts[0]).not.toContain('Send it?')
 })
 
-// /house opens the new pane, whose id is house-next: it shows the reply too,
-// so the chat doesn't ask "Send it?" while it is on screen.
-test('the new /house pane on screen counts as the room on screen, as the classic one does', async ($, on) => {
-  const shown = engine(on, [NONE, QUESTION], 1, { roomShown: 'house-next' })
+// The earlier pane's id, `room`, left up from before an update, draws
+// nothing now: it isn't the room on screen, so the chat still asks.
+test('a pane left up under the earlier id is not the room on screen', async ($, on) => {
+  const shown = engine(on, [NONE, QUESTION], 1, { roomShown: 'room' })
   await wokenTurn($, on, [])
 
-  expect(shown.prompts[0]).toContain("tell me in one line that a reply is ready in the room; don't ask me about it here")
-  expect(shown.prompts[0]).not.toContain('Send it?')
+  expect(shown.prompts[0]).not.toContain("tell me in one line that a reply is ready in the room")
+  expect(shown.prompts[0]).toContain('Send it?')
 })
 
 test('with auto-answer on, a woken turn answers and the person sees exactly what went out', async ($, on) => {

@@ -1,6 +1,6 @@
-// What the room pane (house.tsx) draws outside a coffeehouse: the ways in
-// that /house-classic's pane had (room.tsx), in the room pane's own frame,
-// so /house is the one pane before a coffeehouse and after it.
+// What the room pane (house.tsx) draws outside a coffeehouse: the ways in,
+// in the room pane's own frame, so /house is the one pane before a
+// coffeehouse and after it.
 // - Two steps: start one here with a single press (or join the one this
 //   repo already has, or one the relay lists for it); then invite someone,
 //   which waits on the first.
@@ -10,7 +10,7 @@
 //   in from other folders, which open there (/cd in a terminal).
 // - Joining a repo's coffeehouse: the name teammates see, what happens, and
 //   Join as <name>.
-// The keys are /house-classic's, so a press means the same in both.
+// The keys are the earlier pane's, so tests and habits carry over.
 // It gets the surface's elements, what was read, and the actions; never $.
 
 import type { RenderElement, RenderNode } from 'claude-code'
@@ -51,7 +51,7 @@ export type SetupActions = {
   fill: (text: string) => void
 }
 
-// The one line under the code field, as /house-classic's forms say it.
+// The one line under the code field.
 export const SETUP_KEYS = 'Tab moves · Enter confirms · Esc cancels'
 
 // The field the keyboard starts in: your name when Start is offered with no

@@ -1,14 +1,13 @@
 // The room pane: what /house and the line above the prompt open in a room,
-// and what opens by itself there. It reads the room as the earlier pane
-// (room.tsx, now /house-classic) does, from check-inbox status and history,
-// and acts through the same tools; what it changes is how the room is laid
-// out (house-screens.tsx, after the "first look" canvas): the room as a
+// and what opens by itself there. It reads the room from check-inbox status
+// and history, and acts through Coffeehouse's tools; the room is laid out
+// in house-screens.tsx (after the "first look" canvas): the room as a
 // timeline with a message box at its foot, the rooms as pills, agents under
 // the person who made them, and New agent, which hands making one to Claude
 // in the chat.
 //
 // The plugin directory refuses $ passed to another file's function, so the
-// reading and acting below are this file's own, as room.tsx has its own.
+// reading and acting below are this file's own.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderSurface, UiPressArgument } from 'claude-code'
@@ -91,7 +90,7 @@ const joining = atom({ plugin: 'coffeehouse', key: 'houseJoining' } as const, nu
 const setupName = atom({ plugin: 'coffeehouse', key: 'houseSetupName' } as const, null as string | null)
 const startError = atom({ plugin: 'coffeehouse', key: 'houseStartError' } as const, null as string | null)
 // Folders whose coffeehouse the person keeps invite-only: not offered to its
-// repo again. The key /house-classic kept, so a choice there holds here.
+// repo again. The key the earlier pane kept, so a choice made there holds.
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [] as string[])
 const KEPT_PRIVATE = 'keptPrivate'
 // The message last marked ✓ done here, for its Undo line, until undone, the
@@ -184,7 +183,7 @@ async function setFaces($: EngineInterface, style: FaceStyle): Promise<void> {
   await update($, faces, () => style)
   await $.store.set(FACES_KEY, style).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
 }
-// A room's name, as the server takes it (room.tsx's ROOM_NAME).
+// A room's name, as the server takes it.
 const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 
 // Reset as the module registers: a reload starts a new timer.
@@ -225,7 +224,7 @@ let ringAt: string | null = null
 // Puts the ring on the control drawn under `key`. A control that vanished
 // under the ring (a screen left, a box closed) takes the pane's keys with it,
 // so when the move is refused the pane asks for them again first (granted
-// while the prompt box is empty, as room.tsx's focusField does).
+// while the prompt box is empty).
 async function focusIn($: EngineInterface, key: string | null): Promise<void> {
   if (drawnOn !== 'terminal' || !key) return
   const moved = async () => {
@@ -285,7 +284,7 @@ async function firstStop($: EngineInterface, s: Screen): Promise<string | null> 
 // ---------------------------------------------------------------- reading
 
 // The session's project folder, the one Coffeehouse keeps its room for
-// (room.tsx's sessionRoot says why in that order).
+// (room.tsx's projectDir says why in that order).
 async function projectDir($: EngineInterface): Promise<string> {
   try {
     const dir = (await $.process.hookEnv()).CLAUDE_PROJECT_DIR
@@ -415,8 +414,8 @@ async function findTool($: EngineInterface, name: string): Promise<McpTool | nul
   return toolNames.get(name) ?? null
 }
 
-// Straight to Coffeehouse's own server, as room.tsx's callServer: before
-// Claude Code 2.1.335 as a tool call instead.
+// Straight to Coffeehouse's own server: before Claude Code 2.1.335 as a
+// tool call instead.
 async function callServer($: EngineInterface, name: string, args: Record<string, unknown>, consent: string, beforeToolCall?: () => void): Promise<{ said: string; isError: boolean }> {
   const tool = await findTool($, name)
   if (!tool) return { said: `${name} isn't available in this session`, isError: true }
@@ -638,9 +637,9 @@ async function goBack($: EngineInterface): Promise<void> {
   void focusIn($, opener ?? (await firstStop($, now[now.length - 1] ?? HOME)))
 }
 
-// A hand-over of this coffeehouse, answered or taken back from the pane, as
-// /house-classic does (room.tsx): the press is the person's yes to exactly
-// that, so it goes straight to the server. Where Claude Code refuses that
+// A hand-over of this coffeehouse, answered or taken back from the pane:
+// the press is the person's yes to exactly that, so it goes straight to the
+// server. Where Claude Code refuses that
 // (before 2.1.335) it goes as a tool call, and the press is armed for
 // hand-over.ts's check just before, there alone, so a direct call leaves
 // nothing the agent could use. What happened goes in the transcript too.
@@ -910,8 +909,8 @@ async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<v
 
 // ---------------------------------------------------------------- the ways in
 //
-// Outside a coffeehouse the pane is its setup (house-setup.tsx), with
-// /house-classic's ways in. Each press is the person's yes to exactly that:
+// Outside a coffeehouse the pane is its setup (house-setup.tsx), with the
+// ways in. Each press is the person's yes to exactly that:
 // a start or a join goes straight to the server; anything that moves the
 // session or joins by a code starts in the prompt box for them to send.
 
@@ -1153,8 +1152,9 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   openers.length = 0
   const keys = asked && (await $.session.surfaces().catch(() => [] as readonly RenderSurface[])).includes('terminal')
   askedRows = paneRows()
-  // One Coffeehouse pane at a time: the earlier one goes, if it is up.
-  await roomActions.closeClassic().catch(() => undefined)
+  // The earlier pane (id `room`, whose drawing is gone) may still be up
+  // from before an update: it goes, so one Coffeehouse pane shows.
+  await closeEarlierPane($).catch(() => undefined)
   await $.ui.open({ id: PANE, title: TITLE, rows: askedRows, ...(keys ? { focus: true as const } : {}) })
   toFoot($)
   // Alone in a coffeehouse anyone invited can join: its standing code is
@@ -1187,22 +1187,24 @@ async function repoOffer($: EngineInterface, v: RoomView): Promise<{ label: stri
   return shareable || here.asked ? { label: here.label, asked: here.asked === true, shareable } : null
 }
 
-// For the earlier pane's open (room.tsx): this one goes, if it is up.
-async function closeHouse($: EngineInterface): Promise<void> {
-  if (!(await $.ui.panes()).some(p => p.id === PANE)) return
-  await $.ui.close({ id: PANE })
+// The earlier pane, /house-classic's, is gone, and nothing draws its id any
+// more. One left up across an update closes as this pane opens: the
+// engine's record, so one left up across a reload is found too.
+const EARLIER_PANE = 'room'
+async function closeEarlierPane($: EngineInterface): Promise<void> {
+  if (!(await $.ui.panes()).some(p => p.id === EARLIER_PANE)) return
+  await $.ui.close({ id: EARLIER_PANE })
 }
 
 // ---------------------------------------------------------------- hooks
 
 // The session's start: in a room, /house and the line above the prompt open
-// this pane (room.tsx's roomActions.house), and it opens unasked only in a
+// this pane (room.tsx's roomActions.open), and it opens unasked only in a
 // room, only where a pane docks beside the chat (an app), and not once the
 // person has closed it.
 async function startHouse($: EngineInterface): Promise<void> {
-  roomActions.house = () => openHouse($, true)
-  roomActions.closeHouse = () => closeHouse($)
-  roomActions.followHouse = () => followFolder($)
+  roomActions.open = () => openHouse($, true)
+  roomActions.follow = () => followFolder($)
   roomActions.houseChanged = (said: string) => changed($, said)
   await update($, viewing, () => null)
   await closeReply($)
@@ -1427,8 +1429,8 @@ export const houseHooks: Hooks = on => {
             if (!there) await noteStarted($, v.room ?? 'main', m.seq, 'draft')
           })(),
         // Send on a reply Claude drafted: the press is the person's yes to the
-        // words the card shows whole, as /house-classic's Send. The ring goes
-        // to `after` once it's gone (the Send goes with the draft).
+        // words the card shows whole. The ring goes to `after` once it's
+        // gone (the Send goes with the draft).
         sendDraft: (m, text, after) => {
           replyOpener = after ?? lastPressed
           void sendFromPane($, text, { reply: m }, 'reply', `The user pressed Send on the suggested reply to ${m.from}'s ${m.kind === 'ask' ? 'question' : 'message'} in the Coffeehouse pane${showing ? `, showing their coffeehouse "${showing.house}"` : ''}.`)

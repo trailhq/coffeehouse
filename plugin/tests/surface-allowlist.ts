@@ -23,16 +23,10 @@ export default {
       { "action": "p-.+-ask", "screens": ["who's here"], "reason": "Ask on each row of Who's here; the terminal has Ask on the person's page, a press further. Kept off the terminal's rows on purpose (a button on every row is noise there); the owner decides." }
     ]
   },
-  "room": {
-    "appOnly": [],
-    "gap": [
-      { "action": "reply-\\d+|t-(seen|done)-\\d+", "reason": "Reply, On it and Mark done on a feed message are on the hover toolbar only; the terminal's feed rows have no actions." }
-    ]
-  },
   "desktopOnlyTests": [
     {
       "file": "house.test.tsx",
-      "test": "/house opens this pane, the earlier one is /house-classic, and the app opens it by itself in a room",
+      "test": "/house opens this pane, the only command that does, and the app opens it by itself in a room",
       "reason": "The app opens the pane by itself; the terminal's side, opened with /house, is its own test."
     },
     {
@@ -172,41 +166,6 @@ export default {
     },
     {
       "file": "room.test.tsx",
-      "test": "a long message takes two rows in the feed, says how much is left, and opens whole",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "a pressed control is drawn again under a new key, so redraws never pull the window back to it",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "a message of two rows shows whole, with no Read more; one row more is clipped",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "Reply names the message by its number and never copies the teammate's words",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "the feed says so when the room has said nothing yet",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "On it and Done on a message in the feed react to that message, never to my own",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "the room's messages are the feed, each naming who it went to, with You for me",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
       "test": "in a room, the bar's button opens the room pane",
       "reason": "not yet covered on terminal"
     },
@@ -222,52 +181,22 @@ export default {
     },
     {
       "file": "room.test.tsx",
-      "test": "a room of one in a repo that publishes none is offered to the repo, once",
+      "test": "Visit starts the café for this room on a free port, ending with this Claude Code, and opens it in the browser through the file it names, never the key",
       "reason": "not yet covered on terminal"
     },
     {
       "file": "room.test.tsx",
-      "test": "a room listed for its repo with whom to ask can be taken off the list from the pane",
+      "test": "Visit says why when the café can't start",
       "reason": "not yet covered on terminal"
     },
     {
       "file": "room.test.tsx",
-      "test": "a room of several listed for its repo says so in a line, with the way to take it off",
+      "test": "Visit gives the address to open by hand when the system can't open a browser",
       "reason": "not yet covered on terminal"
     },
     {
       "file": "room.test.tsx",
-      "test": "no share card in a private room: its invites are one-time and never go in the repo",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "a private coffeehouse's invite is for one person: the pane says so, and each press makes another",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "in the desktop app Review this PR fills the box with a new-chat ask and sends nothing",
-      "reason": "A new chat is something only the desktop app opens; the terminal's review ask is its own test."
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "Café starts the café for this room on a free port, ending with this Claude Code, and opens it in the browser through the file it names, never the key",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "Café says why when the café can't start",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "Café gives the address to open by hand when the system can't open a browser",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "Café is not offered ${where}, where the café would start on a machine the browser can't reach",
+      "test": "Visit is not offered ${where}, where the café would start on a machine the browser can't reach",
       "reason": "not yet covered on terminal"
     }
   ]

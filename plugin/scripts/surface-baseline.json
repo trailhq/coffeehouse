@@ -9,9 +9,7 @@
     "surface": 8
   },
   "room.tsx": {
-    "Svg": 12,
-    "hover": 2,
-    "surface": 5
+    "surface": 1
   },
   "statusline.ts": {
     "surface": 1
