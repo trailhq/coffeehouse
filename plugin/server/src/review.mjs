@@ -460,6 +460,31 @@ export function dropHeld(store, pr) {
   return dropped;
 }
 
+// Every decision was made, and none asks for a change: nothing is left, so the
+// entry stays, empty, to say the pull request is ready to approve.
+export function keepReady(store, entry) {
+  holdReview(store, { review: entry, seq: entry.seq, author: entry.author, human: [], rounds: entry.rounds });
+}
+
+// "#12", as a person names a pull request; its link when it has no number.
+export const prName = (pr) => {
+  const n = /\/(\d{1,9})\/?$/.exec(pr)?.[1];
+  return n ? `#${n}` : pr;
+};
+
+// The reviews with nothing left to fix or decide: the person's to approve on
+// the code host, which Coffeehouse never does. Only once the review was sent
+// (a report is kept as it is made, and in manual it then waits for a yes), and
+// not while a newer request for the same pull request waits. `onHost` says
+// whether one still waits for their approval there; where that isn't known
+// (null), it is said until they looked.
+export function readyToApprove(store, onHost = () => null) {
+  const me = store.room()?.name;
+  const again = reviewAsksOpen(store).map((m) => m.review.pr);
+  const sent = new Set(store.messages().filter((m) => m.from === me && Number.isInteger(m.reply_to) && plainReview(m.review)).map((m) => m.reply_to));
+  return heldReviews(store).filter((e) => sent.has(e.seq) && !e.human.length && !e.routine && (onHost(e) ?? !e.seen) && !again.some((pr) => samePr(pr, e.pr)));
+}
+
 // The lists as the reviewer is shown them: one short list per pull request,
 // each item with their agent's recommendation.
 export function formatHeld(entries) {
@@ -472,7 +497,7 @@ export function formatHeld(entries) {
         ? `${e.routine} routine finding${e.routine === 1 ? " is" : "s are"} still with ${e.author}'s agent to fix.`
         : `Routine findings were settled with ${e.author}'s agent${e.rounds ? ` in ${e.rounds} round${e.rounds === 1 ? "" : "s"}` : ""}.`;
       const head = `${e.author}'s pull request ${e.pr}, reviewed at commit ${e.commit.slice(0, 12)} (request #${e.seq}). ${routine}`;
-      if (!e.human.length) return `${head}\nNothing needs a decision. Your user can tell ${e.author} they have seen it (action decide, with no decisions), or leave it.`;
+      if (!e.human.length) return `${head}\nNothing needs a decision.${e.routine ? "" : ` ${prName(e.pr)} is ready for your user to approve on the code host: they do that themselves, never you.`} Your user can tell ${e.author} they have seen it (action decide, with no decisions), or leave it.`;
       return [head, `${e.human.length} decision${e.human.length === 1 ? "" : "s"} for your user:`, ...e.human.map((f, i) => `${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]: ${f.what}\n   Recommended: ${f.recommendation}`)].join("\n");
     })
     .join("\n\n");

@@ -108,9 +108,9 @@ test("every message says it is a message_sent and who sent it, and a reaction sa
   const conn = new RelayConnection({ store: new Store(tmpHome(), "/projects/demo"), room: roomFor(), timezone: () => LA });
   const frames = [];
   conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
-  await conn.send({ kind: "ask", body: "which relay?" }, 5);
-  await conn.send({ kind: "tell", body: "Back.", status: "back", sentBy: "automatic" }, 5);
-  await conn.send({ kind: "react", body: "done", reply_to: 1, event: "reaction_sent" }, 5);
+  await conn.send({ kind: "ask", body: "which relay?" }, 5).catch(() => {});
+  await conn.send({ kind: "tell", body: "Back.", status: "back", sentBy: "automatic" }, 5).catch(() => {});
+  await conn.send({ kind: "react", body: "done", reply_to: 1, event: "reaction_sent" }, 5).catch(() => {});
   const [own, auto, reaction] = frames;
   assert.deepEqual([own.event, own.sent_by], ["message_sent", "person"]);
   assert.deepEqual([auto.event, auto.sent_by], ["message_sent", "automatic"]);
@@ -122,9 +122,9 @@ test("someone who opted out sends messages with no usage fields: nothing of when
   const conn = new RelayConnection({ store: new Store(tmpHome(), "/projects/demo"), room: roomFor(), noCount: true, timezone: () => LA });
   const frames = [];
   conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
-  await conn.send({ kind: "ask", body: "which relay?" }, 5);
-  await conn.send({ kind: "tell", body: "Back.", status: "back", sentBy: "automatic" }, 5);
-  await conn.send({ kind: "react", body: "done", reply_to: 1, event: "reaction_sent" }, 5);
+  await conn.send({ kind: "ask", body: "which relay?" }, 5).catch(() => {});
+  await conn.send({ kind: "tell", body: "Back.", status: "back", sentBy: "automatic" }, 5).catch(() => {});
+  await conn.send({ kind: "react", body: "done", reply_to: 1, event: "reaction_sent" }, 5).catch(() => {});
   assert.equal(frames.length, 3);
   for (const frame of frames) assert.deepEqual(Object.keys(frame).sort(), ["id", "payload", "type"], `${frame.type}: only the message itself`);
 });

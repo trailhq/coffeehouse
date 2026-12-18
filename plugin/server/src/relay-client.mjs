@@ -19,7 +19,7 @@ import { plainClient } from "./agent.mjs";
 import { mightAskReview } from "./asked-review.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
-import { RELAY_FALLBACK } from "./relay-move.mjs";
+import { RELAY_FALLBACK } from "./relays.mjs";
 
 // One name and a time from a hand-over frame, or null when either is not
 // what a relay would send.
@@ -44,14 +44,14 @@ const DEAD_AFTER = 2;
 // the room's owner.
 // `visibility`: "public" or "private", as the person chose; a relay from
 // before private rooms ignores it.
-export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch, kind = null) {
   const res = await relayFetch(
     relayUrl,
     "/rooms",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }) }),
+      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }), ...(kind && { kind }) }),
     },
     fetchImpl,
   );
@@ -78,6 +78,21 @@ export async function relayRooms(relayUrl, fetchImpl = fetch) {
 export async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
   const body = { room: room.room, token: room.token, member: room.member, label, ...(sealed && { sealed }), ...(ask && { ask }) };
   const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// Takes this room off a repo's list on the relay, as its creator. "ok", or
+// "unsupported" / "off" as above; throws with the relay's words otherwise.
+export async function unregisterRepoRoom(room, repoKey, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/repos/${repoKey}/rooms/${room.room}`,
+    { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, member: room.member }) },
+    fetchImpl,
+  );
   if (res.ok) return "ok";
   const why = await res.text();
   if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
@@ -140,6 +155,57 @@ export async function leaveRoom(room, fetchImpl = fetch) {
   if (res.ok) return res.json();
   const why = await res.text();
   if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// ---- A shared session (share.mjs) ----
+
+// Whether a relay keeps shared sessions: an older one answers the snapshot's
+// address with its fallback. Asked before anything is made there, so nothing
+// is left behind on a relay that can't keep the snapshot.
+// A room id no relay accepts: a newer relay answers 400 without making a
+// room for it, an older one 404s the path it doesn't know.
+const PROBE_ROOM = "probe-not-a-room";
+export async function shareSupported(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, `/rooms/${PROBE_ROOM}/snapshot`, { method: "GET" }, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  return !(res.status === 404 && RELAY_FALLBACK.test(await res.text()));
+}
+
+// Puts the sealed snapshot in the coffeehouse made for it, as its creator.
+// "ok", "unsupported" (an older relay), "too big" or "closed"; throws on
+// any other refusal.
+export async function uploadSnapshot(room, data, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/snapshot`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ member: room.member, data }) },
+    fetchImpl,
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && RELAY_FALLBACK.test(why)) return "unsupported";
+  if (res.status === 413) return "too big";
+  if (res.status === 410) return "closed";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// Closes the whole coffeehouse, as its creator: its snapshot and messages go
+// and nobody gets in again. "ok" (closed already counts), or "unsupported".
+export async function closeHouse(room, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/close`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ member: room.member }) },
+    fetchImpl,
+  );
+  if (res.ok || res.status === 410) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && RELAY_FALLBACK.test(why)) return "unsupported";
   throw new Error(why || `the relay answered ${res.status}`);
 }
 
@@ -215,7 +281,7 @@ export class RelayConnection {
     this.room = room; // { relayUrl, room, token, key, name }
     this.log = log;
     this.ws = null;
-    this.pending = new Map(); // id -> { frame, resolve }
+    this.pending = new Map(); // id -> { frame, written, resolve, reject }: sends waiting for the relay's answer
     this.backoff = 1000;
     this.closed = false;
     this.lastError = null;
@@ -403,7 +469,7 @@ export class RelayConnection {
       if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
-      for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
+      this.flushWaiting();
       // Re-send my read mark: it may have been made while offline. The relay
       // keeps the highest, so repeating it is harmless.
       const { receiptSeq } = this.store.state();
@@ -438,6 +504,12 @@ export class RelayConnection {
         // with the one it replaced.
         this.room = this.store.room();
         this.lastError = "the repo's invite for this room was refused, so the saved one is used";
+        return;
+      }
+      // 410: the coffeehouse was closed by its creator (a shared session's).
+      if (status === "410") {
+        this.refused = "this coffeehouse was closed";
+        this.lastError = this.refused;
         return;
       }
       if (status === "409") {
@@ -510,7 +582,12 @@ export class RelayConnection {
     if (frame.type === "error") {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
-      this.waiters.shift()?.reject(new Error(frame.error));
+      // A relay that names the send it refused answers that send. One from
+      // before that names none, so its error goes to the owner action
+      // waiting, as it always did, and the send times out with lastError.
+      const refused = frame.id ? this.pending.get(frame.id) : null;
+      if (refused) refused.reject(String(frame.error));
+      else this.waiters.shift()?.reject(new Error(frame.error));
       return;
     }
     if (frame.type === "room") {
@@ -684,11 +761,7 @@ export class RelayConnection {
     // them read here would also mark a teammate's message that arrived just
     // before as read, unseen.
 
-    const waiter = this.pending.get(frame.id);
-    if (waiter) {
-      this.pending.delete(frame.id);
-      waiter.resolve(frame.seq);
-    }
+    this.pending.get(frame.id)?.resolve(frame.seq);
     if (message.mayAskReview) this.decideAsked(store);
   }
 
@@ -742,17 +815,47 @@ export class RelayConnection {
       ...(room && { room }),
       ...(!this.noCount && { event, sent_by: sentBy, ...this.pluginField() }),
     };
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(null), timeoutMs);
-      this.pending.set(id, {
+    // Resolves to the message's number once the relay has it; rejects with
+    // the reason when it doesn't. Nothing is kept to go out later: a send
+    // held in memory was lost when the session closed, and one that
+    // survived went out hours later, out of its context. A send made while
+    // the connection is opening goes out if it opens in time.
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.pending.delete(id);
+      };
+      const waiting = {
         frame,
-        resolve: (seq) => {
-          clearTimeout(timer);
-          resolve(seq);
-        },
-      });
-      if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify(frame));
+        written: false,
+        resolve: (seq) => (done(), resolve(seq)),
+        reject: (why) => (done(), reject(new Error(why))),
+      };
+      const timer = setTimeout(
+        () =>
+          waiting.reject(
+            waiting.written
+              ? `the relay didn't confirm it within ${Math.round(timeoutMs / 1000)} seconds (${this.lastError ?? "no answer"}); it may still have arrived, so read the room's history before sending it again`
+              : `not connected to the relay (${this.lastError ?? "still connecting"})`,
+          ),
+        timeoutMs,
+      );
+      this.pending.set(id, waiting);
+      if (this.ws?.readyState === 1 /* OPEN */) this.write(waiting);
     });
+  }
+
+  // Puts a waiting send on the wire. Sending one again after a reconnect is
+  // harmless: the relay answers a message id it already has with its copy.
+  write(waiting) {
+    this.ws.send(JSON.stringify(waiting.frame));
+    waiting.written = true;
+  }
+
+  // The sends made while the connection was opening, for the coffeehouse's
+  // main room. A room's wait for the relay's `rooms` frame (see there).
+  flushWaiting() {
+    for (const waiting of this.pending.values()) if (!waiting.frame.room) this.write(waiting);
   }
 
   // A pong proves this connection is live. If the shared state says the room
@@ -961,7 +1064,7 @@ export class RelayConnection {
       this.synced.add(r.id);
       const s = this.store.inner(r.id).state();
       this.ws.send(JSON.stringify({ type: "sync", since: s.lastSeq, room: r.id }));
-      for (const { frame: queued } of this.pending.values()) if (queued.room === r.id) this.ws.send(JSON.stringify(queued));
+      for (const waiting of this.pending.values()) if (waiting.frame.room === r.id) this.write(waiting);
       if (s.receiptSeq) this.ws.send(JSON.stringify({ type: "read", seq: s.receiptSeq, room: r.id }));
     }
   }

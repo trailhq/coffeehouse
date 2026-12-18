@@ -807,6 +807,25 @@ export function claimMemberWake(home, roomId, seq, now = Date.now()) {
   });
 }
 
+// Gives a claim back: the message may wake a session again. For a review the
+// background took and couldn't do (background.mjs).
+export function releaseMemberWake(home, roomId, seq) {
+  withHomeLock(home, "wake-claims.lock", () => {
+    const { [claimKey(roomId, seq)]: claimed, ...rest } = wakeClaims(home);
+    if (claimed === undefined) return;
+    const file = path.join(home, WAKE_CLAIMS_FILE);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(rest, null, 2), { mode: FILE_MODE });
+    fs.renameSync(tmp, file);
+  });
+}
+
+// withLockFile for a lock named in the home folder.
+export function withHomeLock(home, name, fn) {
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  return withLockFile(path.join(home, name), fn);
+}
+
 // Memberships given up by leaving, so rejoining under the same name works.
 // Leaving asks the relay to free the name (see leaveRoom), but a relay from
 // before that, or one that can't be reached, keeps the name with the member
@@ -856,6 +875,113 @@ function safeSameRelay(a, b) {
   } catch {
     return false;
   }
+}
+
+// ---- Shared sessions (see share.mjs) ----
+//
+// <home>/shares.json: one entry per session this person shared, by the room
+// id of the coffeehouse made for it: { room, relayUrl, folder, session,
+// name, topic, link, createdAt }. folder is that coffeehouse's own folder
+// under <home>/shares, never the repo's: sharing writes nothing to the repo.
+// session is the Claude Code session that shared it, the one woken to
+// answer there.
+const SHARES_FILE = "shares.json";
+
+export function shares(home) {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(home, SHARES_FILE), "utf8"));
+    return Array.isArray(list) ? list.filter((s) => s && typeof s.room === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeShares(home, list) {
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, SHARES_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+export function saveShare(home, share) {
+  const list = shares(home);
+  const at = list.findIndex((s) => s.room === share.room);
+  if (at >= 0) list[at] = share;
+  else list.push(share);
+  writeShares(home, list);
+}
+
+// Which Claude Code session a share call comes from: its transcript and id,
+// noted by the session's own hooks just before the call (Claude Code's auto
+// mode refuses a call whose input a hook changed, so they can't go in it),
+// filed under the call's topic and summary (shareCallKey). Notes are kept ten
+// minutes, the newest twenty.
+const SHARE_CALLS_FILE = "share-calls.json";
+const SHARE_CALL_MS = 10 * 60_000;
+
+function shareCalls(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, SHARE_CALLS_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function noteShareCall(home, key, { transcript, session }, now = Date.now()) {
+  const kept = Object.entries(shareCalls(home))
+    .filter(([k, v]) => k !== key && now - (v?.at ?? 0) < SHARE_CALL_MS)
+    .sort((a, b) => b[1].at - a[1].at)
+    .slice(0, 19);
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, SHARE_CALLS_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[key, { transcript, session, at: now }], ...kept])), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+export function shareCall(home, key, now = Date.now()) {
+  const v = shareCalls(home)[key];
+  return v && typeof v.transcript === "string" && now - (v.at ?? 0) < SHARE_CALL_MS ? { transcript: v.transcript, session: typeof v.session === "string" ? v.session : null } : null;
+}
+
+// What a share's preview showed, so its yes shares exactly that: how many
+// of the session's entries, and whether the steps outside the repo were left
+// out. Filed like the session notes (shareCallKey) with the session's id,
+// kept thirty minutes.
+const SHARE_PREVIEWS_FILE = "share-previews.json";
+const SHARE_PREVIEW_MS = 30 * 60_000;
+
+function sharePreviews(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, SHARE_PREVIEWS_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function noteSharePreview(home, key, { session, count, drop, name = null }, now = Date.now()) {
+  const id = `${session ?? ""}:${key}`;
+  const kept = Object.entries(sharePreviews(home)).filter(([k, v]) => k !== id && now - (v?.at ?? 0) < SHARE_PREVIEW_MS);
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, SHARE_PREVIEWS_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, name, at: now }], ...kept])), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+export function sharePreview(home, key, session, now = Date.now()) {
+  const v = sharePreviews(home)[`${session ?? ""}:${key}`];
+  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true, name: typeof v.name === "string" ? v.name : null } : null;
+}
+
+export function dropShare(home, room) {
+  writeShares(
+    home,
+    shares(home).filter((s) => s.room !== room),
+  );
 }
 
 // One coffeehouse, wherever it was joined from: its relay's origin and its
@@ -1053,7 +1179,9 @@ export class Store {
   // that is gone, or that I no longer follow, is main again.
   currentRoom() {
     const house = this.house();
-    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    // A background review stays in the room its request came to, whichever
+    // room the person moves to meanwhile (background.mjs, reviewerRoom).
+    const rid = process.env.COFFEEHOUSE_REVIEW_ROOM ?? house.readJson("current-room.json", {})[house.projectDir];
     if (!isRoomId(rid)) return null;
     return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
   }

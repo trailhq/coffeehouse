@@ -11,7 +11,7 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; reviewer?: number }
 const OKAY = { to: ['Anay'], about: 'PR 193', at: 1234 }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
@@ -45,6 +45,9 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     acts: [] as string[],
     asked: [] as any[],
     heard: [] as string[],
+    inputs: [] as any[],
+    shareClaims: [] as string[],
+    shareContexts: [] as string[][],
   }
   let poll = 0
   let period = 0
@@ -85,6 +88,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     if (e.tool === HISTORY) shown.limits.push(e.limit)
     if (e.tool === SEND && opts.sendFails) return { result: 'Not sent.', isError: true }
     shown.sends.push(e.tool === SEND ? e.kind : e.tool)
+    shown.inputs.push(e)
     return { result: 'Sent as #9.' }
   })
   // The engine's own band, beneath the plugin: empty, so a band Coffeehouse
@@ -122,6 +126,18 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     if (e.argv.at(-4) === 'heard') {
       shown.heard.push(e.argv.slice(-3).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
+    // The session a share is made from, noted for the server.
+    if (e.argv.at(-4) === 'share-context') {
+      if (opts.shareContext === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'disk full' } }
+      shown.shareContexts.push(e.argv.slice(-3) as string[])
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
+    // A visitor's message in a session this one shared, claimed once.
+    if (e.argv.at(-2) === 'share-wake') {
+      shown.shareClaims.push(e.argv.at(-1) as string)
+      const w = shown.shareClaims.length === 1 ? (opts.shareWake ?? null) : null
+      return { value: { exitCode: 0, stdout: JSON.stringify({ wake: w }), stderr: '' } }
     }
     if (e.argv.at(-1) === 'welcomed') return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
@@ -174,6 +190,13 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       const said = opts.skill ? opts.skill(e.argv.at(-1) as string) : { ok: false, why: 'not checked' }
       if (said === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
       return { value: { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } }
+    }
+    // Whether this session is a background reviewer (`reviewer`: for which
+    // request), and what waits being queued and started.
+    if (e.argv.at(-2) === 'reviewer') return { value: { exitCode: 0, stdout: JSON.stringify({ seq: opts.reviewer ?? null }), stderr: '' } }
+    if (e.argv.at(-2) === 'review-start') {
+      shown.marks.push(e.argv.slice(-2).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ started: 1 }), stderr: '' } }
     }
     expect(e.argv.at(-1)).toBe('status')
     const given: any = outputs[Math.min(poll++, outputs.length - 1)]
@@ -605,9 +628,9 @@ const ROWS: [string, object, string][] = [
   ['7. only other unread messages', { unread: 7 }, '☕️ ✉ 7 new · Online: Aarsh, Nithin +4'],
   ['8. nothing, some teammates working and some sessions left open', { active: ['Prats', 'Aarsh'] }, '☕️ ● Active: Prats, Aarsh · 4 idle · all caught up'],
   ['8. nothing, everyone working', { active: ['Aarsh', 'Nithin', 'Prats', 'Revanth', 'Shrish', 'Srinivas'] }, '☕️ ● Active: Aarsh, Nithin +4 · all caught up'],
-  ['4. my Claude reviewed a pull request and decisions wait on me', { decisions: [{ who: 'Rushabh', count: 2, seen: false }] }, '☕️ ↩ 2 review decisions for Rushabh wait on you · /coffeehouse:inbox · Online: Aarsh, Nithin +4'],
-  ['4. one review decision', { decisions: [{ who: 'Rushabh', count: 1, seen: true }], replies: [R_NITHIN], unread: 1 }, '☕️ ↩ 1 review decision for Rushabh waits on you · /coffeehouse:inbox · 1 new · Online: Aarsh, Nithin +4'],
-  ['4. a question still leads over review decisions', { waitingOnMe: [Q_PRATS], decisions: [{ who: 'Rushabh', count: 2, seen: false }], unread: 1 }, '☕️ ↩ Prats asked you: "should the page stay…" · 1 new · Online: Aarsh, Nithin +4'],
+  ['4. my Claude reviewed a pull request and decisions wait on me', { decisions: [{ who: 'Rushabh', count: 2, seen: false }] }, "☕️ ↩ 2 review decisions for Rushabh wait on you · Say 'show reviews' · Online: Aarsh, Nithin +4"],
+  ['4. one review decision', { decisions: [{ who: 'Rushabh', count: 1, seen: true }], replies: [R_NITHIN], unread: 1 }, "☕️ ↩ 1 review decision for Rushabh waits on you · Say 'show reviews' · 1 new · Online: Aarsh, Nithin +4"],
+  ['4. a question still leads over review decisions', { waitingOnMe: [Q_PRATS], decisions: [{ who: 'Rushabh', count: 2, seen: false }], unread: 1 }, '☕️ ↩ Prats asked you: "should the page stay…" · 2 review decisions for Rushabh wait on you · 1 new · Online: Aarsh, Nithin +4'],
   ['8. nothing, only sessions left open', { active: [] }, '☕️ ○ No one else active · 6 idle · all caught up'],
   ["8. nothing, on a relay that doesn't tell active from idle", {}, '☕️ ● Online: Aarsh, Nithin +4 · all caught up'],
   ['8. nothing, and nobody else here', { others: [] }, '☕️ ○ No one else online · all caught up'],
@@ -1883,6 +1906,83 @@ test('a wake says nothing of whether the person is there, and nor does a note fe
   expect(attendanceNote({ origin: { kind: 'sdk' } }, 'typed')).toBe(null)
 })
 
+const SHARE = 'mcp__plugin_coffeehouse_coffeehouse__share_session' as const
+const PREVIEW = { tool: SHARE, topic: 'the parser crash', summary: 'Found it; three ways to fix it.' }
+const CONFIRM = { ...PREVIEW, confirm: true }
+
+test("a share is told the session's own transcript and id through the store, and its input is left as the agent wrote it", async ($, on) => {
+  // Claude Code's auto mode refuses a call whose input a hook changed, so
+  // the module notes the session for the server instead of filling it in.
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('session.info', () => ({ value: { transcriptPath: '/u/.claude/projects/-work-app/s1.jsonl' } }))
+  const shown = engine(on, [NONE], 0)
+  await start($)
+  await $.turn.start({ text: 'share this session', turnId: 't1' })
+  expect((await $.tool.call(PREVIEW)).deny).toBe(undefined)
+  const { tool_use_id: _, ...given } = shown.inputs.at(-1)
+  expect(given).toEqual(PREVIEW)
+  expect(shown.shareContexts).toEqual([[JSON.stringify({ topic: PREVIEW.topic, summary: PREVIEW.summary }), '/u/.claude/projects/-work-app/s1.jsonl', 's1']])
+})
+
+test("a share whose session can't be noted is refused", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('session.info', () => ({ value: { transcriptPath: '/u/.claude/projects/-work-app/s1.jsonl' } }))
+  const shown = engine(on, [NONE], 0, { shareContext: 'fail' })
+  await start($)
+  await $.turn.start({ text: 'share this session', turnId: 't1' })
+  expect((await $.tool.call(PREVIEW)).deny).toContain("couldn't")
+  expect(shown.sends).toEqual([])
+})
+
+test("a share can't be confirmed in the turn that previewed it, since the person hasn't seen the preview", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  on('session.info', () => ({ value: { transcriptPath: '/u/.claude/projects/-work-app/s1.jsonl' } }))
+  const shown = engine(on, [NONE], 0)
+  await start($)
+  await $.turn.start({ text: 'share this session, just do it', turnId: 't1' })
+  expect((await $.tool.call(PREVIEW)).deny).toBe(undefined)
+  expect((await $.tool.call(CONFIRM)).deny).toContain("hasn't seen the preview")
+  await $.turn.complete({ answer: 'Here is what goes out. Share it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await $.prompt.submit({ text: 'yes', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'yes', turnId: 't2' })
+  expect((await $.tool.call(CONFIRM)).deny).toBe(undefined)
+  expect(shown.sends).toEqual([SHARE, SHARE])
+})
+
+test("a share is confirmed only in a turn the person typed", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  on('session.info', () => ({ value: { transcriptPath: '/u/.claude/projects/-work-app/s1.jsonl' } }))
+  engine(on, [NONE], 0)
+  await start($)
+  await $.turn.start({ text: 'share this session', turnId: 't1' })
+  expect((await $.tool.call(PREVIEW)).deny).toBe(undefined)
+  await $.turn.complete({ answer: 'Share it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  // A background task's turn: nobody typed it.
+  await $.turn.start({ text: 'a background task finished', turnId: 't2' })
+  expect((await $.tool.call(CONFIRM)).deny).toContain("wasn't started by your user")
+})
+
+test("a subagent can't share the session", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  engine(on, [NONE], 0)
+  await start($)
+  await $.turn.start({ text: 'share this session', turnId: 't1' })
+  expect((await $.tool.call({ ...PREVIEW, agentId: 'a1' } as any)).deny).toContain('subagent')
+})
+
+const SHARE_WAKE = { house: 'share-the-parser-crash-a1b2c3', seq: 4, from: 'Maint', topic: 'the parser crash', name: 'Anay' }
+
+test("a visitor's message in a shared session never wakes this session: a fresh one answers it", async ($, on) => {
+  // Even when an older hook script says a share is open.
+  const sharing = { ...NONE, sharesOpen: true, shareSessions: ['s1'] }
+  const shown = engine(on, [sharing, sharing, sharing], 2, { shareWake: SHARE_WAKE })
+  await start($)
+  expect(shown.shareClaims).toEqual([])
+  expect(shown.lines.some(l => l.includes(SHARE_WAKE.house))).toBe(false)
+})
+
 // --- Tools run for people the person let have them (server/src/people.mjs) ---
 
 const HISTORY = 'mcp__plugin_coffeehouse_coffeehouse__history'
@@ -2047,4 +2147,64 @@ test("wakeFor: what came while a coffeehouse agent was closed wakes it at its fi
   expect(wakeFor(agent as never, seen, idle)).toBe(4)
   expect(wakeFor(agent as never, seen, idle)).toBe(undefined)
   expect(wakeFor({ ...agent, unreadForMe: 0, latestForMe: null } as never, freshSeen(), idle)).toBe(undefined)
+})
+
+// --- Reviews in the background (server/src/background.mjs) ---
+
+test('the line says what is being reviewed, what needs a decision and what is ready to approve', () => {
+  const room = { ...ME, others: ['Anay'], unread: 0 }
+  const says = (s: object) => {
+    const h = headline({ ...room, ...s } as never)!
+    return [h.lead, h.tail, h.notes.reviews].filter(Boolean).join(' · ')
+  }
+  expect(says({ reviewing: ['#226'] })).toBe('Reviewing #226 in the background')
+  expect(says({ reviewing: ['#226', '#227', '#228'] })).toBe('Reviewing #226 in the background, 2 more after it')
+  expect(says({ decisions: [{ who: 'Anay', pr: '#226', count: 1, seen: false }] })).toBe("#226 needs 1 decision from you · Say 'show reviews'")
+  expect(says({ decisions: [{ who: 'Anay', pr: '#226', count: 1, seen: false }, { who: 'Anay', pr: '#227', count: 2, seen: false }], ready: ['#228'], reviewing: ['#229'] })).toBe(
+    "#226 and #227 need 3 decisions from you · Say 'show reviews' · #228 is ready for you to approve · Reviewing #229 in the background",
+  )
+  expect(says({ ready: ['#226'] })).toBe('#226 is ready for you to approve')
+  expect(says({ ready: ['#226', '#227'] })).toBe('#226 and #227 are ready for you to approve')
+  expect(says({ ready: ['#1', '#2', '#3'] })).toBe('#1, #2, #3 are ready for you to approve')
+  expect(says({ ...ASKED, reviewing: ['#226'] })).toBe('Shrish asked you · Reviewing #226 in the background')
+})
+
+test('a session the person has open starts what waits, and no turn of its own; one nobody is at starts nothing', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, reviewsToStart: true }, { ...NONE, reviewing: ['#226'] }], 1)
+  await start($)
+  expect(shown.marks).toEqual(['review-start s1'])
+  expect(shown.prompts).toEqual([])
+  expect(await band($)).toContain('Reviewing #226 in the background')
+})
+
+test('a run with nobody at it starts no review', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, reviewsToStart: true }], 1)
+  await start($, false)
+  expect(shown.marks).toEqual([])
+})
+
+test('a background reviewer is held as a woken review turn is, to its one request', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { reviewer: 1, inside: insideCopy, sendcheck: { mode: 'auto' } })
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  await start($, false)
+  await $.turn.start({ text: 'anything at all', turnId: 't1' } as never)
+  const call = (e: object) => $.tool.call(e as never) as Promise<{ deny?: string }>
+  const review = { pr: 'https://github.com/acme/app/pull/226', kind: 'findings' }
+  for (const e of [
+    { tool: 'Bash', command: 'echo hi' },
+    { tool: 'Write', file_path: '/work/app/a.js', content: '' },
+    { tool: 'Read', file_path: '/work/app/a.js' },
+    { tool: 'mcp__slack__send', text: 'hi' },
+    { tool: INBOX },
+    { tool: REVIEW_TOOL, action: 'decide', seq: 1 },
+    { tool: REVIEW_TOOL, action: 'post', seq: 1, confirm: true },
+    { tool: SEND, kind: 'ask', body: 'hi', to: ['Anay'] },
+    { tool: SEND, kind: 'answer', reply_to: 1, body: 'plain words' },
+    { tool: SEND, kind: 'answer', reply_to: 2, body: 'x', review },
+    { tool: SEND, kind: 'answer', reply_to: 1, body: 'x', review: { ...review, kind: 'decisions' } },
+  ]) expect((await call(e)).deny).toContain('coffeehouse')
+  expect(shown.sends).toEqual([])
+  for (const e of [{ tool: REVIEW_TOOL, action: 'checkout', seq: 1 }, { tool: 'Read', file_path: `${COPY}/a.js` }, { tool: SEND, kind: 'answer', reply_to: 1, body: 'x', review }]) expect((await call(e)).deny).toBe(undefined)
+  // What went out without asking is shown, as any answer is (principle 3).
+  expect(shown.notes).toEqual(['answered 1'])
 })

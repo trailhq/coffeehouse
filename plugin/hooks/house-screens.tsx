@@ -60,6 +60,7 @@ export type Actions = {
   openRoom: (name: string, joined: boolean) => void
   createRoom: (name: string) => void
   makeInvite: () => void
+  closeShare: () => void
   copyInvite: (press: UiPressArgument) => void
   more: () => void
   toggleOffline: () => void
@@ -135,8 +136,6 @@ const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle
 const CARD = 'rgba(128,128,128,0.10)'
 const CHIP = 'rgba(128,128,128,0.20)'
 const RULE = 'rgba(128,128,128,0.30)'
-// What is for you, behind its words: the accent, faint.
-const TINT = 'rgba(217,119,87,0.12)'
 // The timeline's line and the tree's: a quarter of a character wide (about
 // two pixels), down the middle of a column as wide as a face. A Box border
 // can't draw it: on desktop a border is a whole frame, padded.
@@ -451,14 +450,16 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
     // With other coffeehouses, the name is where you change coffeehouse:
-    // ▾ beside it, and in orange how much is for you in the others. The
-    // café is Visit your coffeehouse, beside Invite.
+    // ▾ beside it, and an orange dot when anything is for you in the others.
+    // A dot and not a number: a number beside this coffeehouse's name reads
+    // as this one's, while it counts the others'. The menu gives each its
+    // count. The café is Visit your coffeehouse, beside Invite.
     const open = screen.kind === 'houses'
     const switcher = (
       <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0}>
         {brand}
         {Pic ? <Pic key="houses-icon" source={chevronSvg(open, open, true)} alt="" width={ICON} height={ICON} /> : <Text {...(open ? { color: 'claude' } : { dimColor: true })}>{open ? '▴' : '▾'}</Text>}
-        {forYouAway && !open ? <Text key="houses-n" size="footnote" color="claude" weight="semibold">{String(forYouAway)}</Text> : null}
+        {forYouAway && !open ? <Text key="houses-dot" size="footnote" color="claude">●</Text> : null}
       </Box>
     )
     return (
@@ -480,6 +481,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Text size="footnote">+ Invite</Text>
           </Button>
         )}
+        {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={act.closeShare}><Text size="footnote">Close shared session</Text></Button> : null}
         {moves && !looking ? howToPress() : null}
         {moves ? settingsPress() : null}
       </Box>
@@ -872,18 +874,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
   const WORKING: Record<string, string> = { review: 'reviewing', fix: 'fixing', merge: 'merging', draft: 'drafting', answer: 'answering' }
   const FINISHED: Record<string, string> = { review: 'reviewed it', fix: 'fixed it', merge: 'merged it', draft: 'drafted a reply', answer: 'answered' }
-  const actedText = (a: Acted) =>
-    a.kind === 'started'
-      ? a.state === 'prompt'
-        ? '✻ In your prompt, not sent yet'
-        : a.state === 'finished'
-          ? `✻ Your Claude ${FINISHED[a.what ?? ''] ?? 'worked on it'}${a.ago ? ` · ${a.ago}` : ''}`
-          : `✻ Your Claude ${WORKING[a.what ?? ''] ?? 'on it'}${a.ago ? ` · ${a.ago}` : ''}`
-      : a.kind === 'seen'
-        ? `👀 ${actorOf(a.by)} on it`
-        : a.kind === 'done'
-          ? `✓ ${actorOf(a.by)} done`
-          : `↩ ${actorOf(a.by)} replied${a.ago ? ` · ${a.ago}` : ''}`
   // On hover, the room's own tools for a message: reply, On it, Done. Only for what's in the room you're in, since they
   // act on that room.
   const moveTools = (x: Move, k: string, waiting = false) => {

@@ -1,10 +1,9 @@
-import { moreLine } from '../hooks/room-scene'
 import { breakable, inviteMessages, inviteToPaste, isInviteLink, OLD_ENGINE_TEXT, prLabel, reviewPrompt } from '../hooks/room'
 import { expect, mock, test } from 'claude-code/testing'
 import { takePress } from '../hooks/one-yes'
 import { takeHandOverPress } from '../hooks/hand-over'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, badgeSvg, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, preview, roomText, roomView, rowsOf, saidHow } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, badgeSvg, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, preview, roomText, roomView, rowsOf } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -92,12 +91,6 @@ test('who sits where: the asker as a card, away folded, quiet people named, you 
   expect(before.kind === 'room' && before.active).toBe(null)
 })
 
-test('what a message was, in a few words', () => {
-  expect(saidHow('ask', ['Karthik Ravi'])).toBe('Asked Karthik Ravi')
-  expect(saidHow('answer', ['Shrish', 'Rushabh'])).toBe('Answered Shrish, Rushabh')
-  expect(saidHow('tell', [])).toBe('Told the room')
-})
-
 test('a message counts the rows it wraps to, not just its lines', () => {
   expect(CLIP_ROWS).toBe(5)
   expect(rowsOf('one line', 48)).toBe(1)
@@ -146,10 +139,6 @@ test('outside a room there is nothing to seat', () => {
 })
 
 test('the people left off the list are counted as who they are: mostly offline', () => {
-  expect(moreLine(11, 11)).toBe('+11 more spoke this week, all offline now')
-  expect(moreLine(11, 9)).toBe('+11 more spoke this week, 9 offline now')
-  // An older store doesn't say who of them is offline.
-  expect(moreLine(3, null)).toBe('+3 more spoke this week')
   const view = roomView({ ...STATUS, people: STATUS.people.map(p => (p.more ? { ...p, moreOffline: 3 } : p)) })
   expect(view.kind === 'room' && view.moreOffline).toBe(3)
   const before = roomView(STATUS)
@@ -1227,6 +1216,48 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
   await ui.unmount()
 })
 
+// Listed for its repo by default (#226): the pane can take it off, from the
+// share card and, once that is gone, from a line of its own.
+test('a room listed for its repo with whom to ask can be taken off the list from the pane', async ($, on) => {
+  const toasts: string[] = []
+  const ran: string[][] = []
+  let rooms: object = { ...ROOMS, here: { ...ROOMS.here, published: false, asked: true }, open: [] }
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1 }),
+    step: argv => {
+      ran.push([...argv])
+      if (argv.includes('unlist')) {
+        rooms = { ...rooms, here: { ...ROOMS.here, published: false } }
+        return { ok: true }
+      }
+      return argv.includes('rooms') ? rooms : undefined
+    },
+  })
+  await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeTruthy()
+  await ui.press({ key: 'unlist-repo' })
+  expect(ran.some(argv => argv.includes('unlist'))).toBe(true)
+  expect(toasts.at(-1)).toBe("Taken off infra's list. Teammates who start Coffeehouse there won't be told to ask you.")
+  expect(await ui.find({ type: 'Button', key: 'unlist-repo' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a room of several listed for its repo says so in a line, with the way to take it off', async ($, on) => {
+  const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false, asked: true }, open: [] }
+  await roomSession($, on, { status: () => STATUS, step: argv => (argv.includes('rooms') ? rooms : undefined) })
+  await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: 'Teammates who start Coffeehouse in infra are told to ask you.' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'unlist-repo' })).toBeTruthy()
+  await ui.unmount()
+})
+
 // /house over Remote Control. FROM_PHONE: a command typed on the phone or the
 // web, as the engine marks it.
 const FROM_PHONE = { origin: { kind: 'bridge' }, presentation: { isFullscreen: false, columns: 80 } }
@@ -1625,6 +1656,38 @@ test('when no invite could be made the pane says why, and a room with a second p
   await ui.unmount()
 })
 
+// A repo that already has a coffeehouse, found when Start was pressed: the
+// pane offers it, with how many are in it and whom to ask, instead of Start.
+test('a coffeehouse the relay lists for this repo is offered in place of Start, with its size and whom to ask', async ($, on) => {
+  const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__join'
+  const calls: { tool: string; args: object }[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: JOIN }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as unknown as { tool: string; args: object })
+    return { value: { content: [{ type: 'text', text: 'Joined as Asha.' }], isError: false } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  const listed = [
+    { index: 0, label: 'acme/payments', visibility: 'public', joinable: true, ask: [], members: 3 },
+    { index: 1, label: 'design review', visibility: 'private', joinable: false, ask: ['Anay'] },
+  ]
+  const fresh = { here: { label: 'payments', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [], listed }
+  await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? fresh : undefined) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(texts).toContain('This repo already has a coffeehouse')
+  expect(texts).toContain('· 3 people')
+  expect(texts).toContain('· ask Anay for an invite')
+  expect(texts).not.toContain('Start a coffeehouse here')
+  expect(await ui.find({ type: 'Button', key: 'start' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'join-listed-1' })).toBeFalsy()
+  await ui.press({ key: 'join-listed-0' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'join', args: { repo_room: 0, name: 'Asha' } })
+  await ui.unmount()
+})
+
 // No coffeehouse here: the pane is two steps, and Start is one press.
 test('with no coffeehouse, the pane is two steps: Start makes one here, open to whoever is invited, and goes straight to the invite', async ($, on) => {
   const START = 'mcp__plugin_coffeehouse_coffeehouse__start'
@@ -1649,7 +1712,9 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
     '1',
     'Start a coffeehouse here',
     'Your name',
-    'It starts with one room, main. Only people you send the code to can join.',
+    // Said before Start is pressed: it is listed for the repo, with this
+    // person as whom to ask, and can be taken off (#226).
+    "It starts with one room, main. Teammates who start Coffeehouse in this repo are told to ask you to join; you can take it off that list once it's started.",
     '2',
     'Invite a teammate',
     'You get a code to send them as soon as step 1 is done.',
@@ -1663,7 +1728,9 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
   expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
   await ui.press({ key: 'start' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public', share_with_repo: false } })
+  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
+  // Left out, so the room is listed for its repo with whom to ask (#222).
+  expect(calls.at(-1)?.args).not.toHaveProperty('share_with_repo')
   // Started: the pane leads with the invite, its code already there.
   const after = await texts()
   expect(after.slice(after.indexOf('Just you so far.'), after.indexOf('Just you so far.') + 4)).toEqual(['Just you so far.', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])

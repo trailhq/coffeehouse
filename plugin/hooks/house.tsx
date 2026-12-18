@@ -579,6 +579,21 @@ async function makeInvite($: EngineInterface): Promise<void> {
   }
 }
 
+// Close shared session, on a shared session's coffeehouse: the server closes
+// it (close_share), and the pane goes back to this folder's coffeehouse.
+async function closeShare($: EngineInterface): Promise<void> {
+  const v = await read($, view)
+  const house = v?.kind === 'room' ? v.lookingAt : undefined
+  if (!house) return
+  try {
+    const { said, isError } = await callServer($, 'close_share', { share: house }, `The user pressed Close shared session for "${house}" in the Coffeehouse pane.`)
+    $.ui.toast(oneLine(said) || (isError ? "Couldn't close it" : 'Closed.'), { timeoutMs: 8000 })
+    if (!isError) await showHouse($, null)
+  } catch (err) {
+    $.ui.toast(`Couldn't close it: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
+  }
+}
+
 async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<void> {
   const made = await read($, invite)
   if (!made) return
@@ -806,6 +821,7 @@ export const houseHooks: Hooks = on => {
         openRoom: (name, joined) => void openRoom($, name, joined),
         createRoom: name => void createRoom($, name),
         makeInvite: () => void makeInvite($),
+        closeShare: () => void closeShare($),
         copyInvite: press => void copyInvite($, press),
         more: () => void update($, shown, n => n + PAGE),
         toggleOffline: () => void update($, offlineOpen, o => !o),

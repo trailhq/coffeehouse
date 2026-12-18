@@ -53,8 +53,8 @@ function run(cmd, args, input, timeoutMs = 30_000) {
 const squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
 // The head commit, branch and base of a pull request on GitHub, from the `gh`
-// the person is signed in to; { why } when it can't be had. For a plain
-// look-again (lookAgainReview in review.mjs), which names no commit.
+// the person is signed in to; { why } when it can't be had. For a review
+// asked for in words (headFor in tools/review.mjs), which names no commit.
 export async function headOfPr(pr, runner = run) {
   if (!GITHUB_PR.test(pr)) return { why: "it isn't a github.com pull request, and Coffeehouse can read only those with gh" };
   let out;
