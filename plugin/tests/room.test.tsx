@@ -170,10 +170,20 @@ async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; 
   on('session.surfaces', () => ({ value: [surface] }))
   on('command.register', () => ({ value: { command: 'house' } }))
   const opened: string[] = []
+  // The panes up now, and every one the plugin closed.
+  const up: string[] = []
+  const closed: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.id)
+    if (!up.includes(e.id)) up.push(e.id)
     return { value: { isPlaced: true } }
   })
+  on('ui.close', (_, e) => {
+    closed.push(e.id)
+    if (up.includes(e.id)) up.splice(up.indexOf(e.id), 1)
+    return { value: undefined }
+  })
+  on('ui.panes', () => ({ value: up.map(id => ({ id, title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true })) }))
   on('store.get', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
   if (!said.clock) on('clock.every', () => ({ value: undefined }))
@@ -182,7 +192,7 @@ async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; 
   // In a room the app opens house.tsx's pane; these tests are this file's
   // earlier pane, so they open it as its own start used to.
   if (surface === 'desktop' && (said.status() as { inRoom?: boolean }).inRoom) await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, opened }
+  return { filled, opened, up, closed }
 }
 
 const heardMsg = (seq: number, from: string, kind: string, to: string[], body: string, extra: object = {}) => ({ seq, from, kind, to, ago: `${seq}m ago`, minutes: seq, body, ...extra })
@@ -1133,7 +1143,7 @@ test('outside a room, /house lists your rooms and the ones your repos publish, a
     return { value: undefined }
   })
   on('ui.log', () => ({ value: undefined }))
-  const { filled } = await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? ROOMS : undefined) })
+  const { filled, up } = await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? ROOMS : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
@@ -1181,6 +1191,8 @@ test('outside a room, /house lists your rooms and the ones your repos publish, a
   await ui.press({ key: 'join-confirm' })
   expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'join', args: { invite: 'up1.abc', name: 'Ani' } })
   expect(toasts.at(-1)).toBe('Joined infra as Ani')
+  // In a coffeehouse now: the room pane takes the setup's place, one tab.
+  expect(up).toEqual(['house-next'])
   // In the room now: the pane shows it.
   expect(await ui.find({ type: 'Text', text: /^IN THIS ROOM/ })).toBeTruthy()
   await ui.unmount()
@@ -1755,7 +1767,7 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   on('ui.toast', () => ({ value: undefined }))
   on('ui.log', () => ({ value: undefined }))
   const fresh = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: null, joined: [], open: [] }
-  await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? fresh : undefined) })
+  const { up, closed } = await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? fresh : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
@@ -1784,6 +1796,9 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
   // Left out, so the room is listed for its repo with whom to ask (#222).
   expect(calls.at(-1)?.args).not.toHaveProperty('share_with_repo')
+  // In a coffeehouse now: the room pane takes the setup's place, one tab.
+  expect(closed).toContain('room')
+  expect(up).toEqual(['house-next'])
   // Started: the pane leads with the invite, its code already there.
   const after = await texts()
   expect(after.slice(after.indexOf('Just you so far.'), after.indexOf('Just you so far.') + 4)).toEqual(['Just you so far.', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
