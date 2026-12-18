@@ -183,6 +183,8 @@ function reviewRunLine(r: ReviewRun): { lead: string; tail?: string } | undefine
       return { lead: `Review of ${r.pr} is ready: say post`, ...tail(attach) }
     case 'held':
       return { lead: `Review of ${r.pr} is held: it may contain a key or password` }
+    case 'posting':
+      return { lead: `Posting your review of ${r.pr} on GitHub` }
     case 'posted':
       return { lead: `Posted your review of ${r.pr} on GitHub`, ...tail(r.url) }
     case 'failed':
@@ -193,7 +195,7 @@ function reviewRunLine(r: ReviewRun): { lead: string; tail?: string } | undefine
 }
 // Most pressing first: what waits on the person, then what is going on.
 const REVIEW_RUNS_TO_ACT = ['needs-trust', 'held', 'drafted', 'failed', 'stuck']
-const REVIEW_RUNS_GOING = ['running', 'posted']
+const REVIEW_RUNS_GOING = ['running', 'posting', 'posted']
 
 // "Priya's Codex": a teammate and the agent that sent their message.
 function agentLabel(latest: { from: string; agent?: string }): string {

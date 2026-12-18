@@ -16,15 +16,16 @@
 //
 // Only Node built-ins.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { noteAnswered } from "./inbox.mjs";
 import { answersAsker } from "./people.mjs";
 import { prShort } from "./review.mjs";
 import { changeRuns, runs } from "./review-runs.mjs";
 import { settings } from "./store.mjs";
 
-// A run posted longer ago than this is not announced any more: the room has
-// moved on, and the author saw it on GitHub.
+// A request answered longer ago than this is not announced any more: the
+// room has moved on, and the author saw it on GitHub. Counted per request: a
+// re-ask answered from a run posted days before is answered now.
 const ANNOUNCE_MS = 24 * 60 * 60 * 1000;
 
 // A message id, shaped as a UUID, that is the same for the same request of the
@@ -38,8 +39,20 @@ export function announceId(key, seq) {
 // said one in words that can be read as asking for changes or as approving.
 export function announceBody(run) {
   const verdict = typeof run.verdict === "string" ? run.verdict : "";
-  const said = /request(ed)? changes|changes requested/i.test(verdict) ? ", and it asks for changes" : /approve|looks good|lgtm/i.test(verdict) ? ", and it looks good to merge" : "";
+  const said = saysUnlessNegated(/request(ed)? changes|changes requested/gi, verdict) ? ", and it asks for changes" : saysUnlessNegated(/approve|looks good|lgtm/gi, verdict) ? ", and it looks good to merge" : "";
   return `Review of ${prShort(run.pr)} posted on GitHub: ${run.posted.url}${said}`;
+}
+
+// A negation in the few words just before a match: "can't approve", "not
+// approved", "doesn't look good", "no changes requested". Within the same
+// clause only: "Not approved: requested changes" asks for changes.
+const NEGATED = /(?:\bnot?\b|n't\b|\bnever\b|\bcannot\b)[\s'-]*(?:\w+[\s'-]+){0,2}$/i;
+
+// Whether `text` says what `re` (global) matches somewhere without a
+// negation just before it.
+function saysUnlessNegated(re, text) {
+  for (const m of text.matchAll(re)) if (!NEGATED.test(text.slice(Math.max(0, m.index - 40), m.index))) return true;
+  return false;
 }
 
 // The request `q` ({ room, rid, seq }, the run itself or one of its
@@ -67,9 +80,12 @@ export async function announceRuns(conn, { now = Date.now() } = {}) {
   const joined = new Set(house.rooms().list.filter((r) => r.joined).map((r) => r.id));
   const due = [];
   for (const run of runs(house.home)) {
-    if (run.state !== "posted" || !run.posted?.url || now - (run.stateAt ?? 0) > ANNOUNCE_MS) continue;
+    if (run.state !== "posted" || !run.posted?.url) continue;
     for (const q of [run, ...(run.alsoAnswers ?? [])]) {
       if (q.room !== room.room || q.announced || !Number.isInteger(q.seq)) continue;
+      // The run's own request counts from the post; one answered from it
+      // later, from when it was.
+      if (now - ((q === run ? null : q.at) ?? run.stateAt ?? 0) > ANNOUNCE_MS) continue;
       if (q.rid && !(conn.roomsSupported && joined.has(q.rid))) continue;
       const id = announceId(requestKey(run, q), q.seq);
       if (sending.has(id)) continue;
@@ -87,7 +103,7 @@ export async function announceRuns(conn, { now = Date.now() } = {}) {
     if (!asker || !answersAsker(mine, store, asked ?? { from: asker }) || sending.has(id)) continue;
     sending.add(id);
     try {
-      const seq = await conn.send({
+      const line = {
         kind: "answer",
         reply_to: q.seq,
         to: [asker],
@@ -95,9 +111,19 @@ export async function announceRuns(conn, { now = Date.now() } = {}) {
         body: announceBody(run),
         sentBy: "automatic",
         room: q.rid,
-        id,
-      });
+      };
+      let seq = await conn.send({ ...line, id });
       if (!Number.isInteger(seq)) continue;
+      // The id can be worked out by anyone in the room, and the relay keeps
+      // the first message under it whoever sent it: one stored there by
+      // someone else is not this line, so it goes once more under an id of
+      // its own.
+      const stored = store.messages().find((m) => m.seq === seq);
+      if (stored && stored.from !== room.name) {
+        conn.log?.(`coffeehouse: #${seq} took the id of the line for your review of ${prShort(run.pr)} but isn't yours; sending the line again`);
+        seq = await conn.send({ ...line, id: randomUUID() });
+        if (!Number.isInteger(seq)) continue;
+      }
       changeRuns(house.home, (all) => {
         const r = all.find((x) => x.key === run.key);
         if (!r) return;
@@ -105,9 +131,10 @@ export async function announceRuns(conn, { now = Date.now() } = {}) {
         for (const a of r.alsoAnswers ?? []) if (sameRequest(a, q)) a.announced = true;
       });
       noteAnswered(store, q.seq);
-    } catch {
+    } catch (err) {
       // A room whose key this device lacks, or a relay that went away: tried
       // again with the next ping.
+      conn.log?.(`coffeehouse: couldn't tell the room your review of ${prShort(run.pr)} is posted: ${err?.message ?? err}`);
     } finally {
       sending.delete(id);
     }

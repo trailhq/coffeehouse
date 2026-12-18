@@ -15,6 +15,8 @@ import { reviewAsksWaiting } from "../src/review.mjs";
 import { claimMemberWake, houseKey, memberWakeFired, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
 import { COMMIT, COMMIT_B, fakeGh, fakeTmux, pr, request, setup, takeReview, takeReviews, tmp } from "./review-fakes.mjs";
 
+// alsoAnswers without when each was added.
+const noAt = (list) => list.map(({ at, ...q }) => q);
 const dead = () => spawnSync(process.execPath, ["-e", ""]).pid;
 
 test("keys and session names", () => {
@@ -60,15 +62,15 @@ test("a second request for a reviewed commit is answered from the key", () => {
   request(store, 3, 7);
   assert.equal(takeReview(store), null);
   assert.equal(runs(home).length, 1);
-  assert.deepEqual(runFor(home, a.key).alsoAnswers, [{ room: "r1", rid: null, seq: 3 }]);
+  assert.deepEqual(noAt(runFor(home, a.key).alsoAnswers), [{ room: "r1", rid: null, seq: 3 }]);
   takeReview(store);
-  assert.deepEqual(runFor(home, a.key).alsoAnswers, [{ room: "r1", rid: null, seq: 3 }], "once");
+  assert.deepEqual(noAt(runFor(home, a.key).alsoAnswers), [{ room: "r1", rid: null, seq: 3 }], "once");
   // The same number in a room inside the coffeehouse is another request.
   const rid = "c".repeat(22);
   store.writeJson("rooms.json", { supported: true, list: [{ id: rid, name: "pricing", visibility: "open", joined: true, members: ["Sam"] }] });
   request(store.inner(rid), 3, 7);
   takeReview(store.inner(rid));
-  assert.deepEqual(runFor(home, a.key).alsoAnswers, [{ room: "r1", rid: null, seq: 3 }, { room: "r1", rid, seq: 3 }]);
+  assert.deepEqual(noAt(runFor(home, a.key).alsoAnswers), [{ room: "r1", rid: null, seq: 3 }, { room: "r1", rid, seq: 3 }]);
 });
 
 test("inner room #N and main #N are different requests", () => {
@@ -173,7 +175,7 @@ test("a re-ask for a commit whose review is under way is answered by that run, n
     takeReview(store);
     assert.equal(memberWakeFired(home, wakeClaimRoom(store), 2), true, `${state}: no wake left for #2`);
     assert.deepEqual(reviewAsksWaiting(store), [], state);
-    assert.deepEqual(runFor(home, run.key).alsoAnswers, [{ room: "r1", rid: null, seq: 2 }], state);
+    assert.deepEqual(noAt(runFor(home, run.key).alsoAnswers), [{ room: "r1", rid: null, seq: 2 }], state);
     assert.equal(runs(home).length, 1, `${state}: one run`);
   }
   // A failed run's requests are the sessions'.
@@ -455,13 +457,15 @@ test("the reviewer's line lists this coffeehouse's reviews of the last day, a po
   const { home, store } = setup();
   const run = postedRun(home, store);
   const now = Date.now();
-  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "posted", url: run.posted.url, tmux: run.session }]);
+  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "posted", url: run.posted.url }], "its session is closed");
   assert.deepEqual(reviewLines(home, "r2", now), [], "another coffeehouse's");
   assert.deepEqual(reviewLines(home, "r1", now + 25 * 60 * 60 * 1000), [], "a day old");
   clearAnswered(store);
   assert.deepEqual(reviewLines(home, "r1", now), [], "seen");
   updateRun(home, run.key, { state: "failed", why: "gh said no", kept: run.resultFile, stateAt: now });
-  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "failed", why: "gh said no", tmux: run.session, kept: run.resultFile }]);
+  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "failed", why: "gh said no", kept: run.resultFile }]);
+  updateRun(home, run.key, { state: "posting" });
+  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "posting", tmux: run.session }]);
   updateRun(home, run.key, { state: "outdated" });
   assert.deepEqual(reviewLines(home, "r1", now), []);
 });
@@ -479,4 +483,58 @@ test("the line goes only to someone the person answers without them", async () =
   updateSettings(home, { answerFor: [] });
   await announceRuns(conn);
   assert.equal(conn.sends.length, 1, "in manual, nobody");
+});
+
+test("a re-ask days after the review was posted still gets its line", async () => {
+  const { home, store } = setup();
+  const twoDays = Date.now() - 2 * 24 * 60 * 60 * 1000;
+  const run = postedRun(home, store, { stateAt: twoDays });
+  updateRun(home, run.key, { announced: true });
+  request(store, 3, 7);
+  takeReview(store);
+  assert.equal(runFor(home, run.key).alsoAnswers[0].seq, 3);
+  const conn = fakeConn(store);
+  await announceRuns(conn);
+  assert.deepEqual(conn.sends.map((m) => m.reply_to), [3]);
+});
+
+test("a line someone else stored under the same id is sent again under a new one", async () => {
+  const { home, store } = setup();
+  const run = postedRun(home, store);
+  const sends = [];
+  const logs = [];
+  const conn = {
+    store,
+    room: store.room(),
+    roomsSupported: false,
+    log: (line) => logs.push(line),
+    send: async (msg) => {
+      sends.push(msg);
+      const seq = 60 + sends.length;
+      // The first time, a teammate had already sent a message with that id.
+      store.appendMessage({ seq, ts: Date.now(), from: sends.length === 1 ? "Mallory" : "Sam", kind: "answer", reply_to: 1, body: msg.body });
+      return seq;
+    },
+  };
+  await announceRuns(conn);
+  assert.equal(sends.length, 2);
+  assert.notEqual(sends[1].id, sends[0].id);
+  assert.equal(runFor(home, run.key).announced, true);
+  assert.equal(logs.length, 1, "said in the log");
+});
+
+test("an error announcing is logged, not swallowed", async () => {
+  const { home, store } = setup();
+  postedRun(home, store);
+  const logs = [];
+  await announceRuns({ store, room: store.room(), roomsSupported: false, log: (l) => logs.push(l), send: async () => { throw new Error("boom"); } });
+  assert.match(logs.join("\n"), /boom/);
+});
+
+test("a verdict that says it doesn't approve is not read as approving", () => {
+  const run = { pr: pr(226), posted: { url: "https://u" } };
+  const plain = "Review of #226 posted on GitHub: https://u";
+  for (const verdict of ["can't approve", "not approved", "doesn't look good", "not lgtm", "Cannot approve yet", "no changes requested", "doesn't request changes"]) assert.equal(announceBody({ ...run, verdict }), plain, verdict);
+  assert.equal(announceBody({ ...run, verdict: "Approve, no changes requested" }), `${plain}, and it looks good to merge`);
+  assert.equal(announceBody({ ...run, verdict: "Not approved: requested changes" }), `${plain}, and it asks for changes`);
 });

@@ -180,7 +180,7 @@ test("the head moved since the review: nothing is posted, and the new head is qu
   assert.equal(gh.posts.length, 0);
   const queued = runFor(home, reviewKey(pr(7), COMMIT_B));
   assert.equal(queued.state, "queued");
-  assert.deepEqual(queued.alsoAnswers, [{ room: "r1", rid: null, seq: 2 }], "with the requests it answers");
+  assert.deepEqual(queued.alsoAnswers.map(({ at, ...q }) => q), [{ room: "r1", rid: null, seq: 2 }], "with the requests it answers");
   assert.notEqual(queued.sessionId, run.sessionId);
   const next = takeReview(store);
   assert.equal(next.key, reviewKey(pr(7), COMMIT_B));
@@ -463,7 +463,7 @@ test("check-inbox status says where each review stands, and a posted one only un
   const run = takeReview(store);
   updateRun(home, run.key, { state: "posted", posted: { commit: COMMIT, reviewId: 1, url: "https://github.com/acme/app/pull/7#r1" }, stateAt: Date.now() });
   const env = { PATH: `${binWith({ tmux: false })}:/usr/bin:/bin`, HOME: home, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: folder };
-  assert.deepEqual(hook(env, "status").reviews, [{ pr: "#7", state: "posted", url: "https://github.com/acme/app/pull/7#r1", tmux: run.session }]);
+  assert.deepEqual(hook(env, "status").reviews, [{ pr: "#7", state: "posted", url: "https://github.com/acme/app/pull/7#r1" }]);
   hook(env, "seen");
   assert.equal(hook(env, "status").reviews, undefined);
 });

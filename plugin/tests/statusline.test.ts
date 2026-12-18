@@ -2195,6 +2195,7 @@ test('the line says where the review is', () => {
   expect(lead({ state: 'stuck' }).lead).toBe(`Review of #226 is taking long: look in ${ATTACH}`)
   expect(lead({ state: 'drafted' }).lead).toBe('Review of #226 is ready: say post')
   expect(lead({ state: 'held' }).lead).toBe('Review of #226 is held: it may contain a key or password')
+  expect(lead({ state: 'posting' }).lead).toBe('Posting your review of #226 on GitHub')
   expect(lead({ state: 'posted', url: 'https://github.com/acme/app/pull/226#pullrequestreview-1' }).lead).toBe('Posted your review of #226 on GitHub')
   expect(lead({ state: 'failed', why: 'the review session ended without writing a review' }).lead).toBe("Review of #226 didn't finish: the review session ended without writing a review")
   // Written, and only posting it failed: the review is kept, and the line says where.

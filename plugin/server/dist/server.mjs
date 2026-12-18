@@ -43407,7 +43407,7 @@ function noteReviewerSent(home2, session, replyTo2) {
 }
 
 // src/review-announce.mjs
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash5, randomUUID } from "node:crypto";
 var ANNOUNCE_MS = 24 * 60 * 60 * 1e3;
 function announceId(key, seq) {
   const h = createHash5("sha256").update(`${key}:${seq}`).digest("hex");
@@ -43415,8 +43415,13 @@ function announceId(key, seq) {
 }
 function announceBody(run3) {
   const verdict = typeof run3.verdict === "string" ? run3.verdict : "";
-  const said = /request(ed)? changes|changes requested/i.test(verdict) ? ", and it asks for changes" : /approve|looks good|lgtm/i.test(verdict) ? ", and it looks good to merge" : "";
+  const said = saysUnlessNegated(/request(ed)? changes|changes requested/gi, verdict) ? ", and it asks for changes" : saysUnlessNegated(/approve|looks good|lgtm/gi, verdict) ? ", and it looks good to merge" : "";
   return `Review of ${prShort(run3.pr)} posted on GitHub: ${run3.posted.url}${said}`;
+}
+var NEGATED = /(?:\bnot?\b|n't\b|\bnever\b|\bcannot\b)[\s'-]*(?:\w+[\s'-]+){0,2}$/i;
+function saysUnlessNegated(re, text2) {
+  for (const m of text2.matchAll(re)) if (!NEGATED.test(text2.slice(Math.max(0, m.index - 40), m.index))) return true;
+  return false;
 }
 var requestKey = (run3, q) => `${run3.key}|${q.room}|${q.rid ?? ""}`;
 var sameRequest = (a, b) => a.seq === b.seq && (a.rid ?? null) === (b.rid ?? null) && a.room === b.room;
@@ -43430,9 +43435,10 @@ async function announceRuns(conn, { now = Date.now() } = {}) {
   const joined = new Set(house.rooms().list.filter((r) => r.joined).map((r) => r.id));
   const due = [];
   for (const run3 of runs(house.home)) {
-    if (run3.state !== "posted" || !run3.posted?.url || now - (run3.stateAt ?? 0) > ANNOUNCE_MS) continue;
+    if (run3.state !== "posted" || !run3.posted?.url) continue;
     for (const q of [run3, ...run3.alsoAnswers ?? []]) {
       if (q.room !== room.room || q.announced || !Number.isInteger(q.seq)) continue;
+      if (now - ((q === run3 ? null : q.at) ?? run3.stateAt ?? 0) > ANNOUNCE_MS) continue;
       if (q.rid && !(conn.roomsSupported && joined.has(q.rid))) continue;
       const id = announceId(requestKey(run3, q), q.seq);
       if (sending.has(id)) continue;
@@ -43447,17 +43453,23 @@ async function announceRuns(conn, { now = Date.now() } = {}) {
     if (!asker || !answersAsker(mine, store2, asked ?? { from: asker }) || sending.has(id)) continue;
     sending.add(id);
     try {
-      const seq = await conn.send({
+      const line = {
         kind: "answer",
         reply_to: q.seq,
         to: [asker],
         review: { pr: run3.pr, commit: run3.posted.commit ?? run3.commit, kind: "posted" },
         body: announceBody(run3),
         sentBy: "automatic",
-        room: q.rid,
-        id
-      });
+        room: q.rid
+      };
+      let seq = await conn.send({ ...line, id });
       if (!Number.isInteger(seq)) continue;
+      const stored = store2.messages().find((m) => m.seq === seq);
+      if (stored && stored.from !== room.name) {
+        conn.log?.(`coffeehouse: #${seq} took the id of the line for your review of ${prShort(run3.pr)} but isn't yours; sending the line again`);
+        seq = await conn.send({ ...line, id: randomUUID() });
+        if (!Number.isInteger(seq)) continue;
+      }
       changeRuns(house.home, (all) => {
         const r = all.find((x) => x.key === run3.key);
         if (!r) return;
@@ -43465,7 +43477,8 @@ async function announceRuns(conn, { now = Date.now() } = {}) {
         for (const a of r.alsoAnswers ?? []) if (sameRequest(a, q)) a.announced = true;
       });
       noteAnswered(store2, q.seq);
-    } catch {
+    } catch (err) {
+      conn.log?.(`coffeehouse: couldn't tell the room your review of ${prShort(run3.pr)} is posted: ${err?.message ?? err}`);
     } finally {
       sending.delete(id);
     }
@@ -44374,7 +44387,7 @@ function installParams({ id, installedAt, timezone: madeIn }, { agent = null, ve
 }
 
 // src/relay-client.mjs
-import { randomBytes as randomBytes3, randomUUID } from "node:crypto";
+import { randomBytes as randomBytes3, randomUUID as randomUUID2 } from "node:crypto";
 
 // node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -44642,7 +44655,7 @@ var RelayConnection = class {
     this.authFailed = false;
     this.renewing = null;
     this.waiters = [];
-    this.instance = randomUUID();
+    this.instance = randomUUID2();
     this.credentialsIn = null;
     this.roomsSupported = false;
     this.synced = /* @__PURE__ */ new Set();
@@ -45037,7 +45050,7 @@ var RelayConnection = class {
   // processes may send (the relay keeps one per id); left out, a new one.
   async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person", id: given = null }, timeoutMs = 1e4) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
-    const id = typeof given === "string" && given ? given : randomUUID();
+    const id = typeof given === "string" && given ? given : randomUUID2();
     const client = plainClient(this.client());
     const key = room ? this.keyForRoom(room) : this.room.key;
     const payload = await encrypt(

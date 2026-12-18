@@ -271,7 +271,9 @@ export function takeReviews(store, now = Date.now(), { heads = new Map(), tmux }
         if (had.state !== "failed" && had.state !== "outdated" && !answersRequest(had, room.room, store.rid, m.seq)) {
           // So no session is woken to review it again.
           claimMemberWake(store.home, wakeClaimRoom(store), m.seq, now);
-          had.alsoAnswers = [...(had.alsoAnswers ?? []), { room: room.room, rid: store.rid ?? null, seq: m.seq }];
+          // When it was answered from the run, so the room's line for it
+          // goes out however long ago the run itself was posted.
+          had.alsoAnswers = [...(had.alsoAnswers ?? []), { room: room.room, rid: store.rid ?? null, seq: m.seq, at: now }];
         }
         continue;
       }
@@ -353,7 +355,9 @@ export function reviewLines(home, room, now = Date.now()) {
       state: r.state,
       ...(r.state === "posted" && r.posted?.url && { url: r.posted.url }),
       ...((r.state === "failed" || r.state === "held") && r.why && { why: r.why }),
-      ...(!r.inSession && r.session && { tmux: r.session }),
+      // Only while its session is there: a posted, failed, held or outdated
+      // run's was closed.
+      ...(!r.inSession && r.session && !FINISHED.has(r.state) && { tmux: r.session }),
       ...(r.state === "failed" && r.kept && { kept: r.kept }),
     }));
 }
