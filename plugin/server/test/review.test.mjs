@@ -773,3 +773,20 @@ test("through the server: a review request read earlier stays in the inbox until
     await s.client.close();
   }
 });
+
+// --- Telling whoever asked that the review has started ---
+
+import { startedReaction } from "../src/review.mjs";
+
+test("a 👀 tells the asker the review started, only where the person turned it on, and only once", () => {
+  const { store } = reviewRoom();
+  const ask = store.messages().find((m) => m.seq === 1);
+  assert.equal(startedReaction(store, ask, "Sam", {}), null, "off unless turned on");
+  assert.equal(startedReaction(store, ask, "Sam", { reviewStartedReaction: "yes" }), null, "only a plain true turns it on");
+  const frame = startedReaction(store, ask, "Sam", { reviewStartedReaction: true });
+  assert.deepEqual(frame, { kind: "react", body: "seen", reply_to: 1, to: ["Rushabh"], room: store.rid, event: "reaction_sent" }, "a reaction, never a reply: a reply would read as the review");
+  assert.equal(startedReaction(store, { ...ask, from: "Sam" }, "Sam", { reviewStartedReaction: true }), null, "never on one's own message");
+  store.appendMessage({ seq: 2, id: "r2", ts: Date.now(), from: "Sam", kind: "react", body: "seen", reply_to: 1, to: ["Rushabh"] });
+  assert.equal(startedReaction(store, ask, "Sam", { reviewStartedReaction: true }), null, "already reacted: not again");
+  assert.ok(reviewAskFor(store, 1), "a 👀 leaves the request open for the review");
+});

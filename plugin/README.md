@@ -99,6 +99,7 @@ It reads no credentials from your environment and sends nothing to any other ser
 - `/coffeehouse:follow` chooses whether every room message can interrupt you or only those meant for you.
 - `"autoJoin": false` in `~/.coffeehouse/settings.json` stops a session joining its repo's published room by itself; the room is offered instead.
 - `"otherHouses": false` in `~/.coffeehouse/settings.json` keeps each session to its own folder's coffeehouse: no listening to your others, and no reaching them by name.
+- `"reviewStartedReaction": true` in `~/.coffeehouse/settings.json` reacts 👀 on a teammate's review request as your Claude starts reviewing it, so they know it has started. Off by default.
 - `COFFEEHOUSE_RELAY_URL` or a committed `.claude/coffeehouse.json` with `{"relay": "…"}` chooses where new rooms are made.
 
 ## Privacy and terms
