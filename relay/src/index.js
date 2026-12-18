@@ -14,6 +14,9 @@
 //   POST /repos/:repoKey/rooms                  -> { ok } (a member lists the room under its repo)
 //   DELETE /repos/:repoKey/rooms/:room          -> { ok } (the creator takes it off)
 //   GET  /repos/:repoKey/rooms                  -> { rooms } (a repo's rooms, by its first commit)
+//   POST /rooms/:room/snapshot                  -> 204 (the creator puts a shared session's sealed snapshot)
+//   GET  /rooms/:room/snapshot                  -> { data } (anyone; CORS *)
+//   POST /rooms/:room/close                     -> 204 (the creator closes the coffeehouse; 410 from then on)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
@@ -84,16 +87,20 @@ export default {
       // GitHub sign-in from that device makes them the room's owner.
       let creator = null;
       let visibility = null;
+      // "share": a shared session's coffeehouse, the only kind that keeps a
+      // snapshot and can be closed. Older clients never send it.
+      let kind = null;
       try {
         const body = await request.json();
         if (typeof body?.creator === "string" && /^[A-Za-z0-9_-]{43}$/.test(body.creator)) creator = body.creator;
         if (body?.visibility === "public" || body?.visibility === "private") visibility = body.visibility;
+        if (body?.kind === "share") kind = "share";
       } catch {
         // No body: a client from before sign-in.
       }
       const policy = policyOf(env);
       if (policy.privateOnly && visibility === "public") return new Response("this relay allows private rooms only", { status: 400 });
-      await stub.init(await sha256(token), creator, policy.privateOnly ? "private" : visibility);
+      await stub.init(await sha256(token), creator, policy.privateOnly ? "private" : visibility, kind);
       ctx.waitUntil(record(new Metrics(env.METRICS).roomCreated(room)));
       return Response.json({ room, token });
     }
@@ -121,6 +128,33 @@ export default {
         return new Response(err.message, { status: 400 });
       }
       return env.ROOMS.getByName(codes[1]).fetch(request);
+    }
+
+    // A shared session's sealed snapshot, kept by the coffeehouse it was
+    // shared in: its creator puts it, any page may read it (ciphertext; the
+    // key is only in the link's #).
+    const snapshot = url.pathname.match(/^\/rooms\/([^/]+)\/snapshot$/);
+    if (snapshot && (request.method === "GET" || request.method === "POST")) {
+      if (request.method === "POST" && !(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("snapshots");
+      try {
+        validateRoomId(snapshot[1]);
+      } catch (err) {
+        return withCors(new Response(err.message, { status: 400 }));
+      }
+      const res = await env.ROOMS.getByName(snapshot[1]).fetch(request);
+      return request.method === "GET" ? withCors(res) : res;
+    }
+
+    // The creator closes a whole coffeehouse (a shared session's).
+    const closing = url.pathname.match(/^\/rooms\/([^/]+)\/close$/);
+    if (closing && request.method === "POST") {
+      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("requests");
+      try {
+        validateRoomId(closing[1]);
+      } catch (err) {
+        return new Response(err.message, { status: 400 });
+      }
+      return env.ROOMS.getByName(closing[1]).fetch(request);
     }
 
     const code = url.pathname.match(/^\/codes\/([^/]+)$/);
@@ -199,6 +233,13 @@ const MAX_CODES_PER_ROOM = 100;
 // made, so more than one means it lost it; each member counts once against
 // MAX_CODES_PER_ROOM.
 const MAX_CODES_PER_MEMBER = 20;
+// A shared session's sealed snapshot, as base64url text.
+// The snapshot is kept in one row, and a Durable Object row holds at most
+// 2 MB.
+const MAX_SNAPSHOT = 1_900_000;
+// What a closed coffeehouse says, to a connection it drops and to anyone
+// who comes later.
+const CLOSED = "this coffeehouse was closed";
 // A private room's invites that are neither used nor expired.
 const MAX_OPEN_TICKETS = 100;
 // How long an offer to hand a coffeehouse over stands. Long enough for
@@ -367,6 +408,11 @@ export class Room extends DurableObject {
       // count users, an agent on its person's machine being the same one.
       this.sql.exec(`CREATE TABLE IF NOT EXISTS member_installs (name TEXT NOT NULL, tag TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (name, tag))`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '11')`);
+    }
+    //  12: snapshot, a shared session's sealed transcript (one per coffeehouse).
+    if (version < 12) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, at INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '12')`);
     }
     // Who made each standing code (their member-secret hash), so a member's
     // newer code takes the place of their older one in the count. Added in
@@ -748,6 +794,62 @@ export class Room extends DurableObject {
     const former = this.sql.exec(`SELECT 1 FROM former_tokens WHERE hash = ?`, tokenHash).toArray().length > 0;
     if (!former) return { status: 403, reason: "wrong room token" };
     return this.isMemberSecret(secretHash) ? null : { status: 403, reason: "this room's invite was changed; ask a member for the new one" };
+  }
+
+  // ---- Closing the whole coffeehouse ----
+
+  // Its creator's choice, for a coffeehouse made to be thrown away (a
+  // shared session's). Its snapshot and messages go, everyone connected is
+  // told, and from then on nobody connects, joins or reads (410).
+  async close(request) {
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    let secretHash;
+    try {
+      secretHash = await sha256(validateMemberSecret((await request.json())?.member));
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+    if (!this.isCreator(secretHash)) return new Response("only the coffeehouse's creator can close it", { status: 403 });
+    if (this.meta("kind") !== "share") return new Response("only a shared session's coffeehouse can be closed", { status: 403 });
+    if (!this.meta("closed_at")) {
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('closed_at', ?)`, String(Date.now()));
+      this.sql.exec(`DELETE FROM snapshot`);
+      this.sql.exec(`DELETE FROM messages`);
+      this.sql.exec(`DELETE FROM room_messages`);
+    }
+    // Its codes say it was closed, rather than open nothing.
+    await this.retireCodes(CLOSED);
+    this.closeWhere(() => true, 4003, CLOSED);
+    return new Response(null, { status: 204 });
+  }
+
+  // ---- A shared session's snapshot ----
+
+  async putSnapshot(request) {
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("expected a JSON body", { status: 400 });
+    }
+    if (typeof body?.data !== "string" || !body.data) return new Response("expected data", { status: 400 });
+    let secretHash;
+    try {
+      secretHash = await sha256(validateMemberSecret(body?.member));
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+    if (!this.isCreator(secretHash)) return new Response("only the coffeehouse's creator can share a snapshot in it", { status: 403 });
+    if (this.meta("kind") !== "share") return new Response("only a shared session's coffeehouse keeps a snapshot", { status: 403 });
+    if (body.data.length > MAX_SNAPSHOT) return new Response("the snapshot is too big", { status: 413 });
+    this.sql.exec(`INSERT OR REPLACE INTO snapshot (id, data, at) VALUES (1, ?, ?)`, body.data, Date.now());
+    return new Response(null, { status: 204 });
+  }
+
+  getSnapshot() {
+    const row = this.sql.exec(`SELECT data FROM snapshot WHERE id = 1`).toArray()[0];
+    return row ? Response.json({ data: row.data }) : new Response("no snapshot", { status: 404 });
   }
 
   isCreator(secretHash) {
@@ -1260,24 +1362,39 @@ export class Room extends DurableObject {
     return this.sql.exec(`SELECT 1 FROM devices WHERE secret_hash = ?`, secretHash).toArray().length > 0;
   }
 
-  async init(tokenHash, creatorHash = null, visibility = null) {
+  async init(tokenHash, creatorHash = null, visibility = null, kind = null) {
     const existing = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (existing.length > 0) throw new Error("room already exists");
     this.sql.exec(`INSERT INTO meta (key, value) VALUES ('token_hash', ?)`, tokenHash);
     if (creatorHash) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('creator_hash', ?)`, creatorHash);
     if (visibility) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('visibility', ?)`, visibility);
+    if (kind === "share") this.sql.exec(`INSERT INTO meta (key, value) VALUES ('kind', 'share')`);
     // A private room's creator is its first admitted member.
     if (visibility === "private" && creatorHash) this.sql.exec(`INSERT INTO admitted (secret_hash, via, at) VALUES (?, 'creator', ?)`, creatorHash, Date.now());
   }
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname.endsWith("/close")) return this.close(request);
+    // A closed coffeehouse lets nobody in and keeps nothing to read. A
+    // connection is taken and closed with 4003, which every plugin stops on;
+    // an older one retries a 410 for ever.
+    if (this.meta("closed_at")) {
+      if (request.headers.get("Upgrade")?.toLowerCase() === "websocket" && url.pathname.endsWith("/ws")) {
+        const [client, server] = Object.values(new WebSocketPair());
+        server.accept();
+        server.close(4003, CLOSED);
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      return new Response(CLOSED, { status: 410 });
+    }
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
     if (request.method === "POST" && url.pathname.endsWith("/leave")) return this.leave(request);
     if (request.method === "POST" && url.pathname.endsWith("/codes")) return this.addCode(request);
     if (request.method === "POST" && url.pathname.endsWith("/redeem")) return this.redeem(request);
     if (url.pathname.startsWith("/repos/")) return this.repoEntry(request);
     if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
+    if (url.pathname.endsWith("/snapshot")) return request.method === "POST" ? this.putSnapshot(request) : this.getSnapshot();
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
 

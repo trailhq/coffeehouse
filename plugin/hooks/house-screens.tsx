@@ -57,6 +57,7 @@ export type Actions = {
   openRoom: (name: string, joined: boolean) => void
   createRoom: (name: string) => void
   makeInvite: () => void
+  closeShare: () => void
   copyInvite: (press: UiPressArgument) => void
   more: () => void
   toggleOffline: () => void
@@ -474,6 +475,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Text size="footnote">+ Invite</Text>
           </Button>
         )}
+        {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={act.closeShare}><Text size="footnote">Close shared session</Text></Button> : null}
         {moves && !looking ? howToPress() : null}
         {moves ? settingsPress() : null}
       </Box>
