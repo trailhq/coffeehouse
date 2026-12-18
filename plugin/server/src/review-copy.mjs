@@ -230,15 +230,20 @@ function findClones(roots, key) {
 export function worksOn(store, pr, { roots }) {
   const key = prRepo(pr)?.key;
   if (!key) return false;
-  for (let dir = path.resolve(store.projectDir); ; dir = path.dirname(dir)) {
-    const remotes = remotesOf(dir);
-    if (remotes) {
-      if (remotes.some((r) => remoteKey(r.url) === key)) return true;
-      break;
-    }
-    if (dir === path.dirname(dir)) break;
-  }
+  if (checkoutOf(store.projectDir, pr)) return true;
   return findClones(roots, key).found.length > 0;
+}
+
+// The top folder of the checkout `dir` is in, when it is a checkout of the
+// pull request's repository; else null. Reads only, and runs no git.
+export function checkoutOf(dir, pr) {
+  const key = prRepo(pr)?.key;
+  if (!key) return null;
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    const remotes = remotesOf(at);
+    if (remotes) return remotes.some((r) => remoteKey(r.url) === key) ? at : null;
+    if (at === path.dirname(at)) return null;
+  }
 }
 
 // Where Coffeehouse keeps the clones it makes for reviews: under its own

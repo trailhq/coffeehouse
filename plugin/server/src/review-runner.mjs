@@ -12,7 +12,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { answersAsker } from "./people.mjs";
 import { reviewAsksOpen } from "./review.mjs";
-import { checkoutReview, reviewSearchRoots } from "./review-copy.mjs";
+import { checkoutTrusted, claudeConfigFile, recordTrust } from "./claude-trust.mjs";
+import { checkoutOf, checkoutReview, reviewSearchRoots } from "./review-copy.mjs";
 import { headOfPr, postResult, postedAlready, readResult } from "./review-post.mjs";
 import { reviewArgv, reviewPrompt, userOnlyReviewSkill } from "./review-prompt.mjs";
 import { LIVE, STUCK_MS, TRUST_WAIT_MS, changeRuns, envFileFor, failRun, newRun, outdateRun, previousFor, reviewKey, runFor, runnerAlive, runs, runsSession, sessionHome, settleRun, stillRunning, storeFor, updateRun } from "./review-runs.mjs";
@@ -85,6 +86,24 @@ export function disarmCopy(dir) {
     for (let j = 0; j < files.length; j += 200) git(["update-index", "--skip-worktree", "--", ...files.slice(j, j + 200)]);
   }
   for (const p of steering) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
+}
+
+// A copy of a repository the person already trusts in Claude Code is
+// trusted too, so its session doesn't stop at Claude Code's question with
+// nobody there to answer it: their yes for the repository, given in the
+// checkout this request came to, holds for the same repository at the pull
+// request's commit, once disarmCopy has taken out what could run code as
+// Claude Code starts there. Only that checkout counts, and only when it is a
+// clone of the pull request's repository. Anything else is left to the
+// question, as before, and so is a config file that couldn't be written.
+export function trustLikeOwn(dir, run, file) {
+  try {
+    const own = run.dir && checkoutOf(run.dir, run.pr);
+    if (!own || !checkoutTrusted(own, { file })) return false;
+    return recordTrust(dir, { file });
+  } catch {
+    return false;
+  }
 }
 
 // This plugin's folder, whether run from src/ or from the bundle in dist/.
@@ -249,7 +268,7 @@ const defaultConfigDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.hom
 // runner that died) is watched, never started again.
 // `onBusy` is called when the runs lock was busy too long while starting,
 // before the run is put off (for tests).
-export async function runReview(home, key, { claude, tmux, gh, now = Date.now, pollMs = 3000, checkout = checkoutReview, roots, configDir = defaultConfigDir(), onBusy = () => {} } = {}) {
+export async function runReview(home, key, { claude, tmux, gh, now = Date.now, pollMs = 3000, checkout = checkoutReview, roots, configDir = defaultConfigDir(), claudeConfig = claudeConfigFile(), onBusy = () => {} } = {}) {
   const taken = changeRuns(home, (all) => {
     const r = all.find((x) => x.key === key);
     if (!r || !LIVE.has(r.state) || r.inSession || (r.runner && r.runner !== process.pid && runnerAlive(r))) return { mine: false, run: r ? { ...r } : null };
@@ -258,7 +277,7 @@ export async function runReview(home, key, { claude, tmux, gh, now = Date.now, p
   if (!taken.mine) return taken.run;
   try {
     if (!taken.run.launched) {
-      const started = await launch(home, taken.run, { claude, tmux, gh, checkout, roots, configDir, now, onBusy });
+      const started = await launch(home, taken.run, { claude, tmux, gh, checkout, roots, configDir, claudeConfig, now, onBusy });
       if (started === "later" || started === "settled") return runFor(home, key);
       if (started !== true) return failRun(home, key, started, now());
     }
@@ -306,7 +325,7 @@ const LOCK_TIMEOUT = /timed out waiting for/;
 // session of the person's waits for: what it said is acted on by tmux's own
 // id for a session, and the run is looked at again under the lock before and
 // after its session starts.
-async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir, now, onBusy }) {
+async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir, claudeConfig, now, onBusy }) {
   try {
     // Before the work of a checkout and the cost of a review: a name held by
     // another home's review, a commit the pull request has moved past (one
@@ -329,6 +348,7 @@ async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir,
     const s = settings(home);
     const { dir } = await checkout(store, { pr: run.pr, commit: run.commit }, { roots: roots ?? reviewSearchRoots({ settings: s }) });
     disarmCopy(dir);
+    trustLikeOwn(dir, run, claudeConfig);
     const ownHome = sessionHome(home, run);
     fs.rmSync(ownHome, { recursive: true, force: true });
     fs.mkdirSync(ownHome, { recursive: true, mode: 0o700 });

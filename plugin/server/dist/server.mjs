@@ -63768,15 +63768,17 @@ function findClones(roots, key) {
 function worksOn(store2, pr, { roots }) {
   const key = prRepo(pr)?.key;
   if (!key) return false;
-  for (let dir = path11.resolve(store2.projectDir); ; dir = path11.dirname(dir)) {
-    const remotes = remotesOf(dir);
-    if (remotes) {
-      if (remotes.some((r) => remoteKey(r.url) === key)) return true;
-      break;
-    }
-    if (dir === path11.dirname(dir)) break;
-  }
+  if (checkoutOf(store2.projectDir, pr)) return true;
   return findClones(roots, key).found.length > 0;
+}
+function checkoutOf(dir, pr) {
+  const key = prRepo(pr)?.key;
+  if (!key) return null;
+  for (let at = path11.resolve(dir); ; at = path11.dirname(at)) {
+    const remotes = remotesOf(at);
+    if (remotes) return remotes.some((r) => remoteKey(r.url) === key) ? at : null;
+    if (at === path11.dirname(at)) return null;
+  }
 }
 function clonesRoot(store2) {
   return path11.join(store2.home, "clones");

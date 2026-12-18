@@ -114,7 +114,7 @@ export function fakeGh({ head = COMMIT, reviews = [], headFails = false, got = n
 
 export const fakeCheckout = () => async () => ({ dir: tmp("coffeehouse-runs-copy-"), from: "f".repeat(40), files: "" });
 
-export const deps = (tmux, gh, extra = {}) => ({ claude: "claude", tmux: tmux.runner, gh: gh.runner, checkout: fakeCheckout(), configDir: tmp("coffeehouse-runs-config-"), pollMs: 10, ...extra });
+export const deps = (tmux, gh, extra = {}) => ({ claude: "claude", tmux: tmux.runner, gh: gh.runner, checkout: fakeCheckout(), configDir: tmp("coffeehouse-runs-config-"), claudeConfig: path.join(tmp("coffeehouse-runs-claude-"), ".claude.json"), pollMs: 10, ...extra });
 export const writeResult = (run, text = review(run.commit)) => {
   fs.mkdirSync(path.dirname(run.resultFile), { recursive: true });
   fs.writeFileSync(run.resultFile, text);
