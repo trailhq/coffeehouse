@@ -614,3 +614,62 @@ test("feedback quotes the review and is allowed in a woken turn", async () => {
   assert.equal(allowedInWokenReview(WOKEN_REVIEW_TOOL, { action: "feedback" }), true);
   assert.equal(wokenFeedback(WOKEN_REVIEW_TOOL, { action: "feedback" }), true);
 });
+
+// --- What the inbox and a checkout say of reviews a run already has ---
+
+import { changeRuns, newRun } from "../src/review-runs.mjs";
+
+const keepRun = (store, m, state, extra = {}) =>
+  changeRuns(store.home, (all) => {
+    all.push({ ...newRun(store, m, m.review.pr, m.review.commit, Date.now(), state), ...extra });
+  });
+
+test("the inbox says where each request's run stands, and lists none that has one as still to review", async () => {
+  const room = reviewRoom();
+  const { store, review } = room;
+  for (const [seq, n] of [[2, 13], [3, 14], [4, 15]]) store.appendMessage({ seq, ts: Date.now(), from: "Rushabh", kind: "ask", body: `Please review PR ${n}`, to: ["Sam"], review: { ...review, pr: `https://github.com/acme/app/pull/${n}` } });
+  const msg = (seq) => store.messages().find((m) => m.seq === seq);
+  keepRun(store, msg(1), "drafted", { draft: "/kept/draft-12.md" });
+  keepRun(store, msg(2), "held", { why: "it may contain a key or password" });
+  keepRun(store, msg(3), "posted", { posted: { url: "https://github.com/acme/app/pull/14#pullrequestreview-7", commit: review.commit } });
+  const s = await reviewer(room);
+  try {
+    const first = (await s.call("inbox", {})).text;
+    assert.match(first, /Coffeehouse reviewed #3 already: nothing to do for it\./);
+    assert.match(first, /The review for #1 is written and kept for your user: it waits for them to read it \(\/kept\/draft-12\.md\) and say post\./);
+    assert.match(first, /The review for #2 is held, not posted: it may contain a key or password\. It waits for your user to look \(.*\.result\.json\)\./);
+    assert.doesNotMatch(first, /#1(, #\d)* already|#2(, #\d)* already/, "a drafted or held one isn't done");
+    const again = (await s.call("inbox", {})).text;
+    assert.match(again, /Review requests not yet reviewed \(1\)[\s\S]*Please review PR 15/);
+    assert.doesNotMatch(again.slice(again.indexOf("not yet reviewed")), /Please review PR 1[234]\b/);
+    assert.match(again, /The review for #1 is written and kept/, "said while it waits");
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("a checkout of a pull request reviewed before at another commit names that review and how to read only what changed", async () => {
+  const room = reviewRoom();
+  const { store, review, origin, commit } = room;
+  keepRun(store, store.messages().find((m) => m.seq === 1), "posted", { posted: { url: "https://github.com/acme/app/pull/12#pullrequestreview-5", commit } });
+  const second = pushFix(origin);
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Rushabh", kind: "ask", body: "Pushed a fix, PTAL", to: ["Sam"], review: { ...review, commit: second } });
+  const s = await reviewer(room);
+  try {
+    const out = await s.review({ action: "checkout", seq: 2 });
+    assert.equal(out.isError, false, out.text);
+    assert.match(out.text, new RegExp(`Your user's review of this pull request at commit ${commit} is posted: https://github\\.com/acme/app/pull/12#pullrequestreview-5\\.`));
+    assert.match(out.text, new RegExp(`action diff with since: "${commit}"`));
+    assert.match((await s.review({ action: "diff", seq: 2, since: commit })).text, /name = 'there'/);
+    // A first review names none.
+    const fresh = reviewRoom();
+    const t = await reviewer(fresh);
+    try {
+      assert.doesNotMatch((await t.review({ action: "checkout", seq: 1 })).text, /is posted:/);
+    } finally {
+      await t.client.close();
+    }
+  } finally {
+    await s.client.close();
+  }
+});

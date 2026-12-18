@@ -584,3 +584,17 @@ test("a busy lock while starting puts the run off, never fails it", async () => 
     } catch {}
   }
 });
+
+test("a request a failed run gave back comes up for a wake as late as the failure, and only until a session claims it", () => {
+  const { home, folder, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const env = { PATH: `${binWith({ tmux: false })}:/usr/bin:/bin`, HOME: home, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: folder };
+  assert.equal(hook(env, "status").reviewAsk, null, "while the run has it, no session wakes for it");
+  const failed = failRun(home, run.key, "the review session ended without writing a review", Date.now() + 5000);
+  const ask = hook(env, "status").reviewAsk;
+  assert.equal(ask.seq, 1);
+  assert.equal(ask.at, failed.stateAt, "its wake is as late as the failure, though the request is older");
+  assert.equal(hook(env, "wake", "1", "rules", "--features=commands,wake").claimed, true);
+  assert.equal(hook(env, "status").reviewAsk, null, "claimed: it doesn't wake again");
+});
