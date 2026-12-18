@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { RenderNode } from 'claude-code'
 
 import type { Actions, El, HouseData } from '../hooks/house-model'
 import { contextOf, homeModel, openedModel, roomModel } from '../hooks/house-model'
@@ -154,7 +155,8 @@ function drawnIds(node: unknown): string[] {
 }
 
 type Screen_ = { name: string; over?: Partial<HouseData>; model: (d: HouseData) => unknown; terminal: (d: HouseData, m: never) => unknown; app: (d: HouseData, m: never) => unknown }
-const none = () => null
+// Who's here, drawn by house-screens.tsx: nothing here.
+const none = (): RenderNode => ''
 const SCREENS: Screen_[] = [
   {
     name: 'activity',
