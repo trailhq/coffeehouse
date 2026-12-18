@@ -5,7 +5,7 @@
 
 import { agentBlob } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour } from './room-scene'
-import type { Faceable } from './house-model'
+import type { Faceable, ToolIcon } from './house-model'
 import { mark } from './house-model'
 
 export const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
@@ -59,15 +59,15 @@ export const chevronSvg = (lit: boolean, up: boolean, accent = false) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="${up ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4'}" fill="none" stroke="${lit && accent ? '#d97757' : '#8a877f'}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 // A message's tools: a 16px stroke on a 16 by 16 frame, the Claude one in
 // the accent colour.
-export const TOOL_PATHS = {
+export const TOOL_PATHS: Record<ToolIcon, string> = {
   reply: '<path d="M6.5 4 3 7.5 6.5 11"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 3.5 3.5v1"/>',
   claude: '<path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/>',
   seen: '<path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8Z"/><circle cx="8" cy="8" r="2"/>',
   done: '<circle cx="8" cy="8" r="5.75"/><path d="M5.6 8.1 7.3 9.8 10.5 6.4"/>',
   nudge: '<path d="M4 11.5V7.5a4 4 0 0 1 8 0v4l1 1.25H3Z"/><path d="M6.75 14a1.4 1.4 0 0 0 2.5 0"/>',
   github: '<path d="M6 13.5c-3 1-3-1.5-4.25-1.75M10 15v-2.4a2 2 0 0 0-.6-1.6c2-.25 4.1-1 4.1-4.5a3.5 3.5 0 0 0-1-2.4 3.2 3.2 0 0 0-.05-2.4s-.8-.25-2.6 1a9 9 0 0 0-4.7 0C3.35 2.45 2.55 2.7 2.55 2.7a3.2 3.2 0 0 0-.05 2.4 3.5 3.5 0 0 0-1 2.4c0 3.5 2.1 4.25 4.1 4.5a2 2 0 0 0-.6 1.6V15"/>',
-} as const
-export const toolSvg = (path: keyof typeof TOOL_PATHS) =>
+}
+export const toolSvg = (path: ToolIcon) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="${path === 'claude' ? '#d97757' : '#8a877f'}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${TOOL_PATHS[path]}</g></svg>`
 
 // Send: a round button, orange once there's something to send.

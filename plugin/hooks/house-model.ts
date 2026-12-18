@@ -9,9 +9,9 @@
 
 import type { Elements, UiPressArgument } from 'claude-code'
 import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
-import { letters } from './room-scene'
-import type { InRoom, People, Screen, Seat } from './house-scene'
-import { HOME, initialsOf } from './house-scene'
+import { letters, preview } from './room-scene'
+import type { InRoom, People, Route, Screen, Seat } from './house-scene'
+import { HOME, initialsOf, repliedToOf, routeOf, routeText, seatLabel, seatOf } from './house-scene'
 import type { Abilities } from './surface'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
@@ -195,4 +195,265 @@ export function contextOf(d: HouseData): Ctx {
   }
   const forMe = (m: Msg) => Boolean(m.needs && m.needs.mine !== 'done')
   return { d, me, screen, under, room, needs, fresh, moves, moveAt, find, forMe }
+}
+
+// ------------------------------------------------------------ actions
+
+// What the tool icons show; house-pictures.ts draws each.
+export type ToolIcon = 'reply' | 'claude' | 'seen' | 'done' | 'nudge' | 'github'
+
+// An action on a screen: its stable id (the control's key, before a press
+// renames it on desktop: pressed.ts), what a screen reader says, the word a
+// terminal draws (or the app beside its icon), and what pressing it does.
+export type Action = { id: string; label: string; name: string; icon?: ToolIcon; run: () => void }
+export const action = (id: string, label: string, name: string, icon: ToolIcon | undefined, run: () => void): Action => ({ id, label, name, ...(icon ? { icon } : {}), run })
+
+// A reply Claude drafted while nobody was at the keyboard, held for the
+// person: shown whole, since Send sends exactly these words, with Send,
+// Edit (the words in the reply box, to change) and, where it isn't beside
+// it already, Done. `after`: where the ring goes once it is sent. `foot`:
+// Edit fills the box at the foot, which is the reply box on an opened
+// message.
+export type Held = { k: string; text: string; send: Action; edit: Action; done: Action | null }
+export function heldDraft(act: Actions, k: string, r: HouseReply, text: string, o: { after: string; done?: () => void; foot?: boolean }): Held {
+  return {
+    k,
+    text,
+    send: action(`${k}-send`, 'Send', 'Send', undefined, () => act.sendDraft(r, text, o.after)),
+    edit: action(`${k}-edit`, 'Edit the draft in the box', 'Edit', undefined, () => act.editDraft(r, text, o.after, o.foot)),
+    done: o.done ? action(`${k}-done`, `Done: tell ${r.from} it's done`, '✓ Done', 'done', o.done) : null,
+  }
+}
+
+// ------------------------------------------------------------ whose move
+
+// Activity, the home of a coffeehouse with Whose move: what is for you,
+// what you wait on, what went out for you, and what closed on GitHub.
+// Who's here, above or below For you, is drawn by house-screens.tsx.
+export type MoveItem = {
+  // The item's key, and the key its row is pressed by (with its room, for
+  // an item from another room).
+  k: string
+  id: string
+  x: Move
+  // On Waiting on: your own ask, drawn quieter.
+  waiting: boolean
+  // For you's first item, where the terminal's keyboard starts.
+  first: boolean
+  open: Action
+  // Reply, On it and Done; on your own ask, Reply, Nudge and Done.
+  tools: Action[]
+  face: Faceable & { state?: string }
+  // From → To in #room, for a teammate's message; null keeps the name alone.
+  route: Route | null
+  // A reply, away from its thread: "Prats replied to a thread".
+  repliedTo: boolean
+  // The words after the name: before and after how long ago, which a narrow
+  // terminal leaves out.
+  meta: { before: string[]; ago: string; after: string[] }
+  line: string
+  // What they asked, in their words, when the line doesn't already say it.
+  quote: string | null
+  // On Waiting on: the newest thing on their side.
+  theirSide: { icon: ToolIcon; text: string } | null
+  // Your Claude's chat for it, and what it is doing. `open` opens that chat
+  // by a claude:// link, which only an app whose links open can draw.
+  chat: { k: string; title: string; doing: string; waits: boolean; working: boolean; ago: string; open: Action | null } | null
+  held: Held | null
+  // The reply box, open under it.
+  reply: { m: Msg; to: string } | null
+  // A reply to you: the message it answers, whole while opened.
+  original: { seq: number; from: string; body: string; open: boolean; toggle: Action } | null
+}
+
+export type HomeModel = {
+  reconnecting: boolean
+  // Nobody else here: Who's here is the invite.
+  alone: boolean
+  yours: MoveItem[]
+  waiting: MoveItem[]
+  sent: { seq: number; line: string; ago: string; open: Action }[]
+  closed: { toggle: Action | null; open: boolean; items: { key: string; line: string; why: string }[] }
+}
+
+const nobody = (who: string) => who === 'No one' || who === 'the room'
+// What they asked, in their words, under the one-line summary.
+function quoteOf(x: Move): string | null {
+  // Their words, cleaned for one glance: no links, no table, no markdown,
+  // the first sentence or two.
+  let said = (x.body ?? '')
+    .split(/\n\s*\|/)[0]!
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[*_`#>]+/g, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s+([,.;:)])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  // The first sentence, at most a short line.
+  const first = said.match(/^.+?[.?!](?=\s|$)/)?.[0] ?? said
+  said = first.length <= 90 ? first : `${first.slice(0, 89).replace(/\s\S*$/, '')}…`
+  const plain = (t: string) => t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase()
+  return said && !plain(x.line).startsWith(plain(said).slice(0, 40)) ? `“${said}”` : null
+}
+// Who did something: you, your agent, a teammate's agent, or a teammate.
+function actorOf(c: Ctx, name: string): string {
+  if (name === c.me) return 'You'
+  const seat = seatOf(c.d.people, name)
+  if (seat?.isAgent && seat.owner) {
+    const owner = seatOf(c.d.people, seat.owner)
+    return owner?.me ? `Your ${seatLabel(seat).toLowerCase()}` : `${seat.owner}’s ${seatLabel(seat).toLowerCase()}`
+  }
+  return name
+}
+const WORKING: Record<string, string> = { review: 'reviewing', fix: 'fixing', merge: 'merging', draft: 'drafting', answer: 'answering' }
+const FINISHED: Record<string, string> = { review: 'reviewed it', fix: 'fixed it', merge: 'merged it', draft: 'drafted a reply', answer: 'answered' }
+const REVIEWED: Record<string, string> = { approved: 'approved', changes_requested: 'asked for changes', commented: 'commented' }
+
+// A move's own tools: Reply, On it, Done; on your own ask (Waiting on): add
+// to it, have your Claude draft a nudge, or stop waiting. `id`: the row's key.
+function moveTools(c: Ctx, act: Actions, x: Move, id: string, waiting: boolean): Action[] {
+  // An item from another room: Reply opens it there, where the message box
+  // answers in that room; On it and Done react in that room.
+  const away = Boolean(x.room && x.room !== c.room)
+  const reply = (m: HouseReply) => (away ? act.openMove(x) : act.replyTo(m))
+  const m = { seq: x.seq, from: waiting ? (c.me ?? x.who) : (x.from ?? x.who), kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as HouseReply
+  const there = { ...m, ...(x.room ? { room: x.room } : {}) }
+  return waiting
+    ? [
+        action(`${id}-t-re`, `Add to your message to ${x.who}`, 'Reply', 'reply', () => reply(m)),
+        action(`${id}-t-nudge`, `Nudge ${x.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'waiting' ? 'question' : 'message'} #${x.seq}${x.room ? ` in #${x.room}` : ''}, for ${x.who}`)),
+        action(`${id}-t-done`, `Done: you're not waiting on ${x.who} any more`, 'Done', 'done', () => act.stopWaiting(x)),
+      ]
+    : [
+        action(`${id}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
+        action(`${id}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react(there, 'seen')),
+        action(`${id}-t-done`, `Done: tell ${m.from} it's done`, 'Done', 'done', () => act.react(there, 'done')),
+      ]
+}
+
+export function moveItem(c: Ctx, act: Actions, x: Move, waiting: boolean, first = false): MoveItem {
+  const { d, me, room, needs } = c
+  const k = `mv-${keyOf(x.key)}`
+  const id = x.room ? `${k}-${keyOf(x.room)}` : k
+  const seat = nobody(x.who) ? null : seatOf(d.people, x.who)
+  const face = { name: x.who, colour: seat?.colour, initials: nobody(x.who) ? '?' : (seat?.initials ?? initialsOf(x.who)), isAgent: seat?.isAgent, role: seat?.role, look: seat?.look, ...(seat?.state ? { state: seat.state } : {}) }
+  const started = (x.acted ?? []).find(a => a.kind === 'started')
+  // On it, Done and replies sit on the name's line, in a word or two; yours
+  // need no name.
+  const said = (x.acted ?? []).filter(a => a.kind !== 'started').map(a => {
+    const who = a.by === me || actorOf(c, a.by) === 'You' ? '' : `${actorOf(c, a.by)} `
+    return a.kind === 'seen' ? `👀 ${who}on it` : a.kind === 'done' ? `✓ ${who}done` : `↩ ${who}replied ${a.ago}`.trim()
+  }).map(t => t.replace(/^(\S+) (\S)/, (_, i: string, ch: string) => `${i} ${ch.toUpperCase()}`))
+  // Waiting on someone: whether they're around, and what GitHub says of
+  // them on it.
+  const gh = waiting && x.github
+    ? x.github.earlier
+      ? `${REVIEWED[x.github.earlier.state] ? `${REVIEWED[x.github.earlier.state]![0]!.toUpperCase()}${REVIEWED[x.github.earlier.state]!.slice(1)}` : 'Reviewed'} ${x.github.earlier.ago}, before your last message`
+      : x.github.requested === true
+        ? 'Asked on GitHub, no review yet'
+        : x.github.requested === false
+          ? 'Not asked on GitHub'
+          : ''
+    : ''
+  // A teammate's message reads From → To in #room, as everywhere: For you
+  // is theirs to you, Waiting on yours to them. What GitHub said has no
+  // sender in the room, so it keeps the name alone.
+  const fromThem = x.seq > 0 && !nobody(x.who) && !['approved', 'changes', 'comments', 'closed'].includes(x.kind)
+  const route = fromThem ? (waiting ? routeOf({ from: me ?? 'You', to: [x.who] }, me, x.room ?? room) : routeOf({ from: x.from ?? x.who, to: me ? [me] : [] }, me, x.room ?? room)) : null
+  // A reply, away from its thread, says so. The item says, in any room;
+  // from an older script, only this room's history can, since another
+  // room's numbers are its own.
+  const repliedTo = !route || waiting || x.kind === 'answered' ? null : (x.repliedTo ?? (!x.room || x.room === room ? repliedToOf(x.seq, d.heard, needs.get(x.seq)?.replyTo) : null))
+  const meta = {
+    before: [x.kind === 'answered' ? 'answered you' : '', route ? '' : x.room ? `#${x.room}` : ''].filter(Boolean),
+    ago: x.ago,
+    after: [x.times ? `asked ${x.times} times` : '', ...(waiting ? [] : said)].filter(Boolean),
+  }
+  // Waiting on: one line under it, the newest thing on their side.
+  const theirSide = (() => {
+    if (!waiting) return null
+    const acts = (x.acted ?? []).filter(a => a.kind !== 'started')
+    const pick = acts.find(a => a.kind === 'replied') ?? acts.find(a => a.kind === 'done') ?? acts.find(a => a.kind === 'seen')
+    if (pick) {
+      const who = actorOf(c, pick.by)
+      return pick.kind === 'replied'
+        ? { icon: 'reply' as const, text: `${who} replied${pick.ago ? ` ${pick.ago.replace(/ ago$/, '')} ago` : ''}` }
+        : pick.kind === 'done'
+          ? { icon: 'done' as const, text: `${who} marked it done` }
+          : { icon: 'seen' as const, text: `${who} is on it` }
+    }
+    return gh ? { icon: 'github' as const, text: gh } : null
+  })()
+  // Your Claude's chat for an ask, as the room's session card (#183).
+  const chat = started
+    ? (() => {
+        const working = started.state === 'working'
+        const waits = started.state === 'input'
+        const doing = waits ? 'Needs input' : started.state === 'prompt' ? 'In your prompt, not sent yet' : (working ? `${WORKING[started.what ?? ''] ?? 'Working on it'}` : `${FINISHED[started.what ?? ''] ?? 'Worked on it'}`).replace(/^./, ch => ch.toUpperCase())
+        const ck = `${k}-chat`
+        return { k: ck, title: `Your Claude · ${x.line.split(' · ')[0]}`, doing, waits, working, ago: started.ago, open: started.chat ? action(ck, 'Open the chat working on it', 'Open the chat', undefined, () => act.openChat(started.chat!)) : null }
+      })()
+    : null
+  // Reply opens its box right under the item, as under a message in the
+  // room; what is sent there answers it.
+  const replying = d.replyTo?.seq === x.seq && !(x.room && x.room !== room)
+  const from = waiting ? (me ?? x.who) : (x.from ?? x.who)
+  // A reply Claude drafted for it, held for the person. Only for this
+  // room's items, since Send and Edit answer in the room on screen
+  // (another room's shows once its message is opened there); put away
+  // while its words are in the reply box.
+  const here = !x.room || x.room === room
+  const draft = !waiting && here && !replying ? (x.draft ?? needs.get(x.seq)?.draft) : undefined
+  const held = draft ? heldDraft(act, k, { seq: x.seq, from, kind: 'ask' }, draft, { after: id, done: () => act.react({ seq: x.seq, from, ...(x.room ? { room: x.room } : {}) }, 'done') }) : null
+  const reply = replying ? { m: { seq: x.seq, from, kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as Msg, to: waiting ? x.who : from } : null
+  // A reply to you: what it answers, with Show original, which opens that
+  // message whole. This room's items only: another room's opens there,
+  // with its thread.
+  const orig = !waiting && here ? needs.get(x.seq)?.replyTo : undefined
+  const origOpen = Boolean(orig && d.originals?.includes(x.seq))
+  const original = orig ? { seq: orig.seq, from: orig.from, body: orig.body, open: origOpen, toggle: action(`original-${x.seq}`, origOpen ? 'Hide original' : 'Show original', origOpen ? 'Hide original' : 'Show original', undefined, () => act.toggleOriginal(x.seq)) } : null
+  return {
+    k,
+    id,
+    x,
+    waiting,
+    first,
+    open: action(id, `Open: ${x.who}, ${x.line}${x.room ? `, in #${x.room}` : ''}`, 'Open', undefined, () => act.openMove(x)),
+    tools: moveTools(c, act, x, id, waiting),
+    face,
+    route,
+    repliedTo: Boolean(repliedTo),
+    meta,
+    line: x.line,
+    quote: quoteOf(x),
+    theirSide,
+    chat,
+    held,
+    reply,
+    original,
+  }
+}
+
+export function homeModel(c: Ctx, act: Actions): HomeModel {
+  const { d, me, room } = c
+  const mv = c.moves!
+  return {
+    reconnecting: !d.view.connected,
+    alone: d.people.others.length === 0 && d.people.offline.length === 0,
+    yours: mv.yours.map((x, i) => moveItem(c, act, x, false, i === 0)),
+    waiting: mv.waiting.map(x => moveItem(c, act, x, true)),
+    // In auto, what went out today without asking first: who it went to
+    // and its first line. A press opens the whole message.
+    sent: (d.view.sentForYou ?? []).map(x => ({
+      seq: x.seq,
+      line: `${routeText(routeOf({ from: me ?? 'You', to: x.to }, me, room))}: ${preview(x.body)}`,
+      ago: x.ago,
+      open: action(`mv-s-${x.seq}`, `Open the message sent to ${x.to.join(', ') || 'the room'}`, 'Open', undefined, () => act.go({ kind: 'message', seq: x.seq })),
+    })),
+    closed: {
+      toggle: mv.closed.length ? action('mv-closed', d.closedOpen ? 'Hide what closed' : 'Show what closed on GitHub', `✓ ${mv.closed.length} closed on GitHub ${d.closedOpen ? '▴' : '▾'}`, undefined, act.toggleClosed) : null,
+      open: d.closedOpen,
+      items: d.closedOpen ? mv.closed.map(x => ({ key: keyOf(x.key), line: x.line, why: `${x.why ?? 'closed'} · ${x.ago}` })) : [],
+    },
+  }
 }

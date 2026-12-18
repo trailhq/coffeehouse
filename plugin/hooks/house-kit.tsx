@@ -11,13 +11,13 @@ import { ON_BADGE, badgeColour } from './room-scene'
 import { pressedKey as rekeyed, pressing } from './pressed'
 import type { Route, Screen } from './house-scene'
 import { seatOf } from './house-scene'
-import type { Actions, Ctx, El, Faceable, Msg } from './house-model'
-import { mark } from './house-model'
-import { CHIP, CLEAR, RULE, SEND, TOOL_PATHS, faceSvg, sendSvg, toolSvg } from './house-pictures'
+import type { Action, Actions, Ctx, El, Faceable, Held, HomeModel, MoveItem, Msg, ToolIcon } from './house-model'
+import { action, mark } from './house-model'
+import { CHIP, CLEAR, RULE, SEND, faceSvg, sendSvg, toolSvg } from './house-pictures'
 
 // An action on a message or an item, as a tool row draws it: on desktop an
 // icon and its name on the hover bar; in the terminal its name as a word.
-export type Tool = { key: string; label: string; name: string; icon: keyof typeof TOOL_PATHS; run: () => void }
+export type Tool = Action
 
 export type Kit = ReturnType<typeof kitOf>
 
@@ -63,10 +63,10 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   // the pointer. Its ground is the page's own (inverseText is the theme's
   // ground: white in light, black in dark) inside a thin grey line, so it
   // reads in both.
-  const barItem = (key: string, label: string, name: string, icon: keyof typeof TOOL_PATHS, onPress: () => void) => (
+  const barItem = (key: string, label: string, name: string, icon: ToolIcon | undefined, onPress: () => void) => (
     <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)}>
       <Box key={`${key}-ground`} flexDirection="row" alignItems="center" gap="xs" paddingX={1}>
-        {Pic ? <Pic source={toolSvg(icon)} alt="" width={13} height={13} /> : null}
+        {Pic && icon ? <Pic source={toolSvg(icon)} alt="" width={13} height={13} /> : null}
         <Text dimColor size="footnote" hover={{ color: 'text' }}>{name}</Text>
       </Box>
     </Button>
@@ -82,9 +82,9 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   // in a row beside or under what it acts on, a Tab away. The same actions
   // under the same keys on both: whether one exists is decided here once,
   // and the surface decides only how it looks (AGENTS.md, principle 7).
-  const tool = (key: string, label: string, name: string, icon: keyof typeof TOOL_PATHS, run: () => void): Tool => ({ key, label, name, icon, run })
+  const tool = action
   const toolBar = (key: string, items: readonly (Tool | null)[], lead?: RenderNode | null) =>
-    floatBar(key, items.map(t => (t ? barItem(t.key, t.label, t.name, t.icon, t.run) : null)), lead)
+    floatBar(key, items.map(t => (t ? barItem(t.id, t.label, t.name, t.icon, t.run) : null)), lead)
   // The terminal's row of them: dim words that light under the focus, two
   // cells apart, kept whole while what they sit beside is cut short.
   const toolWords = (key: string, items: readonly (Tool | null)[]) => {
@@ -92,7 +92,7 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
     if (!xs.length) return null
     return (
       <Box key={key} flexDirection="row" columnGap={2} flexShrink={0}>
-        {xs.map(t => <Button key={pressedKey(t.key)} label={t.name} plain dimColor onPress={pressing(t.key, t.run)} />)}
+        {xs.map(t => <Button key={pressedKey(t.id)} label={t.name} plain dimColor onPress={pressing(t.id, t.run)} />)}
       </Box>
     )
   }
@@ -213,27 +213,24 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
     )
   }
 
-  // A reply Claude drafted while nobody was at the keyboard, held for the
-  // person: shown whole, since Send sends exactly these words, with Send,
-  // Edit (the words in the reply box, to change) and Done. The same under a
-  // message in the room, on a For you item and on the opened message.
-  // `after`: where the ring goes once it is sent. `done`: absent where Done
-  // is already beside it (an opened message's bar). `foot`: Edit fills the
-  // box at the foot, which is the reply box on an opened message.
-  const draftBlock = (k: string, r: HouseReply, text: string, o: { after: string; done?: () => void; onIt?: RenderNode | null; indent?: boolean; foot?: boolean }) => (
-    <Box key={`${k}-drafted`} flexDirection="column" gap="sm" {...(o.indent ? { paddingLeft: 4 } : {})}>
+  // A reply Claude drafted, held for the person (house-model.ts's Held):
+  // the words whole, then Send, Edit and Done. The same under a message in
+  // the room, on a For you item and on the opened message. `onIt`: 👀 On it
+  // beside them, once said. `indent`: past a terminal row's face.
+  const draftBlock = (held: Held, o: { onIt?: RenderNode | null; indent?: boolean } = {}) => (
+    <Box key={`${held.k}-drafted`} flexDirection="column" gap="sm" {...(o.indent ? { paddingLeft: 4 } : {})}>
       <Box flexDirection="column" gap="xs" {...(cards ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
-        {small(`${k}-draft-h`, '✻ Your Claude’s draft', 'claude')}
-        <Text wrap="wrap">{text}</Text>
+        {small(`${held.k}-draft-h`, '✻ Your Claude’s draft', 'claude')}
+        <Text wrap="wrap">{held.text}</Text>
       </Box>
       <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
-        <Button key={pressedKey(`${k}-send`)} label="Send" variant="primary" onPress={pressing(`${k}-send`, () => act.sendDraft(r, text, o.after))} />
-        <Button key={pressedKey(`${k}-edit`)} label="Edit the draft in the box" variant="secondary" onPress={pressing(`${k}-edit`, () => act.editDraft(r, text, o.after, o.foot))}>
-          <Text size="footnote">Edit</Text>
+        <Button key={pressedKey(held.send.id)} label={held.send.label} variant="primary" onPress={pressing(held.send.id, held.send.run)} />
+        <Button key={pressedKey(held.edit.id)} label={held.edit.label} variant="secondary" onPress={pressing(held.edit.id, held.edit.run)}>
+          <Text size="footnote">{held.edit.name}</Text>
         </Button>
-        {o.done ? (
-          <Button key={pressedKey(`${k}-done`)} label={`Done: tell ${r.from} it's done`} variant="secondary" onPress={pressing(`${k}-done`, o.done)}>
-            <Text size="footnote">✓ Done</Text>
+        {held.done ? (
+          <Button key={pressedKey(held.done.id)} label={held.done.label} variant="secondary" onPress={pressing(held.done.id, held.done.run)}>
+            <Text size="footnote">{held.done.name}</Text>
           </Button>
         ) : null}
         {o.onIt ?? null}
@@ -258,5 +255,71 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
     </Box>
   )
 
-  return { Pic, keep, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead }
+  // ------------------------------------------------------------ whose move
+
+  // A move's first line: From → To in #room (the room left out in a narrow
+  // terminal), or the name alone; then the words after it.
+  const moveHead = (it: MoveItem) => {
+    const quiet = it.waiting
+    const meta = [...it.meta.before, narrow ? '' : it.meta.ago, ...it.meta.after].filter(Boolean).join(' · ')
+    return (
+      <Text wrap="truncate-end">
+        {it.route ? [
+          <Text key="f" weight="semibold" dimColor={quiet}>{it.route.from}</Text>,
+          <Text key="a" dimColor>{it.repliedTo ? ' replied to a thread' : ' → '}</Text>,
+          it.repliedTo ? null : <Text key="t" weight="semibold" dimColor={quiet} {...(it.route.toMe && !quiet ? { color: 'claude' } : {})}>{it.route.to}</Text>,
+          narrow ? null : <Text key="r" dimColor>{` in #${it.route.room}`}</Text>,
+        ] : (
+          <Text weight="semibold" dimColor={quiet}>{it.x.who}</Text>
+        )}
+        <Text size="caption" dimColor>{`\u2002${meta}`}</Text>
+      </Text>
+    )
+  }
+  // What went out for you, and what closed on GitHub: the same on every
+  // surface, at the foot of Activity.
+  const sentFor = (m: HomeModel) =>
+    m.sent.length ? (
+      <Box key="mv-sent" flexDirection="column" gap="xs">
+        {sectionHead('mv-sent-h', 'Sent for you', m.sent.length, false)}
+        {m.sent.map(x =>
+          press(x.open.id, x.open.label, x.open.run, (
+            <Box flexDirection="column" {...edge}>
+              <Text size="footnote" wrap="truncate-end">{x.line}</Text>
+              {small(`mv-s-${x.seq}-ago`, x.ago)}
+            </Box>
+          )),
+        )}
+      </Box>
+    ) : null
+  const closedFoot = (m: HomeModel) => (
+    <Box key="mv-foot" flexDirection="column" gap="xs">
+      {m.closed.toggle ? press(m.closed.toggle.id, m.closed.toggle.label, m.closed.toggle.run, <Text size="footnote" dimColor>{m.closed.toggle.name}</Text>) : null}
+      {m.closed.open
+        ? m.closed.items.map(x => (
+            <Box key={`mv-c-${x.key}`} flexDirection="column" {...edge}>
+              <Text size="footnote" wrap="truncate-end">{x.line}</Text>
+              {small(`mv-c-${x.key}-why`, x.why)}
+            </Box>
+          ))
+        : null}
+    </Box>
+  )
+  // For you, with its count, and its items or the line that says there are none.
+  const forYouSection = (m: HomeModel, row: (it: MoveItem) => RenderNode) => (
+    <Box key="mv-yours" flexDirection="column" gap="sm">
+      {sectionHead('mv-yours-h', 'For you', m.yours.length, true)}
+      {m.yours.length ? m.yours.map(row) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
+    </Box>
+  )
+  const waitingSection = (m: HomeModel, row: (it: MoveItem) => RenderNode) =>
+    m.waiting.length ? (
+      <Box key="mv-waiting" flexDirection="column" gap="sm">
+        {sectionHead('mv-waiting-h', 'Waiting on', m.waiting.length, false)}
+        {m.waiting.map(row)}
+      </Box>
+    ) : null
+  const reconnecting = (on: boolean) => (on ? <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box> : null)
+
+  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting }
 }

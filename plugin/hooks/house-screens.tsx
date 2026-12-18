@@ -18,15 +18,17 @@
 // Every screen goes back with its ‹ and with Esc; nothing has a ✕.
 
 import type { RenderElement, RenderNode } from 'claude-code'
-import type { Acted, CharacterLook, FaceStyle, HouseReply, Move, NeedsYou } from '../types'
+import type { CharacterLook, FaceStyle, HouseReply, NeedsYou } from '../types'
 import { LOOK_CHOICES, lookOf } from './face-art'
 import { preview, shortAgo } from './room-scene'
 import { pressing } from './pressed'
 import { inviteCode } from './room'
 import type { HowToUse, Screen, Seat } from './house-scene'
-import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
+import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, reactionLine, repliedToOf, rootOf, routeOf, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
-import { contextOf, keyOf } from './house-model'
+import { contextOf, heldDraft, homeModel, keyOf } from './house-model'
+import { terminalHome } from './house-terminal'
+import { appHome } from './house-app'
 import type { Tool } from './house-kit'
 import { kitOf } from './house-kit'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, ROW_IN, RULE, TL_COL, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
@@ -44,9 +46,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // an app lays out by its own measure.
   const { narrow, short } = can
   const c = contextOf(d)
-  const { screen, under, room, needs, fresh, moves, moveAt, find, forMe } = c
+  const { screen, under, room, fresh, moves, moveAt, find, forMe } = c
   const kit = kitOf(el, c, act)
-  const { Pic, keep, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead } = kit
+  const { Pic, keep, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, sectionHead } = kit
 
   // ------------------------------------------------------------ the frame
 
@@ -428,7 +430,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
     const done = quiet(`${k}-done`, `Done: tell ${m.from} it's done`, <Text size="footnote">✓ Done</Text>, () => act.react(m, 'done'))
     const onIt = n.mine === 'seen' ? small(`${k}-onit`, '👀 On it') : null
-    if (n.draft) return draftBlock(k, r, n.draft, { done: () => act.react(m, 'done'), onIt, after: k, indent: !graphic })
+    if (n.draft) return draftBlock(heldDraft(act, k, r, n.draft, { done: () => act.react(m, 'done'), after: k }), { onIt, indent: !graphic })
     // Reply, ✻ and Done live on the hover bar where one is drawn, and on the
     // row's own words in the terminal.
     if (Pic || !graphic) return onIt ? <Box key={`${k}-acts`} flexDirection="row" {...indent}>{onIt}</Box> : null
@@ -446,256 +448,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   // ------------------------------------------------------------ whose move
 
-  const nobody = (who: string) => who === 'No one' || who === 'the room'
-  // What they asked, in their words, under the one-line summary.
-  const quoteOf = (x: Move) => {
-    // Their words, cleaned for one glance: no links, no table, no markdown,
-    // the first sentence or two.
-    let said = (x.body ?? '')
-      .split(/\n\s*\|/)[0]!
-      .replace(/https?:\/\/\S+/g, '')
-      .replace(/[*_`#>]+/g, '')
-      .replace(/\(\s*\)/g, '')
-      .replace(/\s+([,.;:)])/g, '$1')
-      .replace(/\s+/g, ' ')
-      .trim()
-    // The first sentence, at most a short line.
-    const first = said.match(/^.+?[.?!](?=\s|$)/)?.[0] ?? said
-    said = first.length <= 90 ? first : `${first.slice(0, 89).replace(/\s\S*$/, '')}…`
-    const plain = (t: string) => t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase()
-    return said && !plain(x.line).startsWith(plain(said).slice(0, 40)) ? `“${said}”` : null
-  }
-  // Who did something: you, your agent, a teammate's agent, or a teammate.
-  const actorOf = (name: string) => {
-    if (name === me) return 'You'
-    const seat = seatOf(people, name)
-    if (seat?.isAgent && seat.owner) {
-      const owner = seatOf(people, seat.owner)
-      return owner?.me ? `Your ${seatLabel(seat).toLowerCase()}` : `${seat.owner}’s ${seatLabel(seat).toLowerCase()}`
-    }
-    return name
-  }
-  const WORKING: Record<string, string> = { review: 'reviewing', fix: 'fixing', merge: 'merging', draft: 'drafting', answer: 'answering' }
-  const FINISHED: Record<string, string> = { review: 'reviewed it', fix: 'fixed it', merge: 'merged it', draft: 'drafted a reply', answer: 'answered' }
-  // On hover, the room's own tools for a message: reply, On it, Done. Only for what's in the room you're in, since they
-  // act on that room.
-  // The terminal draws them as words at the right of the row.
-  const moveTools = (x: Move, k: string, waiting = false) => {
-    if (graphic && !Pic) return null
-    // An item from another room: Reply opens it there, where the message box
-    // answers in that room; On it and Done react in that room.
-    const away = Boolean(x.room && x.room !== room)
-    const reply = (m: HouseReply) => (away ? act.openMove(x) : act.replyTo(m))
-    const m = { seq: x.seq, from: waiting ? (me ?? x.who) : (x.from ?? x.who), kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as HouseReply
-    const t = tool
-    const drawn = (items: Tool[]) => (graphic ? toolBar(`${k}-bar`, items) : toolWords(`${k}-tools`, items))
-    // On your own ask (Waiting on): add to it, have your Claude draft a
-    // nudge, or stop waiting.
-    return drawn(waiting
-          ? [
-              t(`${k}-t-re`, `Add to your message to ${x.who}`, 'Reply', 'reply', () => reply(m)),
-              t(`${k}-t-nudge`, `Nudge ${x.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'waiting' ? 'question' : 'message'} #${x.seq}${x.room ? ` in #${x.room}` : ''}, for ${x.who}`)),
-              t(`${k}-t-done`, `Done: you're not waiting on ${x.who} any more`, 'Done', 'done', () => act.stopWaiting(x)),
-            ]
-          : [
-              t(`${k}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
-              t(`${k}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react({ ...m, ...(x.room ? { room: x.room } : {}) }, 'seen')),
-              t(`${k}-t-done`, `Done: tell ${m.from} it's done`, 'Done', 'done', () => act.react({ ...m, ...(x.room ? { room: x.room } : {}) }, 'done')),
-            ])
-  }
-  // Your Claude's chat for an ask, as the room's session card (#183): a
-  // faint grey card with >_, what it's about and what it's doing, and ›
-  // when it opens the chat.
-  const sessionCard = (k: string, x: Move, a: Acted) => {
-    const working = a.state === 'working'
-    const waits = a.state === 'input'
-    const doing = waits ? 'Needs input' : a.state === 'prompt' ? 'In your prompt, not sent yet' : (working ? `${WORKING[a.what ?? ''] ?? 'Working on it'}` : `${FINISHED[a.what ?? ''] ?? 'Worked on it'}`).replace(/^./, c => c.toUpperCase())
-    const open = a.chat && can.linksOpen ? () => act.openChat(a.chat!) : null
-    // One press for the whole card, which lightens under the pointer.
-    const card = (
-      <Box key={`${k}-card`} flexDirection="row" alignItems="flex-start" gap={1} {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.10)', borderStyle: 'single' as const, borderColor: 'rgba(128,128,128,0.0)', paddingX: 1, paddingY: 'xs' as const, ...(open ? { hover: { backgroundColor: 'rgba(128,128,128,0.16)', scope: `${k}-h` } } : {}) } : {})}>
-        <Text dimColor>{'>_'}</Text>
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-          <Text wrap="truncate-end">{`Your Claude · ${x.line.split(' · ')[0]}`}</Text>
-          {waits ? <Text color="warning" size="footnote">{doing}</Text> : <Text dimColor size="footnote">{doing}</Text>}
-        </Box>
-        {a.ago ? <Text dimColor size="footnote">{a.ago}</Text> : null}
-        {working || waits ? <Box width={2} flexShrink={0} alignItems="center">{waits ? <Text color="warning">●</Text> : <Text color="claude">✻</Text>}</Box> : null}
-        {open ? <Text dimColor>›</Text> : null}
-      </Box>
-    )
-    return open ? (
-      <Button key={pressedKey(k)} label="Open the chat working on it" plain onPress={pressing(k, open)}>
-        {card}
-      </Button>
-    ) : (
-      card
-    )
-  }
-  // `first`: in a terminal, the item the keyboard starts on as the pane takes it.
-  const moveRow = (x: Move, quietRow: boolean, first = false) => {
-    const k = `mv-${keyOf(x.key)}`
-    const seat = nobody(x.who) ? null : seatOf(people, x.who)
-    const f = { name: x.who, colour: seat?.colour, initials: nobody(x.who) ? '?' : (seat?.initials ?? initialsOf(x.who)), isAgent: seat?.isAgent, role: seat?.role, look: seat?.look }
-    const mine = (x.acted ?? []).find(a => a.kind === 'started')
-    // On it, Done and replies sit on the name's line, in a word or two; yours
-    // need no name.
-    const said = (x.acted ?? []).filter(a => a.kind !== 'started').map(a => {
-      const who = a.by === me || actorOf(a.by) === 'You' ? '' : `${actorOf(a.by)} `
-      return a.kind === 'seen' ? `👀 ${who}on it` : a.kind === 'done' ? `✓ ${who}done` : `↩ ${who}replied ${a.ago}`.trim()
-    }).map(t => t.replace(/^(\S+) (\S)/, (_, i: string, c: string) => `${i} ${c.toUpperCase()}`))
-    // Waiting on someone: whether they're around, and what GitHub says of
-    // them on it.
-    const REVIEWED: Record<string, string> = { approved: 'approved', changes_requested: 'asked for changes', commented: 'commented' }
-    const gh = quietRow && x.github
-      ? x.github.earlier
-        ? `${REVIEWED[x.github.earlier.state] ? `${REVIEWED[x.github.earlier.state]![0]!.toUpperCase()}${REVIEWED[x.github.earlier.state]!.slice(1)}` : 'Reviewed'} ${x.github.earlier.ago}, before your last message`
-        : x.github.requested === true
-          ? 'Asked on GitHub, no review yet'
-          : x.github.requested === false
-            ? 'Not asked on GitHub'
-            : ''
-      : ''
-    // A teammate's message reads From → To in #room, as everywhere: For you
-    // is theirs to you, Waiting on yours to them. What GitHub said has no
-    // sender in the room, so it keeps the name alone.
-    const said_ = x.seq > 0 && !nobody(x.who) && !['approved', 'changes', 'comments', 'closed'].includes(x.kind)
-    const route = said_ ? (quietRow ? routeOf({ from: me ?? 'You', to: [x.who] }, me, x.room ?? room) : routeOf({ from: x.from ?? x.who, to: me ? [me] : [] }, me, x.room ?? room)) : null
-    // A reply, away from its thread, says so: "Prats replied to a thread".
-    // The item says, in any room; from an older script, only this
-    // room's history can, since another room's numbers are its own.
-    const repliedTo = !route || quietRow || x.kind === 'answered' ? null : (x.repliedTo ?? (!x.room || x.room === room ? repliedToOf(x.seq, heard, needs.get(x.seq)?.replyTo) : null))
-    const meta = [x.kind === 'answered' ? 'answered you' : '', route ? '' : x.room ? `#${x.room}` : '', narrow ? '' : x.ago, x.times ? `asked ${x.times} times` : '', ...(quietRow ? [] : said)].filter(Boolean).join(' · ')
-    // Waiting on: one line under it, the newest thing on their side.
-    const theirSide = (() => {
-      if (!quietRow) return ''
-      const acts = (x.acted ?? []).filter(a => a.kind !== 'started')
-      const pick = acts.find(a => a.kind === 'replied') ?? acts.find(a => a.kind === 'done') ?? acts.find(a => a.kind === 'seen')
-      if (pick) {
-        const who = actorOf(pick.by)
-        return pick.kind === 'replied'
-          ? { icon: 'reply' as const, text: `${who} replied${pick.ago ? ` ${pick.ago.replace(/ ago$/, '')} ago` : ''}` }
-          : pick.kind === 'done'
-            ? { icon: 'done' as const, text: `${who} marked it done` }
-            : { icon: 'seen' as const, text: `${who} is on it` }
-      }
-      return gh ? { icon: 'github' as const, text: gh } : null
-    })()
-    const tools = moveTools(x, x.room ? `${k}-${keyOf(x.room)}` : k, quietRow)
-    const pressRow = rowPress(x.room ? `${k}-${keyOf(x.room)}` : k, `Open: ${x.who}, ${x.line}${x.room ? `, in #${x.room}` : ''}`, () => act.openMove(x), (
-      <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
-        <Box flexShrink={0} alignItems="flex-start">{face(`${k}-face`, f, 28, seat?.state)}</Box>
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-          <Text wrap="truncate-end">
-            {route ? [
-              <Text key="f" weight="semibold" dimColor={quietRow}>{route.from}</Text>,
-              <Text key="a" dimColor>{repliedTo ? ' replied to a thread' : ' → '}</Text>,
-              repliedTo ? null : <Text key="t" weight="semibold" dimColor={quietRow} {...(route.toMe && !quietRow ? { color: 'claude' } : {})}>{route.to}</Text>,
-              narrow ? null : <Text key="r" dimColor>{` in #${route.room}`}</Text>,
-            ] : (
-              <Text weight="semibold" dimColor={quietRow}>{x.who}</Text>
-            )}
-            <Text size="caption" dimColor>{`\u2002${meta}`}</Text>
-          </Text>
-          {/* In a terminal a pull request's line is its number alone
-              (Review assign PR 4339): its title is what would be cut. */}
-          <Text wrap="truncate-end" dimColor={quietRow}>{!graphic && /\bPR \d+$/.test(x.line.split(' · ')[0]!) ? x.line.split(' · ')[0] : x.line}</Text>
-          {/* The terminal's ten rows keep to the line: their words open with it. */}
-          {graphic && quoteOf(x) ? <Text size="footnote" dimColor wrap="truncate-end">{quoteOf(x)}</Text> : null}
-          {theirSide ? (
-            <Box flexDirection="row" paddingTop="xs">
-              <Box flexDirection="row" alignItems="center" gap="xs" paddingX="xs" backgroundColor="rgba(128,128,128,0.16)" minWidth={0} flexShrink={1}>
-                {Pic ? <Pic source={toolSvg(theirSide.icon)} alt="" width={12} height={12} /> : null}
-                <Text size="caption" dimColor wrap="truncate-end">{theirSide.text}</Text>
-              </Box>
-            </Box>
-          ) : null}
-          {/* Room for the tags, drawn over it below. */}
-          {mine && graphic ? <Box height={3.7} /> : null}
-        </Box>
-      </Box>
-    ), first && !graphic)
-    // In the terminal its actions sit at the right of its first line, or
-    // under it in a narrow pane.
-    const row = graphic ? pressRow : narrow ? (
-      <Box key={`${k}-line`} flexDirection="column" minWidth={0}>
-        <Box key={`${k}-open`} minWidth={0}>{pressRow}</Box>
-        <Box key={`${k}-under`} paddingLeft={5}>{tools}</Box>
-      </Box>
-    ) : (
-      <Box key={`${k}-line`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
-        <Box key={`${k}-open`} flexGrow={1} flexShrink={1} minWidth={0}>{pressRow}</Box>
-        {tools}
-      </Box>
-    )
-    // What's been done about it, under the row and outside its button: a
-    // chat's card is a button of its own, and a button can't hold one.
-    const done = mine ? (
-      <Box key={`${k}-acted`} flexDirection="column" gap="xs" {...(graphic ? { position: 'absolute' as const, bottom: 0, left: 4.2, right: 1 } : { paddingLeft: 3 })}>
-        {mine ? sessionCard(`${k}-chat`, x, mine) : null}
-      </Box>
-    ) : null
-    // Reply opens its box right under the item, as under a message in the
-    // room; what is sent there answers it.
-    const replying = d.replyTo?.seq === x.seq && !(x.room && x.room !== room)
-    const from = quietRow ? (me ?? x.who) : (x.from ?? x.who)
-    // A reply Claude drafted for it, held for the person: under the row and
-    // outside its button, as the chat's card is. Only for this room's items,
-    // since Send and Edit answer in the room on screen (another room's
-    // shows once its message is opened there); put away while its words are
-    // in the reply box.
-    const here = !x.room || x.room === room
-    const draft = !quietRow && here && !replying ? (x.draft ?? needs.get(x.seq)?.draft) : undefined
-    const rowKey = x.room ? `${k}-${keyOf(x.room)}` : k
-    const held = draft ? (
-      <Box key={`${k}-held`} flexDirection="column" width="100%" minWidth={0} paddingTop="xs" {...(graphic ? { paddingLeft: 4.2, paddingRight: 1, paddingBottom: 'xs' as const } : { paddingLeft: 3 })}>
-        {draftBlock(k, { seq: x.seq, from, kind: 'ask' }, draft, { after: rowKey, done: () => act.react({ seq: x.seq, from, ...(x.room ? { room: x.room } : {}) }, 'done') })}
-      </Box>
-    ) : null
-    const box = replying ? (
-      <Box key={`${k}-replying`} flexDirection="column" width="100%" minWidth={0} paddingTop="sm" paddingBottom="xs" {...(graphic ? { paddingLeft: 4.2, paddingRight: 1 } : {})}>
-        {replyBox({ seq: x.seq, from, kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as Msg, quietRow ? x.who : from)}
-      </Box>
-    ) : null
-    // A reply to you: what it answers, on a line under it, with Show
-    // original, which opens that message whole under the line. This room's
-    // items only: another room's opens there, with its thread.
-    const orig = !quietRow && here ? needs.get(x.seq)?.replyTo : undefined
-    const origOpen = Boolean(orig && d.originals?.includes(x.seq))
-    const original = orig ? (
-      <Box key={`${k}-original`} flexDirection="column" minWidth={0} {...(graphic ? { paddingLeft: 4.2, paddingRight: 1 } : { paddingLeft: 3 })}>
-        <Box flexDirection="row" gap={1} alignItems="center" minWidth={0}>
-          <Box flexShrink={1} minWidth={0}>
-            <Text wrap="truncate-end">
-              <Text color="suggestion">{'↳ '}</Text>
-              <Text dimColor>{`${orig.from === me ? 'You' : orig.from}: `}</Text>
-              <Text italic>{origOpen ? `#${orig.seq}` : (orig.body.split('\n').find(l => l.trim()) ?? '')}</Text>
-            </Text>
-          </Box>
-          <Box flexShrink={0}>
-            <Button key={`original-${x.seq}`} label={origOpen ? 'Hide original' : 'Show original'} plain dimColor onPress={() => act.toggleOriginal(x.seq)} />
-          </Box>
-        </Box>
-        {origOpen ? (
-          <Box key={`${k}-original-whole`} flexDirection="column" paddingLeft={2} {...(graphic ? { backgroundColor: CARD, paddingY: 'xs' as const } : {})}>
-            <Text dimColor wrap="wrap">{orig.body}</Text>
-          </Box>
-        ) : null}
-      </Box>
-    ) : null
-    // Padded by as much as the row's hover reaches past it, so the gap
-    // between items shows.
-    return (
-      <Box key={`${k}-hov-${keyOf(x.room ?? '')}`} position="relative" flexDirection="column" {...(graphic ? { paddingY: 0.5 } : {})}>
-        {row}
-        {original}
-        {done}
-        {graphic ? tools : null}
-        {held}
-        {box}
-      </Box>
-    )
-  }
   // What's happening: everyone online with their agents under them, each
   // with what they last said; a hover on anyone else offers Ask. Who's
   // offline folds into one line; you and your agents come last.
@@ -917,70 +669,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       )}
     </Box>
   )
-  // The rooms, below what's for you: each opens its conversation. A fixed
-  // order, main first, so a room never jumps; All rooms lists the ones you
-  // could join too.
-  // In auto, what went out today without asking first: who it went to and its
-  // first line. A press opens the whole message.
-  const sentSection = () =>
-    (view.sentForYou ?? []).length ? (
-      <Box key="mv-sent" flexDirection="column" gap="xs">
-        {sectionHead('mv-sent-h', 'Sent for you', view.sentForYou.length, false)}
-        {view.sentForYou.map(x =>
-          press(`mv-s-${x.seq}`, `Open the message sent to ${x.to.join(', ') || 'the room'}`, () => act.go({ kind: 'message', seq: x.seq }), (
-            <Box flexDirection="column" {...edge}>
-              <Text size="footnote" wrap="truncate-end">{`${routeText(routeOf({ from: me ?? 'You', to: x.to }, me, room))}: ${preview(x.body)}`}</Text>
-              {small(`mv-s-${x.seq}-ago`, x.ago)}
-            </Box>
-          )),
-        )}
-      </Box>
-    ) : null
-
-  const movesScreen = () => {
-    const mv = moves!
-    const youFirst = short && !(alone && !mv.yours.length)
-    return (
-      // In a terminal the pane is as tall as the window, so home is the part
-      // that scrolls (the header above and the message box below stay put):
-      // otherwise the terminal shows its foot and cuts the top, For you
-      // included. Desktop scrolls the whole pane.
-      <Box key="moves" flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
-        {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
-        {/* In a short terminal pane For you comes first, so its first item
-            shows in the rows a hand-over leaves; who's here follows it.
-            Alone with nothing for you, the invite comes first instead. */}
-        {youFirst ? null : happening()}
-        <Box key="mv-yours" flexDirection="column" gap="sm">
-          {sectionHead('mv-yours-h', 'For you', mv.yours.length, true)}
-          {mv.yours.length ? mv.yours.map((x, i) => moveRow(x, false, i === 0)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
-        </Box>
-        {youFirst ? happening() : null}
-        {mv.waiting.length ? (
-          <Box key="mv-waiting" flexDirection="column" gap="sm">
-            {sectionHead('mv-waiting-h', 'Waiting on', mv.waiting.length, false)}
-            {mv.waiting.map(x => moveRow(x, true))}
-          </Box>
-        ) : null}
-        {sentSection()}
-        <Box key="mv-foot" flexDirection="column" gap="xs">
-          {mv.closed.length
-            ? press('mv-closed', d.closedOpen ? 'Hide what closed' : 'Show what closed on GitHub', act.toggleClosed, (
-                <Text size="footnote" dimColor>{`✓ ${mv.closed.length} closed on GitHub ${d.closedOpen ? '▴' : '▾'}`}</Text>
-              ))
-            : null}
-          {d.closedOpen
-            ? mv.closed.map(x => (
-                <Box key={`mv-c-${keyOf(x.key)}`} flexDirection="column" {...edge}>
-                  <Text size="footnote" wrap="truncate-end">{x.line}</Text>
-                  {small(`mv-c-${keyOf(x.key)}-why`, `${x.why ?? 'closed'} · ${x.ago}`)}
-                </Box>
-              ))
-            : null}
-        </Box>
-      </Box>
-    )
-  }
 
   // On an opened move: its one main action, which starts the sentence in
   // Claude's prompt (the person presses Enter there), and Done.
@@ -1015,7 +703,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
 
   const roomScreen = () => {
-    if (moves && !d.roomOpen) return movesScreen()
+    // Activity, home with Whose move: a model of what is on it, drawn for
+    // the surface's look (house-terminal.tsx, house-app.tsx).
+    if (moves && !d.roomOpen) {
+      const m = homeModel(c, act)
+      return graphic ? appHome(el, kit, can, m, happening) : terminalHome(el, kit, can, m, happening)
+    }
     // With Whose move, its list is For you, so the room shows every message.
     const onlyForYou = d.forYouOnly && !moves
     const forYou = view.needsYou.map(n => find(n.seq)).filter((m): m is Msg => m !== null && forMe(m))
@@ -1130,7 +823,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Markdown key="msg-body" text={m.body} />
             {waiting ? small('msg-wait', '○ No reply yet') : null}
             {reacted ? small('msg-react', reacted) : null}
-            {held ? draftBlock('msg', { seq: m.seq, from: m.from, kind: m.kind }, held, { after: 'back', foot: true }) : null}
+            {held ? draftBlock(heldDraft(act, 'msg', { seq: m.seq, from: m.from, kind: m.kind }, held, { after: 'back', foot: true })) : null}
             {moveActs(m)}
             {graphic ? null : openedBar('msg-bar', m, !held)}
           </Box>
