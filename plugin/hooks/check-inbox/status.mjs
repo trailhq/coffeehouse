@@ -3,18 +3,19 @@
 import path from "node:path";
 import { agentName } from "../../server/src/agent.mjs";
 import { firstWords, headlineItems, needsYou, roomPresence } from "../../server/src/inbox.mjs";
-import { cleanLabel, githubRemoteRepo } from "../../server/src/invite.mjs";
+import { cleanLabel } from "../../server/src/invite.mjs";
+import { rememberHouseName } from "../../server/src/house-name.mjs";
 import { namedOnly, actsFor, actsForNames } from "../../server/src/people.mjs";
 import { answersHere, asksToAnswer, modeOf, sentForYou } from "../../server/src/mode.mjs";
-import { originUrl, repoTop } from "../../server/src/repo.mjs";
 import { reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
-import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, isSpareFolder, settings, shares } from "../../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, settings, shares } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
 import { allOtherHouses, otherHousesNews, whoseMove, workNow } from "./for-you.mjs";
 import { handOverStatus } from "./hand-over.mjs";
 import { lateReview, reviewsNow } from "./reviews.mjs";
-import { emit, house, looking, room, store } from "./setup.mjs";
+import { emit, focused, house, looking, room, store } from "./setup.mjs";
+import { ownHouseName } from "./focus.mjs";
 import { ago, MAX_QUESTIONS, newerAvailable, notInBackground, personBadge, readable, suggestedOpen, unsigned, whole } from "./shared.mjs";
 
 // How long a question read in one session is left to it before another, idle
@@ -84,8 +85,12 @@ function printStatus() {
   if (!room) {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
+    // And every coffeehouse of the person's, the ones of this folder's repos
+    // first, for the pane to move the session to one (rule 3 holds in a
+    // folder of repos with no coffeehouse of its own too).
     const news = otherHousesNews();
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }) });
+    const all = allOtherHouses();
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...(all.length && { houses: all }) });
     return;
   }
   const s = store.state();
@@ -233,6 +238,14 @@ function printStatus() {
     // The coffeehouse shown, when the pane asked for another one (--house):
     // its name as the switcher has it. This folder's own when absent.
     ...(looking && { lookingAt: looking.name }),
+    // The pane moved this session to the coffeehouse shown (moved), and the
+    // one of the folder it works in, by name, to go back to: absent when
+    // that folder is in none.
+    ...(focused &&
+      (() => {
+        const own = ownHouseName();
+        return { moved: true, ...(own && { ownHouse: own }) };
+      })()),
     // A coffeehouse made for a session the person shared: the pane offers
     // to close it.
     ...(shares(homeDir()).some((x) => x.room === room.room) && { shared: true }),
@@ -386,24 +399,10 @@ function offlineThisWeek(online, now = Date.now()) {
     .map(([name, v]) => ({ name, said: v.said, ago: ago(now - v.ts), minutes: Math.max(0, Math.round((now - v.ts) / 60000)), agent: v.agent, ...personBadge(name) }));
 }
 
-// What the coffeehouse is called: its own name when it has one (a repo's
-// published name, a separate one's purpose), else its repo's name without the
-// owner, else the folder's. Never a path, and never a session's temporary
-// folder, whose name is an id. Worked out once (it asks git) and kept.
-function houseName() {
-  const own = cleanLabel(room.label ?? "");
-  if (own) return own;
-  try {
-    const kept = house.readJson("name.json", null);
-    if (kept && typeof kept.name === "string") return cleanLabel(kept.name) || null;
-    const dir = room.projectDir ?? store.projectDir ?? "";
-    const repo = githubRemoteRepo(originUrl(dir))?.split("/").at(-1);
-    const name = cleanLabel(repo ?? (isSpareFolder(dir) ? "" : path.basename(repoTop(dir) ?? dir)));
-    house.writeJson("name.json", { name });
-    return name || null;
-  } catch {
-    return cleanLabel(path.basename(store.projectDir ?? "")) || null;
-  }
+// What the coffeehouse is called (see rememberHouseName): worked out once
+// and kept, so the switcher names it the same.
+export function houseName() {
+  return rememberHouseName(house);
 }
 
 function currentPrivate() {

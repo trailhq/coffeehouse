@@ -79,10 +79,13 @@ export type Fresh = Badge & { seq: number; from: string; kind: string; to: strin
 // What the pane draws: outside a room, the room itself, or why it can't be read.
 // Another coffeehouse of the person's: its name, how much is for them
 // there, and the newest open question to them, if any. `home`: this
-// folder's own, listed while the pane shows another.
-export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean }
+// folder's own, listed while the pane shows another. `here`: a repo in the
+// folder this session works in, listed first.
+export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean; here?: boolean }
 export type RoomView =
-  | { kind: 'outside' }
+  // Outside a coffeehouse: the person's coffeehouses, this folder's repos'
+  // first, to move this session to one. Absent when there is none.
+  | { kind: 'outside'; houses?: OtherHouse[] }
   | { kind: 'error'; why: string }
   | {
       kind: 'room'
@@ -109,6 +112,12 @@ export type RoomView =
       // The coffeehouse shown is one made for a session the person shared
       // (share_session): the pane offers to close it.
       shared?: boolean
+      // The switcher moved this session here: the name of the folder's own
+      // coffeehouse, to go back to.
+      ownHouse?: string
+      // The switcher moved this session here, from a folder in this
+      // coffeehouse's ownHouse or, without one, in none.
+      moved?: boolean
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]

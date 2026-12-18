@@ -10,8 +10,8 @@ import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refre
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../../server/src/moves.mjs";
 import { WAKE_MARK, isShortWake } from "../../server/src/wake.mjs";
-import { MAIN_ROOM, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
-import { args, event, folderHouse, house, input, looking, room, SCRIPT, store } from "./setup.mjs";
+import { MAIN_ROOM, houseKey, isWithin, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
+import { args, event, focused, folderHouse, house, input, looking, ownHouse, room, SCRIPT, store } from "./setup.mjs";
 import { ago, suggestedOpen, whole } from "./shared.mjs";
 
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
@@ -119,13 +119,19 @@ export function trackAsks() {
 }
 
 // Every other coffeehouse of the person's on this computer, with its For you
-// (forYouIn): [{ name, home, yours }]. Read once per run (otherHousesRead):
-// the status names them twice. While the pane shows another one (--house),
-// this folder's own coffeehouse is among them, marked `home`.
+// (forYouIn): [{ name, here, home, yours }]. Read once per run
+// (otherHousesRead): the status names them twice. Those of the repos in the
+// folder this session works in are marked `here` (one of their folders is in
+// it, or it is in one of theirs). While the pane shows another one (--house),
+// or the session was moved to another one, this folder's own coffeehouse is
+// among them, marked `home`.
 function otherHousesForYou() {
   if (otherHousesRead) return otherHousesRead;
   try {
     const cache = readPrCache(homeDir());
+    const ownKey = focused && ownHouse.room() ? houseKey(ownHouse.room()) : null;
+    const mine = ownHouse.projectDir;
+    const inThisFolder = (h) => (h.folders ?? [h.folder]).some((f) => isWithin(f, mine) || isWithin(mine, f));
     otherHousesRead = otherHouses(homeDir(), room ? store : null).map((h) => {
       let yours = [];
       try {
@@ -133,7 +139,8 @@ function otherHousesForYou() {
       } catch {
         // One coffeehouse's files are never worth failing the others'.
       }
-      return { name: cleanLabel(h.name) || "another coffeehouse", home: Boolean(looking && h.store.dir === folderHouse.dir), yours };
+      const home = (looking && h.store.dir === folderHouse.dir) || (!looking && focused && h.key === ownKey);
+      return { name: cleanLabel(h.name) || "another coffeehouse", here: inThisFolder(h), home: Boolean(home), yours };
     });
   } catch {
     // Another coffeehouse's files are never worth failing this one's status.
@@ -150,19 +157,23 @@ function askAmong(items) {
 }
 
 // Every other coffeehouse of the person's on this computer, quiet ones too,
-// with what is for them there: the pane's switcher lists them all. By name.
+// with what is for them there: the pane's switcher lists them all. Those of
+// the repos in the folder this session works in come first, marked `here`,
+// then the rest, each by name.
 // `forMe` is how many items that coffeehouse's For you lists, so the count
 // beside its name and on the line above the prompt is what the person finds
 // when they open it. `ask` is a question among them they haven't read yet:
 // the line and a toast quote it until it is read, the count stays until it
 // is answered or done, as For you keeps it.
 export function allOtherHouses() {
-  return otherHousesForYou().map((h) => ({
+  const all = otherHousesForYou().map((h) => ({
+    ...(h.here && { here: true }),
     house: h.name,
     forMe: h.yours.length,
     ask: askAmong(h.yours.filter((x) => x.unread)),
     ...(h.home && { home: true }),
   }));
+  return [...all.filter((h) => h.here), ...all.filter((h) => !h.here)];
 }
 
 // What is for the person in their other coffeehouses on this computer (see

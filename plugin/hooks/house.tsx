@@ -864,6 +864,20 @@ async function showHouse($: EngineInterface, house: string | null, room?: string
   toFoot($)
 }
 
+// The switcher: moves this session, Claude included, to that coffeehouse of
+// the person's (null: back to this folder's), then shows it as the session's
+// own. check-inbox records it for the session's hooks and server (focus).
+async function moveSession($: EngineInterface, house: string | null): Promise<void> {
+  const where = house ?? "this folder's coffeehouse"
+  try {
+    const got = (await checkInbox($, ['focus', `--house=${house ?? ''}`])) as { why?: unknown }
+    if (typeof got.why === 'string') return void $.ui.toast(`Couldn't open ${where}: ${oneLine(got.why)}`, { timeoutMs: 8000 })
+  } catch (err) {
+    return void $.ui.toast(`Couldn't open ${where}: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
+  }
+  await showHouse($, null)
+}
+
 // `quiet`: made as the pane opens in a coffeehouse of one, so the code is
 // there to send; a failure then says nothing (Invite still makes one).
 async function makeInvite($: EngineInterface, quiet = false): Promise<void> {
@@ -883,15 +897,17 @@ async function makeInvite($: EngineInterface, quiet = false): Promise<void> {
 }
 
 // Close shared session, on a shared session's coffeehouse: the server closes
-// it (close_share), and the pane goes back to this folder's coffeehouse.
+// it (close_share), and the pane goes back to this folder's coffeehouse. A
+// session the switcher moved there is moved back first.
 async function closeShare($: EngineInterface): Promise<void> {
   const v = await read($, view)
-  const house = v?.kind === 'room' ? v.lookingAt : undefined
+  const moved = v?.kind === 'room' && !v.lookingAt && v.moved === true
+  const house = v?.kind === 'room' ? (v.lookingAt ?? (moved ? v.title : undefined)) : undefined
   if (!house) return
   try {
     const { said, isError } = await callServer($, 'close_share', { share: house }, `The user pressed Close shared session for "${house}" in the Coffeehouse pane.`)
     $.ui.toast(oneLine(said) || (isError ? "Couldn't close it" : 'Closed.'), { timeoutMs: 8000 })
-    if (!isError) await showHouse($, null)
+    if (!isError) await (moved ? moveSession($, null) : showHouse($, null))
   } catch (err) {
     $.ui.toast(`Couldn't close it: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
   }
@@ -1338,6 +1354,7 @@ export const houseHooks: Hooks = on => {
           drawnName: found?.name ?? '',
           startError: await read($, startError),
           first: can.ring ? firstField(found, entry) : null,
+          houses: v.houses ?? [],
         },
         {
           typeName: text => void typeName($, text),
@@ -1348,6 +1365,7 @@ export const houseHooks: Hooks = on => {
           confirmJoin: (entry, name) => void confirmJoin($, entry, name),
           joinInvite: code => void joinInvite($, code),
           openElsewhere: place => void openElsewhere($, place),
+          moveTo: name => void moveSession($, name),
           fill: text => void fill($, text),
         },
       )
@@ -1497,7 +1515,7 @@ export const houseHooks: Hooks = on => {
             if (x.room && x.room !== here) return void (await openRoom($, x.room, true, x.seq))
             await goTo($, { kind: 'message', seq: x.seq })
           })(),
-        house: (name, room) => void showHouse($, name, room),
+        house: (name, room) => void (room ? showHouse($, name, room) : moveSession($, name)),
         send: (text, target, box) => void sendFromPane($, text, target, box),
         // The send icon sends what the box holds now, read when it is pressed.
         sendTyped: (target, box) =>
