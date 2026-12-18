@@ -72,7 +72,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "mode", "move_room", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "start", "stats", "status", "verify"]);
+assert.deepEqual(tools, ["auto_answer", "away", "badge", "close_share", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "mode", "move_room", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "share_session", "start", "stats", "status", "verify"]);
 
 const started = await a.call("start", { name: "Prathamesh", visibility: "public" });
 const invite = inviteIn(started);
