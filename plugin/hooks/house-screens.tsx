@@ -408,11 +408,16 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           <Pic source={style === 'characters' ? characterSvg(f, state, own) : faceSvg(f, state)} alt={f.name} width={px} height={px} />
         </Box>
       )
+    // The initials keep their cells, as the picture does: in a row the
+    // layout would take cells from them, and " BO " would wrap to B over O
+    // with the name drawn across it. Cut, never wrapped.
     const m = mark(f)
     return (
-      <Text key={key} backgroundColor={badgeColour(f.colour)} color={ON_BADGE} weight="semibold">
-        {f.isAgent ? `[${m}]` : ` ${m} `}
-      </Text>
+      <Box key={key} flexShrink={0}>
+        <Text backgroundColor={badgeColour(f.colour)} color={ON_BADGE} weight="semibold" wrap="truncate-end">
+          {f.isAgent ? `[${m}]` : ` ${m} `}
+        </Text>
+      </Box>
     )
   }
 

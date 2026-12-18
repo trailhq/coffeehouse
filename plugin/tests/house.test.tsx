@@ -1337,3 +1337,54 @@ test('a hand-over of this folder’s coffeehouse is not offered while another is
   expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeFalsy()
   await ui.unmount()
 })
+
+// ---------------------------------------------------------------- the terminal's sizes
+//
+// A terminal pane is as wide as the window leaves it: 40 cells beside a
+// docked transcript.
+
+type Node = { type?: string; key?: unknown; props?: Record<string, unknown>; children?: unknown[] }
+// Every element of the drawn tree, each with the one it sits in.
+function walk(n: unknown, at: (n: Node, parent: Node | null) => void, parent: Node | null = null): void {
+  if (!n || typeof n !== 'object') return
+  const x = n as Node
+  at(x, parent)
+  for (const c of x.children ?? []) walk(c, at, x)
+}
+const keyOfNode = (n: Node) => String(n.props?.key ?? n.key ?? '')
+// A badge of initials whose Box may shrink: in a long row the layout takes
+// cells from it, and " BO " wraps to B over O with the name drawn over it.
+function shrinkable(tree: unknown): string[] {
+  const bad: string[] = []
+  walk(tree, (n, parent) => {
+    if (n.type !== 'Text' || n.props?.color !== '#FFFFFF' || !n.props?.backgroundColor) return
+    const whole = parent?.type === 'Box' && parent.props?.flexShrink === 0 && n.props?.wrap === 'truncate-end'
+    if (!whole) bad.push(keyOfNode(n) || keyOfNode(parent ?? {}))
+  })
+  return bad
+}
+const LONG_ROW = msg(212, 'Prats', 'tell', [], 'Status update 9: finished step 9 of the migration; the remaining two steps need the new schema, which lands tomorrow morning if the deploy window holds.')
+const sized = (bodyColumns: number) => ({ ...PANE, surface: 'terminal' as const, props: { ...PANE.props, bodyColumns } })
+
+test("a terminal's initials badges keep their cells: home, a room, an opened thread and a person, at 40, 62 and 80 columns", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status, {}, [LONG_ROW, ...HISTORY])
+  for (const cols of [40, 62, 80]) {
+    const ui = await $.ui.mount(sized(cols) as never)
+    const seen: Record<string, string[]> = {}
+    seen.home = shrinkable(await ui.drawn())
+    await pressKeyed(ui, 'pl-Prats')
+    seen.person = shrinkable(await ui.drawn())
+    await pressKeyed(ui, 'back')
+    await pressKeyed(ui, 'tab-rooms')
+    await pressKeyed(ui, 'room-general')
+    seen.room = shrinkable(await ui.drawn())
+    await pressKeyed(ui, 'tl-200')
+    expect((await texts(ui)).some(x => x.startsWith("Rushabh's web agent") && x.endsWith('25m'))).toBe(true)
+    seen.thread = shrinkable(await ui.drawn())
+    expect({ cols, ...seen }).toEqual({ cols, home: [], person: [], room: [], thread: [] })
+    await pressKeyed(ui, 'back')
+    await pressKeyed(ui, 'to-house')
+    await pressKeyed(ui, 'tab-activity')
+    await ui.unmount()
+  }
+})
