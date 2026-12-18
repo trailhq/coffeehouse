@@ -64,6 +64,10 @@ export type Move = {
   acted?: Acted[]
   // Waiting on a pull request: what GitHub says of them on it.
   github?: { requested?: boolean; earlier?: { state: string; ago: string } }
+  // A reply: who wrote the message it answers, and the first message of its
+  // thread. Absent from an older script.
+  repliedTo?: string
+  thread?: { seq: number; from: string; kind: string }
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
 export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
@@ -259,9 +263,14 @@ export type OpenRoom = Place & { file: string; here: boolean; invite?: string }
 // What the room pane lists in a folder with no room, as check-inbox's
 // `rooms` prints it: this folder, the name last used, the rooms the person
 // is in elsewhere and the repo rooms they could join.
+export type ListedRoom = { index: number; label: string; visibility: 'public' | 'private'; joinable: boolean; ask: string[]; members?: number }
 export type RoomsHere = {
-  here: Place & { noFolder: boolean; repo: boolean; published: boolean }
+  // asked: this folder's room is listed for its repo with only whom to ask.
+  here: Place & { noFolder: boolean; repo: boolean; published: boolean; asked?: boolean }
   name: string | null
+  // The rooms the relay lists for this folder's repo, as the last start
+  // found them (none until then): by their number in that list.
+  listed?: ListedRoom[]
   joined: Place[]
   open: OpenRoom[]
 }

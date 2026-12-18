@@ -136,7 +136,7 @@ export default {
       }
       if (request.method === "GET" && !repo[2]) {
         if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("repo lookups");
-        return Response.json({ rooms: await env.DIRECTORY.getByName(`repo:${repo[1]}`).listRooms() });
+        return Response.json({ rooms: await repoRooms(env, repo[1]) });
       }
       if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("repo listings");
       let roomId;
@@ -205,6 +205,24 @@ const MAX_OPEN_TICKETS = 100;
 // someone away for a few days to see it, short enough that a forgotten offer
 // doesn't hand the house over months later.
 const HAND_OVER_MS = 7 * 24 * 60 * 60 * 1000;
+
+// A repo's rooms, each with how many people are in it (a public room's). A
+// room nobody is in any more, its last member gone, isn't offered: it's
+// taken off the list here, so a newcomer starts a room of their own.
+async function repoRooms(env, repoKey) {
+  const entry = env.DIRECTORY.getByName(`repo:${repoKey}`);
+  const listed = await entry.listRooms();
+  const counted = await Promise.all(listed.map(async (r) => ({ r, seen: await env.ROOMS.getByName(r.room).listing() })));
+  const rooms = [];
+  for (const { r, seen } of counted) {
+    if (seen.empty) {
+      await entry.dropRoom(r.room);
+      continue;
+    }
+    rooms.push(seen.members == null ? r : { ...r, members: seen.members });
+  }
+  return rooms;
+}
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -1051,6 +1069,15 @@ export class Room extends DurableObject {
     if (room) void record(this.metrics.badgeViewed(room));
     if (ext === ".json") return Response.json(badgeJson(active, members), { headers: BADGE_HEADERS });
     return new Response(badgeSvg(active, members), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
+  }
+
+  // For a repo's list (GET /repos/:key/rooms): how many people are in this
+  // room, for the newcomer to see what they'd join; 0 when nobody is (or the
+  // room is gone), and the list drops it. Like the badge, a private room's
+  // size isn't told: { members: null, empty }.
+  async listing() {
+    const n = this.meta("token_hash") ? this.sql.exec(`SELECT COUNT(*) AS n FROM members`).one().n : 0;
+    return { empty: n === 0, members: this.visibility() === "private" ? null : n };
   }
 
   // POST /rooms/:room/codes { token, member, lookup, sealed }
