@@ -93,6 +93,67 @@ test('a pane press of Accept or Decline goes on, once, for that answer only', as
   await ui.unmount()
 })
 
+// /house draws the offer too, and its press is verified the same way: armed
+// just before it goes as a tool call, taken once, for that answer only.
+async function housePane($: Kit[0], on: Kit[1], status: object) {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => ran(JSON.stringify(e.argv.includes('history') ? { messages: [] } : status)))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.sleep', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  return $.ui.mount({ plugin: 'coffeehouse', component: 'Pane', requestId: 'house-next', surface: 'terminal', props: { title: 'Coffeehouse', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+}
+
+test('a /house press of Accept or Decline goes on, once, for that answer only', async ($, on) => {
+  engine(on)
+  on('mcp.call', () => ({ deny: 'plugins may not call MCP servers here' }))
+  ;(on as any)('tool.list', () => ({ value: [{ name: ANSWER }, { name: OFFER }] }))
+  const sent: Record<string, unknown>[] = []
+  on('tool.call', (_, e) => {
+    sent.push(e as unknown as Record<string, unknown>)
+    return { result: 'ok', text: 'ok' }
+  })
+  const ui = await housePane($, on, { ...IN_ROOM, handOverToYou: { from: 'Ana', at: 5 } })
+  await ui.press({ key: 'hand-over-accept' })
+  // It went as a tool call, saying what was pressed.
+  expect(sent.at(-1)).toMatchObject({ tool: ANSWER, accept: true })
+  expect(String(sent.at(-1)?.consent)).toMatch(/^The user pressed Accept on Ana's offer of this coffeehouse in the Coffeehouse pane/)
+  expect((await check($, ANSWER, { accept: false })).decision).toBe('ask')
+  expect((await check($, OFFER, { to: 'Bo', action: 'offer' })).decision).toBe('ask')
+  expect((await check($, ANSWER, { accept: true })).decision).toBe('allow')
+  expect((await check($, ANSWER, { accept: true })).decision).toBe('ask')
+  await ui.press({ key: 'hand-over-decline' })
+  expect((await check($, ANSWER, { accept: false }, 'agent-1')).decision).toBe('deny')
+  await ui.unmount()
+})
+
+test('an answer not pressed in /house still asks, offer on screen or not, and Cancel arms nothing', async ($, on) => {
+  engine(on)
+  on('mcp.call', () => ({ deny: 'plugins may not call MCP servers here' }))
+  ;(on as any)('tool.list', () => ({ value: [{ name: ANSWER }, { name: OFFER }] }))
+  on('tool.call', () => ({ result: 'ok', text: 'ok' }))
+  const ui = await housePane($, on, { ...IN_ROOM, handOverToYou: { from: 'Ana', at: 5 }, handOverPending: { to: 'Cy', at: 6 } })
+  // The offer drawn is no yes: only a press is.
+  expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeTruthy()
+  for (const accept of [true, false]) expect(await check($, ANSWER, { accept })).toMatchObject({ decision: 'ask', reason: accept ? ACCEPT_REASON : DECLINE_REASON })
+  // Cancel on your own offer arms no answer, and its own call still asks.
+  await ui.press({ key: 'hand-over-cancel' })
+  expect((await check($, ANSWER, { accept: true })).decision).toBe('ask')
+  expect(await check($, OFFER, { to: 'Cy', action: 'cancel' })).toMatchObject({ decision: 'ask', reason: CANCEL_REASON })
+  await ui.unmount()
+})
+
 test("a subagent can't hand over or answer, pressed or not", async ($, on) => {
   engine(on)
   for (const [tool, input] of [[OFFER, { to: 'Bo', action: 'offer' }], [ANSWER, { accept: true }]] as const) {

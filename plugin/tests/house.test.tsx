@@ -1290,3 +1290,50 @@ test("a held reply's Send says, as its consent, that the person pressed Send on 
   await ui.unmount()
 })
 
+// A hand-over of the coffeehouse, at the top of every screen: rare, and it
+// waits on the person's decision.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`an offer of the coffeehouse shows on every screen, with Accept and Decline (${surface})`, async ($, on) => {
+    const { calls, logs, toasts } = await house($, on, surface, true, { ...STATUS, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Prats offers you this coffeehouse')
+    await pressKeyed(ui, 'settings')
+    expect(await texts(ui)).toContain('Prats offers you this coffeehouse')
+    await pressKeyed(ui, 'hand-over-decline')
+    expect(calls.at(-1)).toMatchObject({ tool: 'hand_over_answer', args: { accept: false } })
+    expect(logs.at(-1)).toBe("Declined Prats's offer.")
+    await pressKeyed(ui, 'hand-over-accept')
+    expect(calls.at(-1)).toMatchObject({ tool: 'hand_over_answer', args: { accept: true } })
+    expect(logs.at(-1)).toBe('You now run this coffeehouse.')
+    expect(toasts.at(-1)).toBe('You now run this coffeehouse.')
+    await ui.unmount()
+  })
+
+  test(`your own offer waits with Cancel, and Cancel takes it back (${surface})`, async ($, on) => {
+    const { calls, logs } = await house($, on, surface, true, { ...STATUS, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Offered to Prats')
+    await pressKeyed(ui, 'hand-over-cancel')
+    expect(calls.at(-1)).toMatchObject({ tool: 'hand_over', args: { to: 'Prats', action: 'cancel' } })
+    expect(logs.at(-1)).toBe('Took back the offer to Prats.')
+    await ui.unmount()
+  })
+
+  test(`a hand-over just made is said once, and its line stays while the pane is open (${surface})`, async ($, on) => {
+    const { logs } = await house($, on, surface, true, { ...STATUS, moves: MOVES, handedOver: { from: 'Prats', to: 'Shrish', at: 9 } } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await texts(ui)).filter(x => x === 'Prats handed this coffeehouse to Shrish.')).toHaveLength(1)
+    expect(logs.filter(x => x === 'Prats handed this coffeehouse to Shrish.')).toHaveLength(1)
+    await ui.unmount()
+  })
+}
+
+test('a hand-over of this folder’s coffeehouse is not offered while another is on screen', async ($, on) => {
+  await house($, on, 'terminal', true, { ...WITH_HOUSES, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status, {}, HISTORY, { handOverToYou: { from: 'Prats', at: 5 } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeTruthy()
+  await pressKeyed(ui, 'to-houses')
+  await pressKeyed(ui, 'house-pricing')
+  expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeFalsy()
+  await ui.unmount()
+})
