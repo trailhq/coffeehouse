@@ -525,7 +525,7 @@ test("the relay gets the line with its own id, sealed with the posted kind, on c
   conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
   conn.live();
   assert.equal(lives, 1);
-  await new Promise((r) => setTimeout(r, 20));
+  for (let i = 0; i < 500 && !frames.some((f) => f.type === "send"); i++) await new Promise((r) => setTimeout(r, 10));
   const [frame] = frames.filter((f) => f.type === "send");
   assert.equal(frame.id, announceId(`${run.key}|r1|`, 1));
   const sealed = await decrypt(store.room().key, frame.payload, "r1");
