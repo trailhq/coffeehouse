@@ -12,7 +12,7 @@
 // plugin/tests/surface-allowlist.ts).
 
 import type { RenderNode } from 'claude-code'
-import type { El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel } from './house-model'
+import type { El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomItem, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
 import type { Abilities } from './surface'
@@ -133,6 +133,50 @@ export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, hap
       {kit.waitingSection(m, moveRow)}
       {kit.sentFor(m)}
       {kit.closedFoot(m)}
+    </Box>
+  )
+}
+
+// The Rooms tab: the app's card (appRooms) as two lines with a blank row
+// between rooms: the name with what's new at its right, then its newest
+// message beside the initials of who said it, and when. A short pane has
+// about seven rows in all, so there each room is one line.
+export function terminalRooms(el: El, kit: Kit, can: Abilities, m: RoomsModel): RenderNode {
+  const { Box, Text, Button } = el
+  const { face, small, rowPress } = kit
+  const news = (r: RoomItem) => (r.news ? <Box flexShrink={0}>{r.news.forYou ? <Text color="claude" weight="semibold">{r.news.text}</Text> : <Text dimColor>{r.news.text}</Text>}</Box> : null)
+  const name = (r: RoomItem) => (
+    <Text wrap="truncate-end">
+      <Text dimColor>{'# '}</Text>
+      <Text weight="semibold" dimColor={!r.joined}>{r.name}</Text>
+      {can.short ? <Text dimColor>{`  ${r.said ? r.said.text : r.sub}`}</Text> : null}
+    </Text>
+  )
+  const room = (r: RoomItem) => (
+    <Box flexDirection="column" minWidth={0}>
+      <Box flexDirection="row" gap={1} minWidth={0}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>{name(r)}</Box>
+        {news(r)}
+      </Box>
+      {can.short ? null : r.said ? (
+        <Box flexDirection="row" gap={1} minWidth={0}>
+          {face(`${r.k}-face`, r.said.face, 20)}
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text dimColor={!r.said.lit} wrap="truncate-end">{r.said.text}</Text>
+          </Box>
+          <Box flexShrink={0}>{small(`${r.k}-ago`, r.said.ago)}</Box>
+        </Box>
+      ) : small(`${r.k}-sub`, r.sub)}
+    </Box>
+  )
+  return (
+    <Box key="rooms" flexDirection="column" gap={can.short ? 'sm' : 'md'} flexGrow={1} minHeight={0} overflowY="scroll" paddingRight={can.short ? 0 : 3}>
+      {m.rooms.map(r => <Box key={`${r.k}-row`} flexDirection="column" flexShrink={0}>{rowPress(r.open.id, r.open.label, r.open.run, room(r))}</Box>)}
+      {m.newRoom ? (
+        <Box key="new-room-at" flexDirection="row" flexShrink={0}>
+          <Button key={m.newRoom.id} label={m.newRoom.label} variant="secondary" onPress={m.newRoom.run} />
+        </Box>
+      ) : null}
     </Box>
   )
 }

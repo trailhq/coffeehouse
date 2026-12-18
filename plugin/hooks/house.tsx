@@ -1,7 +1,8 @@
 // The room pane: what /house and the line above the prompt open in a room,
 // and what opens by itself there. It reads the room from check-inbox status
 // and history, and acts through Coffeehouse's tools; the room is laid out
-// in house-screens.tsx (after the "first look" canvas): the room as a
+// in house-screens.tsx (whose header says which file draws the app and
+// which the terminal; after the "first look" canvas): the room as a
 // timeline with a message box at its foot, the rooms as pills, agents under
 // the person who made them, and New agent, which hands making one to Claude
 // in the chat.
@@ -137,6 +138,19 @@ async function stopWaiting($: EngineInterface, x: Move): Promise<void> {
   await update($, stopped, () => next)
   await $.store.set(STOPPED_KEY, next).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
   $.ui.toast(`Not waiting on ${x.who} any more`, { timeoutMs: 4000 })
+}
+// Clear on a message Sent for you, or Clear all: check-inbox takes it off the
+// list it keeps in this folder's state (the coffeehouse on screen's), so it
+// is gone in every session here. Nothing goes to the room.
+async function clearSent($: EngineInterface, seq: number, older: boolean, after: string): Promise<void> {
+  try {
+    const got = (await checkInbox($, ['clear-sent', String(seq), ...(older ? ['older'] : []), ...lookFlags(await read($, viewing))])) as { ok?: boolean }
+    if (!got.ok) return void $.ui.toast('Couldn’t clear that from Sent for you.', { timeoutMs: 8000 })
+    await poll($)
+    await focusIn($, after)
+  } catch (err) {
+    $.ui.toast(`Couldn’t clear that from Sent for you: ${oneLine(err instanceof Error ? err.message : String(err))}`, { timeoutMs: 8000 })
+  }
 }
 // What home shows: For you with each kept item back where it was, and
 // Waiting on less what the person said they're done waiting on.
@@ -1416,6 +1430,7 @@ export const houseHooks: Hooks = on => {
           })(),
         react: (m, what) => void react($, m, what),
         stopWaiting: x => void stopWaiting($, x),
+        clearSent: (seq, older, after) => void clearSent($, seq, older, after),
         // In another coffeehouse, the words for Claude say which.
         chat: m => void fill($, replyStart(m.from, m.kind, m.seq, m.from === me).replace(/ with: $/, `${there} with: `)),
         draft: m =>

@@ -161,6 +161,8 @@ function printStatus() {
     // and left unanswered a while: it wakes an idle session once.
     openAsk: leftOpen ? { seq: leftOpen.seq, from: plain(leftOpen.from), agent: agentName(leftOpen.client) } : null,
     // What went out without a question in the last day, newest first.
+    // The count is of them all: the pane lists the newest few.
+    sentForYouCount: sentForYou(store).length,
     sentForYou: sentForYou(store).slice(0, SENT_SHOWN).map((m) => ({ seq: m.seq, to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName), body: whole(m.body), ago: ago(Date.now() - m.ts) })),
     name: room.name,
     // What the room pane calls this room, so a person in two rooms can tell
