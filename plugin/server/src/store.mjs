@@ -49,6 +49,10 @@ export const PENDING_MS = 8 * 60 * 60 * 1000;
 // on a lock held by a process that hung or died.
 const LOCK_WAIT_MS = 2000;
 const LOCK_STALE_MS = 5000;
+// Past this a lock is taken over even from a live process: every holder is a
+// short read-modify-write, so one this old was left by a holder that was
+// killed, and its pid has since gone to another process.
+const LOCK_CEILING_MS = 10 * 60 * 1000;
 
 // Same rule as the relay's: names end up in Claude's context.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
@@ -734,18 +738,29 @@ export function savedRelays(home) {
 }
 
 // Runs fn holding the lock file `lock`: made with O_EXCL, waited on for up to
-// LOCK_WAIT_MS, and taken over once older than LOCK_STALE_MS (its holder hung
-// or died).
+// LOCK_WAIT_MS. The holder writes its process id into it, and a lock is taken
+// over only once that process is gone, the computer restarted since it was
+// taken (so the id may now be another process's), or it is older than
+// LOCK_CEILING_MS: a holder that is merely slow keeps it. A lock with no id in
+// it (one being taken this instant, or left by an older Coffeehouse) is taken
+// over once older than LOCK_STALE_MS, as before. The check is best-effort: two
+// takers that both find a lock stale can race to remove it.
 function withLockFile(lock, fn) {
   const deadline = Date.now() + LOCK_WAIT_MS;
+  const mine = String(process.pid);
   for (;;) {
     try {
-      fs.closeSync(fs.openSync(lock, "wx", FILE_MODE));
+      const fd = fs.openSync(lock, "wx", FILE_MODE);
+      try {
+        fs.writeSync(fd, mine);
+      } finally {
+        fs.closeSync(fd);
+      }
       break;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
       try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
+        if (lockStale(lock)) fs.rmSync(lock, { force: true });
       } catch {
         // Released meanwhile; try again.
       }
@@ -756,8 +771,21 @@ function withLockFile(lock, fn) {
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { force: true });
+    // Only if it is still ours: one taken over from us is someone else's now.
+    try {
+      if (fs.readFileSync(lock, "utf8") === mine) fs.rmSync(lock, { force: true });
+    } catch {
+      // Already gone.
+    }
   }
+}
+
+function lockStale(lock) {
+  const { mtimeMs } = fs.statSync(lock);
+  const pid = Number(fs.readFileSync(lock, "utf8").trim());
+  const age = Date.now() - mtimeMs;
+  if (!Number.isInteger(pid) || pid <= 0) return age > LOCK_STALE_MS;
+  return !isAlive(pid) || age > os.uptime() * 1000 || age > LOCK_CEILING_MS;
 }
 
 // Wakes this person's sessions fired, by room and message, in the home
@@ -768,8 +796,36 @@ function withLockFile(lock, fn) {
 // whose wake fired no longer waits for another (see reviewAsksWaiting).
 // The newest few hundred are kept.
 const WAKE_CLAIMS_FILE = "wake-claims.json";
-const WAKE_CLAIMS_MAX = 500;
+const WAKE_CLAIMS_MAX = 1000;
 const claimKey = (roomId, seq) => `${roomId}:${seq}`;
+// Up to 0.1.72 a room inside a coffeehouse kept its claims under the
+// coffeehouse's own id, as main does. A main claim made since is marked as
+// main's, so one with no mark may be the inner room's: from before an update,
+// or from a session still on the older plugin.
+const mainMark = (house, seq) => claimKey(`${house}/main`, seq);
+const CLOCK_SLACK_MS = 60 * 1000;
+
+// When message `seq` of `roomId` was claimed, or undefined. `ts` is the
+// message's time, which the old key needs: a claim from before the message
+// was sent was for main's message of that number.
+function claimedAt(all, roomId, seq, ts) {
+  const own = all[claimKey(roomId, seq)];
+  if (Number.isFinite(own)) return own;
+  const house = String(roomId).split("/")[0];
+  if (house === roomId || !Number.isFinite(ts) || Number.isFinite(all[mainMark(house, seq)])) return undefined;
+  const old = all[claimKey(house, seq)];
+  return Number.isFinite(old) && old >= ts - CLOCK_SLACK_MS ? old : undefined;
+}
+
+// The room id a wake claim is kept under for `store`'s room: the
+// coffeehouse's own for its main room, and with the inner room's id added for
+// a room inside it (whose room() is the coffeehouse's), so inner #N and main
+// #N are different claims. Null outside a room.
+export function wakeClaimRoom(store) {
+  const house = store.room()?.room;
+  if (!house) return null;
+  return store.rid ? `${house}/${store.rid}` : house;
+}
 
 function wakeClaims(home) {
   try {
@@ -780,19 +836,20 @@ function wakeClaims(home) {
   }
 }
 
-export function memberWakeFired(home, roomId, seq) {
-  return Number.isFinite(wakeClaims(home)[claimKey(roomId, seq)]);
+export function memberWakeFired(home, roomId, seq, ts) {
+  return claimedAt(wakeClaims(home), roomId, seq, ts) !== undefined;
 }
 
 // Claims the wake for message `seq` of room `roomId` for this person: true if
-// this call took it, false if one of their sessions already had.
-export function claimMemberWake(home, roomId, seq, now = Date.now()) {
+// this call took it, false if one of their sessions already had. `ts`: the
+// message's time (claimedAt).
+export function claimMemberWake(home, roomId, seq, now = Date.now(), ts) {
   fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
   return withLockFile(path.join(home, "wake-claims.lock"), () => {
     const all = wakeClaims(home);
-    const key = claimKey(roomId, seq);
-    if (Number.isFinite(all[key])) return false;
-    all[key] = now;
+    if (claimedAt(all, roomId, seq, ts) !== undefined) return false;
+    all[claimKey(roomId, seq)] = now;
+    if (!String(roomId).includes("/")) all[mainMark(roomId, seq)] = now;
     const kept = Object.fromEntries(
       Object.entries(all)
         .filter(([, at]) => Number.isFinite(at))
@@ -807,12 +864,18 @@ export function claimMemberWake(home, roomId, seq, now = Date.now()) {
   });
 }
 
-// Gives a claim back: the message may wake a session again. For a review the
-// background took and couldn't do (background.mjs).
+// Gives a claim back: the message may wake a session again. For a review
+// that a session of its own took and couldn't do (review-runs.mjs).
 export function releaseMemberWake(home, roomId, seq) {
   withHomeLock(home, "wake-claims.lock", () => {
     const { [claimKey(roomId, seq)]: claimed, ...rest } = wakeClaims(home);
-    if (claimed === undefined) return;
+    const [house, rid] = String(roomId).split("/");
+    const mark = mainMark(house, seq);
+    // An inner room's, claimed under the old key: from here that is main's.
+    const old = rid !== undefined && rest[claimKey(house, seq)] !== undefined && rest[mark] === undefined;
+    if (claimed === undefined && !old) return;
+    if (old) rest[mark] = Date.now();
+    else if (rid === undefined) delete rest[mark];
     const file = path.join(home, WAKE_CLAIMS_FILE);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(rest, null, 2), { mode: FILE_MODE });
@@ -1179,9 +1242,7 @@ export class Store {
   // that is gone, or that I no longer follow, is main again.
   currentRoom() {
     const house = this.house();
-    // A background review stays in the room its request came to, whichever
-    // room the person moves to meanwhile (background.mjs, reviewerRoom).
-    const rid = process.env.COFFEEHOUSE_REVIEW_ROOM ?? house.readJson("current-room.json", {})[house.projectDir];
+    const rid = house.readJson("current-room.json", {})[house.projectDir];
     if (!isRoomId(rid)) return null;
     return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
   }

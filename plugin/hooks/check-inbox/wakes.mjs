@@ -3,10 +3,10 @@
 
 import { answersSomeone, actsFor, actsForNames } from "../../server/src/people.mjs";
 import { asksToAnswer } from "../../server/src/mode.mjs";
-import { reviewAsksWaiting } from "../../server/src/review.mjs";
+import { notPostedFor, reviewAsksWaiting } from "../../server/src/review.mjs";
 import { nobodyThere } from "../../server/src/attended.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, dropSession, liveSessions } from "../../server/src/wake.mjs";
-import { claimMemberWake, forgetAgentSession, homeDir, pruneAgentSessions, settings } from "../../server/src/store.mjs";
+import { claimMemberWake, forgetAgentSession, homeDir, pruneAgentSessions, settings, wakeClaimRoom } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
 import { lateReview } from "./reviews.mjs";
 import { AGENT, args, emit, input, room, session, store } from "./setup.mjs";
@@ -126,6 +126,9 @@ function claimWake(seq, sid = args[3] ?? "") {
   const rules = typeof args[2] === "string" && args[2] ? args[2] : null;
   const asked = reviewAsksWaiting(store).find((m) => m.seq === seq);
   const review = Boolean(asked);
+  // A review of the person's own pull request, posted on GitHub: its turn
+  // suggests what to do with it, and never runs tools for anyone.
+  const posted = !review && !notPostedFor(store.messages().find((m) => m.seq === seq), store.messages(), room.name);
   let claimed = false;
   store.updateHookState((h) => {
     // One asked for in words may be known as a request only after a newer
@@ -135,15 +138,15 @@ function claimWake(seq, sid = args[3] ?? "") {
     if (seq <= (h.wakeSeq ?? 0) && !lateReview(asked) && !left) return null;
     const wakeSeq = Math.max(seq, h.wakeSeq ?? 0);
     // One that started the turn it was left by is claimed already: again, once.
-    claimed = claimMemberWake(homeDir(), room.room, seq) || (left && seq === h.wakeSeq);
+    claimed = claimMemberWake(homeDir(), wakeClaimRoom(store), seq, Date.now(), store.messages().find((m) => m.seq === seq)?.ts) || (left && seq === h.wakeSeq);
     // With the claim, the first message the turn will be shown as new, for
     // when the module asks whether the turn may run tools (event "acts").
     if (!claimed) return { wakeSeq };
     // What kind of turn an agent's is, settled here with its rules: one given
     // the rules for words only never runs tools, whoever writes while it runs.
     const since = Math.min(wakeSince() ?? seq, seq);
-    const runs = !left && !review && args[4] !== "words" && actsFor(settings(homeDir()), store, { home: homeDir(), since }) !== null;
-    return { wakeSeq, ...(left && { leftClaimed: seq }), wakeRulesText: rules, wakeReview: review, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
+    const runs = !left && !review && !posted && args[4] !== "words" && actsFor(settings(homeDir()), store, { home: homeDir(), since }) !== null;
+    return { wakeSeq, ...(left && { leftClaimed: seq }), wakeRulesText: rules, wakeReview: review, wakePosted: posted, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
   });
   emit({ claimed, review: claimed && review });
 }

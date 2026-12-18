@@ -7,7 +7,8 @@ import { cleanLabel, githubRemoteRepo } from "../../server/src/invite.mjs";
 import { namedOnly, actsFor, actsForNames } from "../../server/src/people.mjs";
 import { answersHere, asksToAnswer, modeOf, sentForYou } from "../../server/src/mode.mjs";
 import { originUrl, repoTop } from "../../server/src/repo.mjs";
-import { reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
+import { notPostedFor, reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
+import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, isSpareFolder, settings, shares } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
@@ -150,6 +151,12 @@ function printStatus() {
     ...(actsForNames(mine, store).length && { actsFor: actsForNames(mine, store) }),
     ...(actsFor(mine, store, { home: homeDir(), since: wakeSince() }) && { acts: true }),
     mode: modeOf(mine),
+    // This person's reviews in a tmux session of their own, from the last
+    // day, in this coffeehouse: where each stands. Absent when there are none.
+    ...(() => {
+      const lines = reviewLines(homeDir(), room.room);
+      return lines.length ? { reviews: lines } : {};
+    })(),
     // In auto, the newest question put to the person that some session read
     // and left unanswered a while: it wakes an idle session once.
     openAsk: leftOpen ? { seq: leftOpen.seq, from: plain(leftOpen.from), agent: agentName(leftOpen.client) } : null,
@@ -264,15 +271,19 @@ function printStatus() {
     unread: unread.length,
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
-    // How many of those ask me to review a pull request (a request or fixes
-    // addressed to me): a turn woken for them may review.
+    // How many of those ask me to review a pull request (a request addressed
+    // to me): a turn woken for them may review.
     reviewAsks: waitingReviews.length,
     // The newest of them, read or not: it wakes the session once a turn
     // that read it ends, since being read doesn't mean it was reviewed.
     // `at`: when one asked for in words was read as a request, which can be
-    // after a newer message woke the session; or when the background gave it
-    // back.
+    // after a newer message woke the session; or when a review session that
+    // failed gave it back.
     reviewAsk: waitingReviews.length ? { ...(lateReview(waitingReviews.at(-1)) && { at: lateReview(waitingReviews.at(-1)) }), seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
+    // The newest unread message for me that is a review of my own pull
+    // request posted on GitHub: a turn woken for it suggests what to do with
+    // the review. null: none.
+    postedReview: forMe.findLast((m) => !notPostedFor(m, store.messages(), room.name))?.seq ?? null,
     // When the prompt hook last gave a woken turn its rules.
     wakeRulesAt: store.hookState().wakeRulesAt ?? 0,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
