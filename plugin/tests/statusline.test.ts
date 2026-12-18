@@ -139,6 +139,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       const w = shown.shareClaims.length === 1 ? (opts.shareWake ?? null) : null
       return { value: { exitCode: 0, stdout: JSON.stringify({ wake: w }), stderr: '' } }
     }
+    // The archived room's folder moved to main, and a hand-over marked said.
+    if (e.argv.at(-2) === 'switch' || e.argv.at(-2) === 'handed-over-seen') {
+      shown.marks.push(e.argv.slice(-2).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
     if (e.argv.at(-1) === 'welcomed') return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
@@ -281,6 +286,34 @@ test("messages already waiting when the session starts don't pop up", async ($, 
 
   expect(await band($)).toBe('☕️ ✉ 2 new')
   expect(shown.toasts).toEqual([])
+})
+
+// Someone else archived the room this folder was in: said once, as a toast
+// and a line in the transcript, and the folder goes to main, from the line's
+// own read of the room, so it's said whether or not a pane was ever opened.
+test('the room you were in was archived: said once with no pane open, and the folder goes to main', async ($, on) => {
+  const archived = { ...ME, others: [], unread: 0, latest: null, room: 'main', archivedFrom: 'old-idea' }
+  // A move to main that didn't land yet: the next read still says it.
+  const shown = engine(on, [archived, archived, { ...archived, archivedFrom: null }], 2, { pane: true })
+  await start($)
+  const said = "#old-idea was archived; you're in main now."
+  expect(shown.toasts.filter(t => t === said)).toHaveLength(1)
+  expect(shown.logs.filter(t => t === said)).toHaveLength(1)
+  expect(shown.marks).toContain('switch main')
+  expect(shown.opened).toEqual([])
+})
+
+// The coffeehouse was handed over: said once, as a toast and a line, and
+// marked said for this folder, from the line's read, with no pane open.
+test('a hand-over is said once with no pane open, and marked said', async ($, on) => {
+  const handed = { ...ME, others: [], unread: 0, latest: null, handedOver: { from: 'Ana', to: 'Bo', at: 8 } }
+  const shown = engine(on, [handed, handed, { ...handed, handedOver: null }], 2, { pane: true })
+  await start($)
+  const said = 'Ana handed this coffeehouse to Bo.'
+  expect(shown.toasts.filter(t => t === said)).toHaveLength(1)
+  expect(shown.logs.filter(t => t === said)).toHaveLength(1)
+  expect(shown.marks.filter(m => m.startsWith('handed-over-seen'))).toEqual(['handed-over-seen 8'])
+  expect(shown.opened).toEqual([])
 })
 
 test('says offline when the room is not connected', async ($, on) => {

@@ -86,8 +86,8 @@ const ROOMS_HINT = 'roomsHint'
 const ROOMS_HINT_TIMES = 3
 let roomsHintShown = false
 const inviteOpen = atom({ plugin: 'coffeehouse', key: 'inviteOpen' } as const, false)
-// The hand-over this pane said (sayHandedOver), drawn as a row until the
-// pane is closed; check-inbox no longer lists it once said.
+// The hand-over the line above the prompt said (statusline.ts), drawn as a
+// row until the pane is closed; check-inbox no longer lists it once said.
 const handedOverSaid = atom({ plugin: 'coffeehouse', key: 'handedOverSaid' } as const, null)
 // The folder the room was found from. The session's folder moves when Claude
 // changes into a subfolder or another checkout; the room stays where it was.
@@ -300,45 +300,15 @@ async function readRoom($: EngineInterface): Promise<RoomView> {
     const dir = await projectDir($)
     // `--pane` changes nothing in the script; it tells the pane's reads apart
     // from the headline's.
-    const status = (await checkInbox($, ['status', '--pane'], dir)) as Status
-    if (typeof status.archivedFrom === 'string' && status.archivedFrom) await sayArchived($, status.archivedFrom, dir)
-    const view = roomView(status)
+    // An archived room and a hand-over are said by the line above the
+    // prompt (statusline.ts), from its own read, pane or none.
+    const view = roomView((await checkInbox($, ['status', '--pane'], dir)) as Status)
     if (view.kind === 'room' && (await read($, home)) === null) await update($, home, () => dir)
-    if (view.kind === 'room' && view.handedOver) await sayHandedOver($, view.handedOver, dir)
     return view
   } catch (err) {
     const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
     return { kind: 'error', why: why.length > 120 ? `${why.slice(0, 119)}…` : why }
   }
-}
-
-// The room this folder was in was archived by someone else: the folder is
-// in main now. Said once, as a toast and a line in the transcript; then the
-// folder is moved to main for good, so it isn't said again. Its agent hears
-// it from the prompt hook.
-async function sayArchived($: EngineInterface, name: string, dir: string): Promise<void> {
-  const line = `#${name} was archived; you're in main now.`
-  $.ui.toast(line, { timeoutMs: 8000 })
-  $.ui.log(line)
-  await checkInbox($, ['switch', 'main'], dir).catch(() => undefined)
-}
-
-// The coffeehouse was handed from one member to another: said once, as a
-// toast and a line in the transcript, and drawn as a row while the pane is
-// open. The relay keeps sending the last hand-over, so it is marked seen for
-// this folder and check-inbox stops listing it. Its agent hears it from the
-// prompt hook.
-// Once per session too, so a mark that fails to save doesn't toast on every
-// poll.
-let handedOverSaidAt = 0
-async function sayHandedOver($: EngineInterface, h: { from: string; to: string; at: number }, dir: string): Promise<void> {
-  if (h.at <= handedOverSaidAt) return
-  handedOverSaidAt = h.at
-  const line = `${h.from} handed this coffeehouse to ${h.to}.`
-  $.ui.toast(line, { timeoutMs: 8000 })
-  $.ui.log(line)
-  await update($, handedOverSaid, () => line)
-  await checkInbox($, ['handed-over-seen', String(h.at)], dir).catch(() => undefined)
 }
 
 // Accept or Decline on an offer of the coffeehouse: the press is the
@@ -1188,7 +1158,6 @@ export const roomHooks: Hooks = on => {
   paneOpen = false
   toolNames.clear()
   clearPresses()
-  handedOverSaidAt = 0
   // Until this load's start runs, nothing reaches the last load's session.
   roomActions.open = notStarted
   roomActions.house = notStarted

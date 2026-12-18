@@ -77,9 +77,9 @@ const addName = atom({ plugin: 'coffeehouse', key: 'houseAddName' } as const, ''
 // this folder, and Claude in it, stay in their own.
 type Viewing = { house: string; room: string | null }
 const viewing = atom({ plugin: 'coffeehouse', key: 'houseViewing' } as const, null as Viewing | null, { shape: 'house-viewing-1' })
-// The hand-over room.tsx said (its sayHandedOver: a toast and a line in the
-// transcript, once, then marked seen for this folder), shared by key: this
-// pane draws it as a line, and it goes when the pane closes.
+// The hand-over the line above the prompt said (statusline.ts: a toast and a
+// line in the transcript, once, then marked seen for this folder), shared by
+// key: this pane draws it as a line, and it goes when the pane closes.
 const handedOverSaid = atom({ plugin: 'coffeehouse', key: 'handedOverSaid' } as const, null)
 // A For you item you replied to from the pane leaves the list as soon as
 // it counts as answered. It stays where it was, marked replied, until you
@@ -1020,9 +1020,9 @@ export const houseHooks: Hooks = on => {
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
         cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
-        // Said once, as a toast and in the transcript, by room.tsx (which
-        // reads this folder's room for the line above the prompt too, and
-        // marks it seen); until then, from the room as read here.
+        // Said once, as a toast and in the transcript, by the line above the
+        // prompt (statusline.ts, which marks it seen); until then, from the
+        // room as read here.
         handedOver: (await read($, handedOverSaid)) ?? (v.handedOver ? `${v.handedOver.from} handed this coffeehouse to ${v.handedOver.to}.` : null),
       },
       {
