@@ -20,6 +20,7 @@ import { mightAskReview } from "./asked-review.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
 import { RELAY_FALLBACK } from "./relays.mjs";
+import { wsOptions } from "./proxy.mjs";
 
 // One name and a time from a hand-over frame, or null when either is not
 // what a relay would send.
@@ -449,7 +450,8 @@ export class RelayConnection {
       );
       return;
     }
-    const ws = new WebSocketImpl(this.url(), this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : undefined);
+    const url = this.url();
+    const ws = new WebSocketImpl(url, wsOptions(url, this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : undefined));
     this.ws = ws;
 
     ws.onopen = () => {
