@@ -92,6 +92,8 @@ export type Actions = {
 
 export type HouseData = {
   graphic: boolean
+  // The desktop app, whose chats a claude:// link opens.
+  linkable: boolean
   nav: Screen[]
   view: InRoom
   heard: Heard[]
@@ -872,7 +874,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const working = a.state === 'working'
     const waits = a.state === 'input'
     const doing = waits ? 'Needs input' : a.state === 'prompt' ? 'In your prompt, not sent yet' : (working ? `${WORKING[a.what ?? ''] ?? 'Working on it'}` : `${FINISHED[a.what ?? ''] ?? 'Worked on it'}`).replace(/^./, c => c.toUpperCase())
-    const open = a.chat && graphic ? () => act.openChat(a.chat!) : null
+    const open = a.chat && d.linkable ? () => act.openChat(a.chat!) : null
     // One press for the whole card, which lightens under the pointer.
     const card = (
       <Box key={`${k}-card`} flexDirection="row" alignItems="flex-start" gap={1} {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.10)', borderStyle: 'single' as const, borderColor: 'rgba(128,128,128,0.0)', paddingX: 1, paddingY: 'xs' as const, ...(open ? { hover: { backgroundColor: 'rgba(128,128,128,0.16)', scope: `${k}-h` } } : {}) } : {})}>

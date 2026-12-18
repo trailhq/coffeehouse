@@ -575,6 +575,15 @@ async function callServer($: EngineInterface, tool: McpTool, name: string, args:
   return { said: sent.text ?? '', isError: sent.isError === true }
 }
 
+// A server from before "Not sent" (#245) answered a send the relay didn't
+// take with "Queued …, it will go out when the connection is back": held in
+// that server's memory, it went out only if the session lived to reconnect.
+// A pane newer than its server (mid-update) says what is known, that it isn't
+// sent, and promises nothing. `what` is what wasn't sent: "Your reply to Ana".
+export function notSentYet(said: string, what: string): string | null {
+  return said.startsWith('Queued') ? `${what} isn't sent yet: Coffeehouse isn't connected to the relay. Look in the room before you try again.` : null
+}
+
 // Send on a suggested reply: the press is the person's yes, to the words the
 // card shows whole, so it goes out as shown with no second question. The
 // question leaves Needs you once the answer is in.
@@ -590,10 +599,13 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
       `The user pressed Send on the suggested reply to ${ask.from}'s question in the Coffeehouse room pane.`,
     )
     if (isError) return void failed(said || 'the server refused it')
-    // The relay was out of reach: it goes when the connection is back.
-    const queued = said.startsWith('Queued')
-    $.ui.log(`${queued ? 'Queued for' : 'Sent to'} ${ask.from}: ${ask.draft}`)
-    $.ui.toast(queued ? `Queued for ${ask.from}: it goes out when Coffeehouse reconnects` : `Sent to ${ask.from}`, { timeoutMs: 4000 })
+    const notYet = notSentYet(said, `Your reply to ${ask.from}`)
+    if (notYet) {
+      $.ui.log(notYet)
+      return void $.ui.toast(notYet, { timeoutMs: 8000 })
+    }
+    $.ui.log(`Sent to ${ask.from}: ${ask.draft}`)
+    $.ui.toast(`Sent to ${ask.from}`, { timeoutMs: 4000 })
     await poll($)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
@@ -623,8 +635,10 @@ export async function reactTo($: EngineInterface, m: { seq: number; from: string
       () => notePress({ seq: m.seq, what, ...(room ? { room } : {}) }),
     )
     if (isError) return void failed(said || 'the server refused it')
+    const notYet = notSentYet(said, `Your reaction to ${m.from}'s message`)
+    if (notYet) return void $.ui.toast(notYet, { timeoutMs: 8000 })
     // The pane says it in its own words; the server's are for Claude.
-    $.ui.toast(said.startsWith('Queued') ? `Queued for ${m.from}: it goes out when Coffeehouse reconnects` : what === 'done' ? `Marked ✓ done for ${m.from}` : what === 'seen' ? `Marked 👀 on it for ${m.from}` : `Took back your reaction on ${m.from}'s message`, { timeoutMs: 4000 })
+    $.ui.toast(what === 'done' ? `Marked ✓ done for ${m.from}` : what === 'seen' ? `Marked 👀 on it for ${m.from}` : `Took back your reaction on ${m.from}'s message`, { timeoutMs: 4000 })
     // ✓ takes the item out of Needs you: Undo stays in its place until used.
     const dir = what === 'done' ? await projectDir($) : null
     await update($, lastDone, () => (what === 'done' ? { seq: m.seq, from: m.from, ...(room ? { room } : {}), dir } : null))

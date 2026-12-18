@@ -180,7 +180,11 @@ const PRICING_HISTORY: Heard[] = [msg(12, 'Rushabh', 'ask', ['Shrish'], 'Is the 
 
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
 type Call = { tool: string; args: Record<string, unknown> }
-async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}) {
+// `opts.surfaces`: every surface the session draws on, when more than the one
+// it starts on (a phone attached by Remote Control). `opts.server`: what the
+// server answers a call, when not "Sent.".
+type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean } }
+async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -222,11 +226,12 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
   on('mcp.call', (_, e) => {
     calls.push(e as unknown as Call)
-    return { value: { content: [{ type: 'text', text: 'Sent.' }], isError: false } }
+    const said = opts.server?.(e as unknown as Call) ?? { text: 'Sent.' }
+    return { value: { content: [{ type: 'text', text: said.text }], isError: said.isError === true } }
   })
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
-  on('session.surfaces', () => ({ value: [surface] }))
+  on('session.surfaces', () => ({ value: opts.surfaces ?? [surface] }))
   const registered: string[] = []
   on('command.register', (_, e) => {
     registered.push(e.name)
@@ -239,6 +244,12 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   })
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
+    return { value: undefined }
+  })
+  // What the pane wrote in the transcript.
+  const logs: string[] = []
+  on('ui.log', (_, e) => {
+    logs.push((e as unknown as { text: string }).text)
     return { value: undefined }
   })
   on('store.get', (_, e) => ({ value: kept[(e as unknown as { key: string }).key] }))
@@ -257,7 +268,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered, calls, toasts, kept, looks, opened, auto, reads, guides }
+  return { filled, switched, registered, calls, toasts, logs, kept, looks, opened, auto, reads, guides }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
@@ -1038,4 +1049,73 @@ test('your own message you wait on someone for gets Nudge and Done on its hover 
   expect(await ui.find({ type: 'Button', key: 'msg-bar-nudge' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'msg-bar-stop' })).toBeTruthy()
   await ui.unmount()
+})
+
+// A toast is gone in a few seconds and a terminal keeps no list of them:
+// what was sent, or why it wasn't, stays in the transcript, as /house-classic
+// writes it.
+test('a send and a reaction from the pane leave a line in the transcript, in a terminal too', async ($, on) => {
+  const { logs, toasts } = await house($, on, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.input({ key: 'say', text: 'Pane timeline is in' })
+  expect(logs.at(-1)).toBe('Sent to #general: Pane timeline is in')
+  expect(toasts.at(-1)).toBe('Sent to #general')
+  await pressKeyed(ui, 'tl-194-done')
+  expect(logs.at(-1)).toBe('Marked ✓ done for Rushabh')
+  await ui.unmount()
+})
+
+test("a send the server refuses says the server's reason, in the toast and the transcript", async ($, on) => {
+  const { logs, toasts } = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { server: () => ({ text: 'Not sent: not connected to the relay (connection refused).', isError: true }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.input({ key: 'say', text: 'Pane timeline is in' })
+  expect(toasts.at(-1)).toBe("Couldn't send to #general: Not sent: not connected to the relay (connection refused).")
+  expect(logs.at(-1)).toBe("Couldn't send to #general: Not sent: not connected to the relay (connection refused).")
+  expect(logs.some(l => l.startsWith('Sent to'))).toBe(false)
+  await ui.unmount()
+})
+
+// A server from before "Not sent" answered "Queued … it will go out when the
+// connection is back", but only held it in memory: the pane, newer than it
+// during an update, says it isn't sent and promises nothing.
+test("an older server's Queued reads as not sent yet, with no promise that it goes later", async ($, on) => {
+  const queued = 'Queued but not delivered yet (relay not reachable). It will go out when the connection is back.'
+  const { logs, toasts } = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { server: () => ({ text: queued }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.input({ key: 'say', text: 'Pane timeline is in' })
+  for (const said of [toasts.at(-1)!, logs.at(-1)!]) {
+    expect(said).toContain("Your message to #general isn't sent yet")
+    expect(said).not.toMatch(/Sent to|Queued|reconnect|will go/)
+  }
+  await pressKeyed(ui, 'tl-194-done')
+  expect(toasts.at(-1)).toContain("Your reaction to Rushabh's message isn't sent yet")
+  expect(toasts.some(t => t.startsWith('Marked'))).toBe(false)
+  expect(logs.at(-1)).toContain("Your reaction to Rushabh's message isn't sent yet")
+  await ui.unmount()
+})
+
+// claude:// opens a chat in the desktop app alone: VS Code is graphic too,
+// but the link does nothing there.
+test("Your Claude's chat for an ask opens with a press in the desktop app only", async ($, on) => {
+  const acted = [{ kind: 'started', what: 'review', state: 'working', by: 'You', ago: '2m', chat: 'local_abc-123' }]
+  const moves = { ...MOVES, yours: [{ ...MOVES.yours[0]!, acted }, MOVES.yours[1]!] }
+  await house($, on, 'desktop', true, { ...STATUS, moves } as unknown as Status)
+  for (const surface of ['vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Your Claude · Review PR 37')
+    expect(await ui.find({ type: 'Button', key: 'mv-github_com_acme_app_37_Rushabh-chat' })).toBeFalsy()
+    await ui.unmount()
+  }
+})
+
+// A phone attached by Remote Control draws no pane: a terminal with one
+// still waits for /house, and the apps that dock it beside the chat open it.
+test('a terminal with a phone attached opens the pane only with /house', async ($, on) => {
+  const phone = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { surfaces: ['terminal', 'mobile'] })
+  expect(phone.auto).toEqual([])
+  expect(phone.opened).toEqual(['house-next'])
+})
+test('VS Code opens the pane by itself in a room', async ($, on) => {
+  const code = await house($, on, 'desktop', false, STATUS, {}, HISTORY, {}, { surfaces: ['vscode'] })
+  expect(code.auto).toEqual(['house-next'])
 })

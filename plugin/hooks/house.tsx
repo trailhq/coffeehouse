@@ -17,7 +17,7 @@ import type { CharacterLook, FaceStyle, Heard, HouseReply, Move, RoomView } from
 import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
-import { inviteMessages, inviteToPaste, openInBrowser, replyStart, roomActions } from './room'
+import { inviteMessages, inviteToPaste, notSentYet, openInBrowser, replyStart, roomActions } from './room'
 import { notePress } from './one-yes'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -357,14 +357,22 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target, b
   if (house) args.house = house
   const there = house ? ` in ${house}` : ''
   const who = `${r ? r.from : target.to ? target.to : room ? `#${room}` : 'the room'}${there}`
-  const failed = (why: string) => $.ui.toast(`Couldn't send to ${who}: ${why}`, { timeoutMs: 8000 })
+  // What happened is said in a toast, and in the transcript too: a toast is
+  // gone in seconds, and a terminal keeps no list of them.
+  const say = (line: string, toast = line, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(toast, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Couldn't send to ${who}: ${why}`)
   await update($, sending, () => true)
   try {
     const { said, isError } = await callServer($, 'send', args, `The user typed this message in the Coffeehouse pane${house ? `, showing their coffeehouse "${house}",` : ''} and pressed Send.`)
     if (isError) return void failed(oneLine(said) || 'the server refused it')
+    // Not sent: the words stay in the box.
+    const notYet = notSentYet(said, `Your ${r ? 'reply' : 'message'} to ${who}`)
+    if (notYet) return void say(notYet)
     if (r) await keepReplied($, v, r.seq, v?.kind === 'room' ? (v.members.find(m => m.me)?.name ?? v.me?.who ?? null) : null)
-    const queued = said.startsWith('Queued')
-    $.ui.toast(queued ? `Queued for ${who}: it goes when Coffeehouse reconnects` : `Sent to ${who}`, { timeoutMs: 4000 })
+    say(`Sent to ${who}: ${body}`, `Sent to ${who}`, 4000)
     // Only the box it went from is emptied.
     if (box === 'reply') await setReply($, '')
     else await setFoot($, '')
@@ -439,7 +447,12 @@ async function goBack($: EngineInterface): Promise<void> {
 
 // ✓ Done or 👀 On it: the press is the person's yes to that reaction.
 async function react($: EngineInterface, m: { seq: number; from: string; room?: string }, what: 'done' | 'seen'): Promise<void> {
-  const failed = (why: string) => $.ui.toast(`Couldn't react to ${m.from}'s message: ${why}`, { timeoutMs: 8000 })
+  // In the transcript too, as a send is.
+  const say = (line: string, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Couldn't react to ${m.from}'s message: ${why}`)
   try {
     const v = await read($, view)
     const room = m.room ?? (v?.kind === 'room' ? (v.room ?? undefined) : undefined)
@@ -452,7 +465,9 @@ async function react($: EngineInterface, m: { seq: number; from: string; room?: 
       () => notePress({ seq: m.seq, what, ...(room ? { room } : {}), ...(house ? { house } : {}) }),
     )
     if (isError) return void failed(oneLine(said) || 'the server refused it')
-    $.ui.toast(what === 'done' ? `Marked ✓ done for ${m.from}` : `Marked 👀 on it for ${m.from}`, { timeoutMs: 4000 })
+    const notYet = notSentYet(said, `Your reaction to ${m.from}'s message`)
+    if (notYet) return void say(notYet)
+    say(what === 'done' ? `Marked ✓ done for ${m.from}` : `Marked 👀 on it for ${m.from}`, 4000)
     // An item you replied to is drawn from `kept` once the server leaves it
     // out, so ✓ Done has to let that copy go too, or it stays in For you.
     if (what === 'done') await update($, kept, k => k.filter(x => x.move.seq !== m.seq || Boolean(room && x.move.room && x.move.room !== room)))
@@ -658,7 +673,9 @@ async function startHouse($: EngineInterface): Promise<void> {
   roomActions.house = () => openHouse($)
   await update($, viewing, () => null)
   await closeReply($)
-  const inApp = (await $.session.surfaces()).some(s => s !== 'terminal')
+  // A phone (Remote Control, 'mobile') draws no pane: a terminal with one
+  // attached is still a terminal here.
+  const inApp = (await $.session.surfaces()).some(s => s === 'desktop' || s === 'vscode')
   if (!inApp || (await $.store.get(CLOSED)) === true) return
   await poll($)
   if ((await read($, view))?.kind !== 'room') return
@@ -747,6 +764,8 @@ export const houseHooks: Hooks = on => {
       { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
       {
         graphic: e.surface !== 'terminal',
+        // Only the desktop app opens its chats from a claude:// link.
+        linkable: e.surface === 'desktop',
         nav: await read($, nav),
         view: withKept(v, await read($, kept), await read($, stopped), showing?.house ?? null),
         heard: msgs,

@@ -648,6 +648,59 @@ test('a reply Claude drafted waits on the card whole: Send sends it as shown, Ed
   }
 })
 
+// A server from before "Not sent" answered "Queued … it will go out when the
+// connection is back", and held it only in memory; a refusal now comes back
+// as an error with its reason. Neither reads as sent, nor promises a later send.
+test("Send on a suggested reply: an older server's Queued is not sent yet, and a refusal gives the server's reason", async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
+  const REACT = 'mcp__plugin_coffeehouse_coffeehouse__react'
+  const draft = 'Yes, today after lunch.'
+  const answers = [
+    { text: 'Queued but not delivered yet (relay not reachable). It will go out when the connection is back.', isError: false },
+    { text: 'Not sent: not connected to the relay (connection refused).', isError: true },
+    { text: 'Queued but not delivered yet (relay not reachable). It will go out when the connection is back.', isError: false },
+  ]
+  const toasts: string[] = []
+  const logs: string[] = []
+  on('process.run', () => ran(JSON.stringify({ ...STATUS, questions: [{ ...STATUS.questions[0]!, draft }] })))
+  ;(on as any)('tool.list', () => ({ value: [{ name: SEND }, { name: REACT }] }))
+  on('mcp.call', () => {
+    const a = answers.shift()!
+    return { value: { content: [{ type: 'text', text: a.text }], isError: a.isError } }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', (_, e) => {
+    logs.push(e.text)
+    return { value: undefined }
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', () => ({ value: { command: 'house' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'send-194' })
+  for (const said of [toasts.at(-1)!, logs.at(-1)!]) {
+    expect(said).toContain("Your reply to Rushabh isn't sent yet")
+    expect(said).not.toMatch(/Sent to|Queued|reconnect|goes out/)
+  }
+  await ui.press({ key: 'send-194' })
+  expect(toasts.at(-1)).toContain('Not sent: not connected to the relay (connection refused).')
+  expect(logs.some(l => l.startsWith('Sent to'))).toBe(false)
+  await ui.press({ key: 'done-194' })
+  expect(toasts.at(-1)).toContain("Your reaction to Rushabh's message isn't sent yet")
+  expect(toasts.some(t => /Queued|Marked/.test(t))).toBe(false)
+  await ui.unmount()
+})
+
 test('where the engine refuses a direct call to the server (before 2.1.335), Send goes as a tool call, with the press as consent', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
