@@ -1,0 +1,242 @@
+// The runner of a review (review-runs.mjs keeps the runs and the queue):
+// checks the commit out, starts the review's tmux session, watches it, and
+// posts or settles what it leaves. One runner per run, in a process of its
+// own (check-inbox review-run), apart from the session that took it.
+//
+// Only Node built-ins, as the hooks import it.
+
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { answersAsker } from "./people.mjs";
+import { reviewAsksOpen } from "./review.mjs";
+import { checkoutReview } from "./review-copy.mjs";
+import { headOfPr, postResult, postedAlready, readResult } from "./review-post.mjs";
+import { reviewArgv, reviewPrompt, userOnlyReviewSkill } from "./review-prompt.mjs";
+import { LIVE, STUCK_MS, changeRuns, failRun, newRun, outdateRun, previousFor, reviewKey, runFor, sessionHome, sessionIsRuns, settleRun, storeFor, updateRun } from "./review-runs.mjs";
+import { REVIEW_SESSION_ENV } from "./review-session.mjs";
+import { isAlive, settings } from "./store.mjs";
+import { TRUST_QUESTION, killSession, paneText, sessionAlive, sessionVar, startSession } from "./tmux.mjs";
+
+// How long a review waits when another home's review of the same pull request
+// holds the session name.
+const PUT_OFF_MS = 2 * 60 * 1000;
+
+// What a pull request's own files could use to run code on the reviewer's
+// computer, or steer the session, once Claude Code starts in its copy: its
+// settings (hooks, permissions), hooks, skills, commands, agents and MCP
+// servers. The pull request's own versions stay readable in the diff.
+const STEERING = [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".claude/skills", ".claude/commands", ".claude/agents", ".mcp.json"];
+
+// Removes those from a copy. A `.claude` that is a link goes as a link:
+// nothing it points at, which may be outside the copy, is touched. Files the
+// commit tracks are marked skip-worktree first, so the review's own git
+// status and diff don't show them as deleted.
+export function disarmCopy(dir) {
+  const claude = path.join(dir, ".claude");
+  let st = null;
+  try {
+    st = fs.lstatSync(claude);
+  } catch {}
+  const git = (args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 10_000 });
+  const tracked = git(["ls-files", "-z", "--", ...STEERING]);
+  const files = tracked.status === 0 ? tracked.stdout.split("\0").filter(Boolean) : [];
+  if (files.length) git(["update-index", "--skip-worktree", "--", ...files]);
+  if (st && !st.isDirectory()) fs.rmSync(claude, { force: true });
+  for (const p of STEERING) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
+}
+
+// The environment for a runner, without what ties it to the session that
+// started it: the review's tmux server, when the runner starts it, passes it
+// on, and the review must not look like that session's child. Every
+// Claude Code variable but where its settings are, the IDE's, tmux's, and
+// the project folder Coffeehouse was told.
+const ITS_OWN = /^(?:CLAUDE|ENABLE_IDE_INTEGRATION$|TMUX$|TMUX_PANE$|(?:COFFEEHOUSE|UNPAIR)_PROJECT_DIR$)/;
+export const runnerEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !ITS_OWN.test(k)));
+
+// The run for request `seq` of this room at `commit`, for a review done in
+// one of the person's own sessions where there is no tmux: that session
+// writes the result file, and finishRun posts it. By the run's state:
+// none, queued, or failed (given back to the sessions): made or taken up as
+// `running` in that session; live and taken by a tmux review (started, or
+// its runner alive), or already the session's: left as it is; live with
+// nobody on it: taken up; posted, drafted, held or outdated: left as it is
+// (the person decides, or a newer run has it). Returns the run as it then
+// is, or null when there is no such request.
+export function startRunFor(store, seq, commit, now = Date.now()) {
+  const room = store.room();
+  const m = room && reviewAsksOpen(store, now).find((x) => x.seq === seq);
+  if (!m?.review?.pr) return null;
+  const run = changeRuns(store.home, (all) => {
+    const key = reviewKey(m.review.pr, commit);
+    let r = all.find((x) => x.key === key);
+    const take = () => Object.assign(r, { state: "running", inSession: true, stateAt: now, startedAt: r.startedAt ?? now });
+    if (!r) all.push((r = { ...newRun(store, m, m.review.pr, commit, now, "running"), inSession: true, startedAt: now }));
+    else if (r.state === "queued" || r.state === "failed") take();
+    else if (LIVE.has(r.state) && !r.inSession && !r.launched && !(r.runner && isAlive(r.runner))) take();
+    return { ...r };
+  });
+  fs.mkdirSync(path.dirname(run.resultFile), { recursive: true, mode: 0o700 });
+  return run;
+}
+
+// The states finishRun posts from: a review going on, a draft the person
+// said to post, a held one they looked at. `posting` only when whoever was
+// posting it died.
+const FINISHABLE = new Set([...LIVE, "drafted", "held"]);
+
+// Takes the run's post for this caller, under the lock: null when it is
+// posted, or another caller that is alive is posting it.
+function beginPost(home, key, now) {
+  return changeRuns(home, (all) => {
+    const r = all.find((x) => x.key === key);
+    if (!r || r.state === "posted" || (r.state === "posting" && r.postingBy && isAlive(r.postingBy))) return null;
+    return { ...Object.assign(r, { state: "posting", postingBy: process.pid, stateAt: now }) };
+  });
+}
+
+const postedAs = (run, there) => ({ state: "posted", posted: { commit: run.commit, reviewId: there.reviewId ?? null, url: there.url } });
+
+// Posts a run's finished review (its result file), once, as a comment, where
+// the person answers its asker without them; else keeps it as a draft for
+// them. In order: the result is read; the pull request's head is checked, and
+// a review of a commit it has moved past isn't posted (the new head is queued
+// instead), but one whose head can't be read is (the marker names the
+// commit); GitHub is asked whether this review is already there (from a
+// retry, or another computer of the person's); the post is taken, so only
+// one caller makes it; then it is posted, unless it may hold a key. `gh`
+// runs the GitHub CLI (for tests). A run in no state to post is returned
+// as it is.
+export async function finishRun(home, key, { gh, now = Date.now } = {}) {
+  const run = runFor(home, key);
+  if (!run || !FINISHABLE.has(run.state) || (run.state === "posting" && run.postingBy && isAlive(run.postingBy))) return run;
+  const read = readResult(run.resultFile);
+  if (!read.ok) return failRun(home, key, read.why, now());
+  const { result } = read;
+  if (result.commit !== run.commit.toLowerCase()) return failRun(home, key, `the review is of commit ${result.commit.slice(0, 7)}, not ${run.commit.slice(0, 7)}`, now());
+  const store = storeFor(home, run);
+  const asked = store.messages().find((m) => m.seq === run.seq) ?? { from: run.asker };
+  if (!answersAsker(settings(home), store, asked)) return settleRun(home, key, { state: "drafted", draft: run.resultFile }, now());
+  const head = await headOfPr(run.pr, gh);
+  if (typeof head.commit === "string" && head.commit && head.commit.toLowerCase() !== run.commit.toLowerCase()) return outdateRun(home, key, head.commit.toLowerCase(), now());
+  const there = await postedAlready({ pr: run.pr, commit: run.commit, key }, gh);
+  if (there?.why) return failRun(home, key, there.why, now());
+  if (there?.url) return settleRun(home, key, postedAs(run, there), now());
+  if (!beginPost(home, key, now())) return runFor(home, key);
+  const sent = await postResult({ pr: run.pr, commit: run.commit, key, result }, gh);
+  if (sent.posted) return settleRun(home, key, postedAs(run, sent), now());
+  if (sent.held) return settleRun(home, key, { state: "held", why: String(sent.why) }, now());
+  return failRun(home, key, sent.why, now());
+}
+
+// A session that ended with no result: if GitHub has this review anyway (it
+// was posted, and the record of it lost), that is the result; else the
+// request goes back to the person's sessions.
+async function endedEmpty(home, key, { gh, now }) {
+  const run = runFor(home, key);
+  const there = await postedAlready({ pr: run.pr, commit: run.commit, key }, gh);
+  if (there?.url) return settleRun(home, key, postedAs(run, there), now());
+  return failRun(home, key, "the review session ended without writing a review", now());
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const defaultConfigDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+
+// Runs the review `key` to its end. One runner per run: a run whose runner
+// is alive is left to it. A run whose session was started already (by a
+// runner that died) is watched, never started again.
+export async function runReview(home, key, { claude, tmux, gh, now = Date.now, pollMs = 3000, checkout = checkoutReview, roots, configDir = defaultConfigDir() } = {}) {
+  const taken = changeRuns(home, (all) => {
+    const r = all.find((x) => x.key === key);
+    if (!r || !LIVE.has(r.state) || r.inSession || (r.runner && r.runner !== process.pid && isAlive(r.runner))) return { mine: false, run: r ? { ...r } : null };
+    return { mine: true, run: { ...Object.assign(r, { runner: process.pid }) } };
+  });
+  if (!taken.mine) return taken.run;
+  if (!taken.run.launched) {
+    const started = await launch(home, taken.run, { claude, tmux, checkout, roots, configDir, now });
+    if (started === "later") return runFor(home, key);
+    if (started !== true) return failRun(home, key, started, now());
+  }
+  return watch(home, key, { tmux, now, pollMs, deps: { gh, now } });
+}
+
+// Whose the session by this run's name is, if there is one: "mine" (this
+// run's id), "left" (one of this home's runs that is over, such as a draft
+// left open), "other" (another home's), or null when there is none.
+function holder(all, run, tmux) {
+  if (!sessionAlive(run.session, tmux)) return null;
+  const id = sessionVar(run.session, REVIEW_SESSION_ENV, tmux);
+  if (id && id === run.sessionId) return "mine";
+  return all.some((r) => r.key !== run.key && r.session === run.session && r.sessionId === id && !LIVE.has(r.state) && r.state !== "queued") ? "left" : "other";
+}
+
+// Put off: back in the queue for a while, the runner let go.
+const putOff = (r, now) => Object.assign(r, { state: "queued", runner: null, notBefore: now + PUT_OFF_MS, stateAt: now });
+
+// Checks the copy out, makes it safe to start in, and starts the session.
+// True, "later" (another home's review of the pull request holds the name),
+// or why it couldn't.
+async function launch(home, run, { claude, tmux, checkout, roots, configDir, now }) {
+  try {
+    // Before the work of a checkout: a name held by another home's review.
+    if (changeRuns(home, (all) => (holder(all, run, tmux) === "other" ? putOff(all.find((r) => r.key === run.key), now()) : null))) return "later";
+    const store = storeFor(home, run);
+    const { dir } = await checkout(store, { pr: run.pr, commit: run.commit }, roots ? { roots } : {});
+    disarmCopy(dir);
+    fs.mkdirSync(path.dirname(run.resultFile), { recursive: true, mode: 0o700 });
+    fs.rmSync(run.resultFile, { force: true });
+    const ownHome = sessionHome(home, run);
+    fs.rmSync(ownHome, { recursive: true, force: true });
+    fs.mkdirSync(ownHome, { recursive: true, mode: 0o700 });
+    const s = settings(home);
+    const override = typeof s.reviewSkill === "string" && s.reviewSkill.trim() ? s.reviewSkill : null;
+    const typed = override ? null : userOnlyReviewSkill({ configDir, projectDir: run.dir });
+    const request = store.messages().find((m) => m.seq === run.seq)?.body ?? "";
+    const prompt = reviewPrompt({ pr: run.pr, commit: run.commit, request, resultFile: run.resultFile, previous: previousFor(home, run), override, typed });
+    const session = { name: run.session, cwd: dir, argv: reviewArgv({ claude, prompt }), env: { [REVIEW_SESSION_ENV]: run.sessionId, COFFEEHOUSE_HOME: ownHome } };
+    // Under the lock, so clean-up never closes a session between the look
+    // at whose it is and what is done about it.
+    return changeRuns(home, (all) => {
+      const r = all.find((x) => x.key === run.key);
+      if (!r || !LIVE.has(r.state) || r.runner !== process.pid) return "the review was settled elsewhere";
+      const whose = holder(all, r, tmux);
+      if (whose === "other") return (putOff(r, now()), "later");
+      if (whose === "left") killSession(r.session, tmux);
+      if (whose !== "mine") {
+        const said = startSession(session, tmux);
+        // Lost a race with another home for the name.
+        if (said === "exists") return (putOff(r, now()), "later");
+        if (said !== "started") return `its tmux session couldn't be started: ${said.error}`;
+      }
+      Object.assign(r, { launched: true, copy: dir });
+      return true;
+    });
+  } catch (err) {
+    return err?.message ?? String(err);
+  }
+}
+
+// Watches the session until it writes its result or ends. Only this run's
+// session counts (sessionIsRuns): another by the same name is not it.
+async function watch(home, key, { tmux, now, pollMs, deps }) {
+  for (;;) {
+    const run = runFor(home, key);
+    // Settled meanwhile, as by a review posted from a session of the person's.
+    if (!run || !LIVE.has(run.state)) return run;
+    const ready = () => readResult(run.resultFile).ok;
+    const alive = sessionIsRuns(run.session, run, tmux);
+    if (ready()) {
+      const done = await finishRun(home, key, deps);
+      if (done?.state !== "drafted" && sessionIsRuns(run.session, run, tmux)) killSession(run.session, tmux);
+      return done;
+    }
+    if (!alive) return endedEmpty(home, key, deps);
+    const t = now();
+    const asking = TRUST_QUESTION.test(paneText(run.session, tmux));
+    if (asking && run.state !== "needs-trust") updateRun(home, key, { state: "needs-trust", stateAt: t, trustAt: run.trustAt ?? t });
+    else if (!asking && run.state === "needs-trust") updateRun(home, key, { state: t - run.startedAt > STUCK_MS ? "stuck" : "running", stateAt: t });
+    else if (run.state === "running" && t - (run.startedAt ?? t) > STUCK_MS) updateRun(home, key, { state: "stuck", stateAt: t });
+    await sleep(pollMs);
+  }
+}

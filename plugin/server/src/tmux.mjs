@@ -70,3 +70,12 @@ export function listSessions(runner = defaultRunner) {
   const r = run(runner, [...SOCKET, "ls", "-F", "#S"]);
   return r.code === 0 ? r.stdout.split("\n").map((s) => s.trim()).filter(Boolean) : [];
 }
+
+// A variable a session was started with (startSession's `env`), or null: how
+// Coffeehouse tells its own review session from another of the same name.
+export function sessionVar(name, variable, runner = defaultRunner) {
+  const r = run(runner, [...SOCKET, "show-environment", "-t", `=${name}`, variable]);
+  if (r.code !== 0) return null;
+  const line = r.stdout.split("\n").find((l) => l.startsWith(`${variable}=`));
+  return line === undefined ? null : line.slice(variable.length + 1);
+}

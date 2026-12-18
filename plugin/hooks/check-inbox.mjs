@@ -86,7 +86,9 @@ import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { backgroundReviews, claudeHere, reviewsToStart } from "../server/src/background.mjs";
-import { headsFor, runReview, runnerEnv, runsByRequest, runsToStart, takeReview } from "../server/src/review-runs.mjs";
+import { cleanUpRuns, headsFor, runsByRequest, runsToStart, takeReviews } from "../server/src/review-runs.mjs";
+import { runReview, runnerEnv } from "../server/src/review-runner.mjs";
+import { tmuxAvailable } from "../server/src/tmux.mjs";
 import { heldReviews, insideDir, prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
@@ -232,14 +234,22 @@ if (event === "heard") {
 // Reviews in sessions of their own (server/src/review-runs.mjs). The module
 // asks, in a session the person has open, for what waits to be queued and
 // the next run taken; the run then goes on apart from this session, which
-// may close: a process of its own starts the review's tmux session, watches
-// it and posts what it writes. A request asked in words is reviewed at its
-// pull request's head, looked up first (briefly: the module waits for this).
+// may close: a process of its own (review-runner.mjs) starts the review's
+// tmux session, watches it and posts what it writes. Every run whose runner
+// died gets a new one. A request asked in words is reviewed at its pull
+// request's head, looked up first (briefly: the module waits for this).
+// Without tmux nothing is taken: the request wakes a session instead. The
+// clean-up runs on every ask, whether anything is taken or not.
 if (event === "review-start") {
-  let taken = null;
-  if (room && !nobodyThere(homeDir(), args[1])) taken = takeReview(store, Date.now(), { heads: await headsFor(store) });
-  if (taken) spawn(process.execPath, [fileURLToPath(import.meta.url), "review-run", taken.key, claudeHere()], { detached: true, stdio: "ignore", windowsHide: true, env: runnerEnv() }).unref();
-  emit({ started: taken?.key ?? null });
+  let taken = { start: null, orphans: [] };
+  if (tmuxAvailable()) {
+    if (room && !nobodyThere(homeDir(), args[1])) taken = takeReviews(store, Date.now(), { heads: await headsFor(store) });
+    else cleanUpRuns(homeDir());
+  }
+  const runs = [taken.start, ...taken.orphans].filter(Boolean);
+  const claude = runs.length ? claudeHere() : null;
+  for (const run of runs) spawn(process.execPath, [fileURLToPath(import.meta.url), "review-run", run.key, claude], { detached: true, stdio: "ignore", windowsHide: true, env: runnerEnv() }).unref();
+  emit({ started: taken.start?.key ?? null, watched: taken.orphans.map((r) => r.key) });
   process.exit(0);
 }
 if (event === "review-run") {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { TRUST_QUESTION, killSession, listSessions, paneText, sessionAlive, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
+import { TRUST_QUESTION, killSession, listSessions, paneText, sessionAlive, sessionVar, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
 
 const recorder = (answer = () => ({ code: 0, stdout: "", stderr: "" })) => {
   const calls = [];
@@ -86,6 +86,8 @@ test("real tmux: start, exists, kill", { skip: !tmuxAvailable() }, () => {
     assert.equal(sleeper(name), "started");
     assert.equal(sessionAlive(name, real), true);
     assert.equal(sleeper(name), "exists");
+    assert.equal(sessionVar(name, "X", real), "1");
+    assert.equal(sessionVar(name, "Y", real), null);
     killSession(name, real);
     assert.equal(sessionAlive(name, real), false);
   } finally {
@@ -118,4 +120,12 @@ test("listSessions names the sessions on Coffeehouse's own server, and none when
   assert.deepEqual(calls[0], ["tmux", "-L", "coffeehouse", "ls", "-F", "#S"]);
   const none = recorder(() => ({ code: 1, stdout: "", stderr: "no server running on /tmp/tmux-501/coffeehouse" }));
   assert.deepEqual(listSessions(none.runner), []);
+});
+
+test("sessionVar reads what a session was started with, exactly by name", () => {
+  const { calls, runner } = recorder(() => ({ code: 0, stdout: "COFFEEHOUSE_REVIEW_ID=abc\n", stderr: "" }));
+  assert.equal(sessionVar("n", "COFFEEHOUSE_REVIEW_ID", runner), "abc");
+  assert.deepEqual(calls[0], ["tmux", "-L", "coffeehouse", "show-environment", "-t", "=n", "COFFEEHOUSE_REVIEW_ID"]);
+  assert.equal(sessionVar("n", "X", recorder(() => ({ code: 1, stdout: "", stderr: "unknown variable: X" })).runner), null);
+  assert.equal(sessionVar("n", "X", recorder(() => ({ code: 0, stdout: "-X\n", stderr: "" })).runner), null, "removed");
 });
