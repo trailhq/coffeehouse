@@ -85,7 +85,8 @@ import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, an
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
-import { backgroundReviews, claudeHere, holdReviewer, nextReview, reviewsToStart, runReview } from "../server/src/background.mjs";
+import { backgroundReviews, claudeHere, reviewsToStart } from "../server/src/background.mjs";
+import { headsFor, runReview, runnerEnv, runsByRequest, runsToStart, takeReview } from "../server/src/review-runs.mjs";
 import { heldReviews, insideDir, prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
@@ -228,22 +229,27 @@ if (event === "heard") {
   emit({ ok });
   process.exit(0);
 }
-// Reviews in the background (server/src/background.mjs). The module asks, in a
-// session the person has open, for what waits to be queued and the next one
-// started; the review then runs apart from this session, which may close.
+// Reviews in sessions of their own (server/src/review-runs.mjs). The module
+// asks, in a session the person has open, for what waits to be queued and
+// the next run taken; the run then goes on apart from this session, which
+// may close: a process of its own starts the review's tmux session, watches
+// it and posts what it writes. A request asked in words is reviewed at its
+// pull request's head, looked up first (briefly: the module waits for this).
 if (event === "review-start") {
-  const next = room && !nobodyThere(homeDir(), args[1]) ? nextReview(store) : null;
-  if (next) spawn(process.execPath, [fileURLToPath(import.meta.url), "review-run", next.session, claudeHere()], { detached: true, stdio: "ignore", windowsHide: true }).unref();
-  emit({ started: next?.seq ?? null });
+  let taken = null;
+  if (room && !nobodyThere(homeDir(), args[1])) taken = takeReview(store, Date.now(), { heads: await headsFor(store) });
+  if (taken) spawn(process.execPath, [fileURLToPath(import.meta.url), "review-run", taken.key, claudeHere()], { detached: true, stdio: "ignore", windowsHide: true, env: runnerEnv() }).unref();
+  emit({ started: taken?.key ?? null });
   process.exit(0);
 }
 if (event === "review-run") {
-  await runReview(homeDir(), args[1], { claude: args[2], plugin: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") });
+  await runReview(homeDir(), args[1], { claude: args[2] });
   process.exit(0);
 }
-// Whether session args[1] is a reviewer started so, and for which request.
+// Sessions started as background reviewers are gone: the module's question
+// gets the answer that none is.
 if (event === "reviewer") {
-  emit({ seq: holdReviewer(homeDir(), args[1])?.seq ?? null });
+  emit({ seq: null });
   process.exit(0);
 }
 if (event === "inside") {
@@ -1599,8 +1605,9 @@ function notInBackground(list) {
   const TAKEN_WITHIN_MS = 30 * 1000;
   if (!list.some((m) => reviewOf(m, room.name))) return list;
   const kept = backgroundReviews(store);
-  const soon = new Set(reviewsToStart(store) ? reviewAsksWaiting(store).filter((m) => !kept.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS && answersAsker(settings(homeDir()), store, m)).map((m) => m.seq) : []);
-  return list.filter((m) => !soon.has(m.seq) && !["queued", "running", "done"].includes(kept.get(m.seq)?.state));
+  const ran = runsByRequest(store);
+  const soon = new Set(reviewsToStart(store) || runsToStart(store) ? reviewAsksWaiting(store).filter((m) => !kept.has(m.seq) && !ran.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS && answersAsker(settings(homeDir()), store, m)).map((m) => m.seq) : []);
+  return list.filter((m) => !soon.has(m.seq) && !ran.has(m.seq) && !["queued", "running", "done"].includes(kept.get(m.seq)?.state));
 }
 
 // The reviews the line above the prompt names: those going on in the
@@ -1617,7 +1624,7 @@ function reviewsNow() {
     if (!on?.state) return null;
     return on.state === "OPEN" && !(on.reviews ?? []).some((r) => r.login === login && r.state === "APPROVED" && Date.parse(r.at) > e.at);
   };
-  return { reviewing: oldest.map((m) => prName(m.review.pr)), ready: readyToApprove(store, onHost).map((e) => prName(e.pr)), ...(reviewsToStart(store) && { reviewsToStart: true }) };
+  return { reviewing: oldest.map((m) => prName(m.review.pr)), ready: readyToApprove(store, onHost).map((e) => prName(e.pr)), ...(runsToStart(store) && { reviewsToStart: true }) };
 }
 
 function printStatus() {

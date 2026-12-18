@@ -63,3 +63,10 @@ export function paneText(name, runner = defaultRunner) {
 export function killSession(name, runner = defaultRunner) {
   run(runner, [...SOCKET, "kill-session", "-t", `=${name}`]);
 }
+
+// The names of the sessions on Coffeehouse's own server; none when it isn't
+// running.
+export function listSessions(runner = defaultRunner) {
+  const r = run(runner, [...SOCKET, "ls", "-F", "#S"]);
+  return r.code === 0 ? r.stdout.split("\n").map((s) => s.trim()).filter(Boolean) : [];
+}

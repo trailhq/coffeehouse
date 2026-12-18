@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { TRUST_QUESTION, killSession, paneText, sessionAlive, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
+import { TRUST_QUESTION, killSession, listSessions, paneText, sessionAlive, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
 
 const recorder = (answer = () => ({ code: 0, stdout: "", stderr: "" })) => {
   const calls = [];
@@ -110,4 +110,12 @@ test("real tmux: a name is never taken for another that starts with it", { skip:
   } finally {
     spawnSync("tmux", ["-L", socket, "kill-server"]);
   }
+});
+
+test("listSessions names the sessions on Coffeehouse's own server, and none when it isn't running", () => {
+  const { calls, runner } = recorder(() => ({ code: 0, stdout: "coffeehouse-review-acme-app-1\nwork\n\n", stderr: "" }));
+  assert.deepEqual(listSessions(runner), ["coffeehouse-review-acme-app-1", "work"]);
+  assert.deepEqual(calls[0], ["tmux", "-L", "coffeehouse", "ls", "-F", "#S"]);
+  const none = recorder(() => ({ code: 1, stdout: "", stderr: "no server running on /tmp/tmux-501/coffeehouse" }));
+  assert.deepEqual(listSessions(none.runner), []);
 });

@@ -193,14 +193,14 @@ test("only the session Coffeehouse started is a reviewer, and its server refuses
   request(store, 1);
   const run = nextReview(store);
   assert.match(run.session, /^[0-9a-f-]{36}$/);
-  assert.equal(hook({ home, folder }, "reviewer", "another-session").seq, null);
+  assert.equal(holdReviewer(home, "another-session"), null);
   const s = await startServer({ home, cwd: folder, env: { COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: folder, COFFEEHOUSE_REVIEWER: run.session } });
   try {
     const before = await s.call("history", {});
     assert.equal(before.isError, true);
     assert.match(before.text, /isn't running, so nothing can be done here/);
     assert.equal(reviewerHeld(home, run.session), false);
-    assert.equal(hook({ home, folder }, "reviewer", run.session).seq, 1);
+    assert.equal(holdReviewer(home, run.session).seq, 1);
     assert.equal((await s.call("history", {})).isError, false);
   } finally {
     await s.client.close();
