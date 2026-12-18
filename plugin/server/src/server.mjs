@@ -6,6 +6,16 @@
 
 // First, so a Node too old to run the rest says so and stops.
 import "./node-version.mjs";
+import { inReviewSession } from "./review-session.mjs";
+import { serveReviewSession } from "./review-server.mjs";
+
+// A review session's server does nothing (see review-session.mjs): it is
+// served here, before the store or any connection is opened, and the rest of
+// this file never runs.
+if (inReviewSession()) {
+  await serveReviewSession("0.0.0");
+  await new Promise(() => {});
+}
 import { startFailure } from "./start-failure.mjs";
 import { roomsSentence } from "./rooms-line.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";

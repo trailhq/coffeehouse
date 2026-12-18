@@ -73,6 +73,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
+import { inReviewSession } from "../server/src/review-session.mjs";
 import { badgeOf, plainLook } from "../server/src/badge.mjs";
 import { queueGuideEvent } from "../server/src/guide-events.mjs";
 import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
@@ -165,6 +166,13 @@ let emitted = false;
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
 let otherHousesRead = null;
 const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context"].includes(event);
+// A review session (server/src/review-session.mjs) is not in a coffeehouse:
+// nothing is joined, offered or told, before any store is opened. Only the
+// module's events expect an answer, and it is the empty one.
+if (inReviewSession()) {
+  if (fromMod) process.stdout.write("{}\n");
+  process.exit(0);
+}
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever

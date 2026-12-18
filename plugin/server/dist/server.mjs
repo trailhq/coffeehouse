@@ -11019,40 +11019,12 @@ if (refused) {
   process.exit(1);
 }
 
-// src/start-failure.mjs
-function startFailure(err, relayUrl, builtIn) {
-  const why = String(err?.message ?? err);
-  const cause = String(err?.cause?.code ?? err?.cause?.message ?? "");
-  const NET = /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_|network error|timed? ?out/i;
-  const unreachable = err?.name === "AbortError" || err?.name === "TimeoutError" || NET.test(why) || err?.name === "TypeError" && NET.test(cause);
-  if (!unreachable) return `Nothing was started: ${why}`;
-  let host = "";
-  try {
-    if (new URL(relayUrl).origin !== new URL(builtIn).origin) host = ` (${new URL(relayUrl).host})`;
-  } catch {
-  }
-  return `Coffeehouse couldn't reach its server${host}, so nothing was started. Check your connection and try again.`;
+// src/review-session.mjs
+var REVIEW_SESSION_ENV = "COFFEEHOUSE_REVIEW_SESSION";
+function inReviewSession(env = process.env) {
+  return typeof env[REVIEW_SESSION_ENV] === "string" && env[REVIEW_SESSION_ENV] !== "";
 }
-
-// src/rooms-line.mjs
-var MAIN_ROOM = "main";
-var ROOMS_LISTED = 15;
-function roomsSentence({ list, here: here2, news }, max = ROOMS_LISTED) {
-  const all = [{ name: MAIN_ROOM, id: null, joined: true, members: [], lastTs: 0 }, ...list].map((r) => ({ ...r, here: r.id === here2, unread: r.joined ? news.get(r.name) ?? 0 : 0 }));
-  const rank = (r) => r.here ? 0 : r.unread ? 1 : r.joined ? 2 : 3;
-  all.sort((a, b) => rank(a) - rank(b) || (b.lastTs ?? 0) - (a.lastTs ?? 0) || Number(b.name === MAIN_ROOM) - Number(a.name === MAIN_ROOM) || a.name.localeCompare(b.name));
-  const shown = all.slice(0, max);
-  const mine = shown.filter((r) => r.joined);
-  const open2 = shown.filter((r) => !r.joined);
-  const kind = (r) => r.visibility === "private" ? r.keyed === false ? " (private, no key on this device yet)" : " (private)" : "";
-  const tag = (r) => `${r.name}${kind(r)}${r.here ? " (you're here)" : r.unread ? ` (${r.unread} new)` : ""}`;
-  const people = (r) => `${r.name} (${(r.members ?? []).length} ${(r.members ?? []).length === 1 ? "person" : "people"})`;
-  return [
-    mine.length ? `Rooms you're in: ${mine.map(tag).join(", ")}.` : null,
-    open2.length ? `Rooms you can join: ${open2.map(people).join(", ")}.` : null,
-    all.length > shown.length ? `And ${all.length - shown.length} more: /room <name> to join any.` : null
-  ].filter(Boolean).join(" ");
-}
+var REVIEW_SESSION_TEXT = "This is a Coffeehouse review session: Coffeehouse does nothing here.";
 
 // node_modules/zod/v3/helpers/util.js
 var util;
@@ -39418,6 +39390,157 @@ var Server = class extends Protocol {
   }
 };
 
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
+import process2 from "node:process";
+
+// node_modules/@modelcontextprotocol/sdk/dist/esm/shared/stdio.js
+var STDIO_DEFAULT_MAX_BUFFER_SIZE = 10 * 1024 * 1024;
+var ReadBuffer = class {
+  constructor(options) {
+    this._maxBufferSize = options?.maxBufferSize ?? STDIO_DEFAULT_MAX_BUFFER_SIZE;
+  }
+  append(chunk) {
+    const newSize = (this._buffer?.length ?? 0) + chunk.length;
+    if (newSize > this._maxBufferSize) {
+      this.clear();
+      throw new Error(`ReadBuffer exceeded maximum size of ${this._maxBufferSize} bytes`);
+    }
+    this._buffer = this._buffer ? Buffer.concat([this._buffer, chunk]) : chunk;
+  }
+  readMessage() {
+    if (!this._buffer) {
+      return null;
+    }
+    const index = this._buffer.indexOf("\n");
+    if (index === -1) {
+      return null;
+    }
+    const line = this._buffer.toString("utf8", 0, index).replace(/\r$/, "");
+    this._buffer = this._buffer.subarray(index + 1);
+    return deserializeMessage(line);
+  }
+  clear() {
+    this._buffer = void 0;
+  }
+};
+function deserializeMessage(line) {
+  return JSONRPCMessageSchema.parse(JSON.parse(line));
+}
+function serializeMessage(message) {
+  return JSON.stringify(message) + "\n";
+}
+
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
+var StdioServerTransport = class {
+  constructor(_stdin = process2.stdin, _stdout = process2.stdout, options) {
+    this._stdin = _stdin;
+    this._stdout = _stdout;
+    this._started = false;
+    this._ondata = (chunk) => {
+      try {
+        this._readBuffer.append(chunk);
+        this.processReadBuffer();
+      } catch (error62) {
+        this.onerror?.(error62);
+        this.close().catch(() => {
+        });
+      }
+    };
+    this._onerror = (error62) => {
+      this.onerror?.(error62);
+    };
+    this._readBuffer = new ReadBuffer({ maxBufferSize: options?.maxBufferSize });
+  }
+  /**
+   * Starts listening for messages on stdin.
+   */
+  async start() {
+    if (this._started) {
+      throw new Error("StdioServerTransport already started! If using Server class, note that connect() calls start() automatically.");
+    }
+    this._started = true;
+    this._stdin.on("data", this._ondata);
+    this._stdin.on("error", this._onerror);
+  }
+  processReadBuffer() {
+    while (true) {
+      try {
+        const message = this._readBuffer.readMessage();
+        if (message === null) {
+          break;
+        }
+        this.onmessage?.(message);
+      } catch (error62) {
+        this.onerror?.(error62);
+      }
+    }
+  }
+  async close() {
+    this._stdin.off("data", this._ondata);
+    this._stdin.off("error", this._onerror);
+    const remainingDataListeners = this._stdin.listenerCount("data");
+    if (remainingDataListeners === 0) {
+      this._stdin.pause();
+    }
+    this._readBuffer.clear();
+    this.onclose?.();
+  }
+  send(message) {
+    return new Promise((resolve) => {
+      const json2 = serializeMessage(message);
+      if (this._stdout.write(json2)) {
+        resolve();
+      } else {
+        this._stdout.once("drain", resolve);
+      }
+    });
+  }
+};
+
+// src/review-server.mjs
+async function serveReviewSession(version2) {
+  const server2 = new Server({ name: "coffeehouse", version: version2 }, { capabilities: { tools: {} } });
+  server2.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+  server2.setRequestHandler(CallToolRequestSchema, async () => ({ content: [{ type: "text", text: REVIEW_SESSION_TEXT }], isError: true }));
+  process.stdin.on("end", () => process.exit(0));
+  await server2.connect(new StdioServerTransport());
+}
+
+// src/start-failure.mjs
+function startFailure(err, relayUrl, builtIn) {
+  const why = String(err?.message ?? err);
+  const cause = String(err?.cause?.code ?? err?.cause?.message ?? "");
+  const NET = /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_|network error|timed? ?out/i;
+  const unreachable = err?.name === "AbortError" || err?.name === "TimeoutError" || NET.test(why) || err?.name === "TypeError" && NET.test(cause);
+  if (!unreachable) return `Nothing was started: ${why}`;
+  let host = "";
+  try {
+    if (new URL(relayUrl).origin !== new URL(builtIn).origin) host = ` (${new URL(relayUrl).host})`;
+  } catch {
+  }
+  return `Coffeehouse couldn't reach its server${host}, so nothing was started. Check your connection and try again.`;
+}
+
+// src/rooms-line.mjs
+var MAIN_ROOM = "main";
+var ROOMS_LISTED = 15;
+function roomsSentence({ list, here: here2, news }, max = ROOMS_LISTED) {
+  const all = [{ name: MAIN_ROOM, id: null, joined: true, members: [], lastTs: 0 }, ...list].map((r) => ({ ...r, here: r.id === here2, unread: r.joined ? news.get(r.name) ?? 0 : 0 }));
+  const rank = (r) => r.here ? 0 : r.unread ? 1 : r.joined ? 2 : 3;
+  all.sort((a, b) => rank(a) - rank(b) || (b.lastTs ?? 0) - (a.lastTs ?? 0) || Number(b.name === MAIN_ROOM) - Number(a.name === MAIN_ROOM) || a.name.localeCompare(b.name));
+  const shown = all.slice(0, max);
+  const mine = shown.filter((r) => r.joined);
+  const open2 = shown.filter((r) => !r.joined);
+  const kind = (r) => r.visibility === "private" ? r.keyed === false ? " (private, no key on this device yet)" : " (private)" : "";
+  const tag = (r) => `${r.name}${kind(r)}${r.here ? " (you're here)" : r.unread ? ` (${r.unread} new)` : ""}`;
+  const people = (r) => `${r.name} (${(r.members ?? []).length} ${(r.members ?? []).length === 1 ? "person" : "people"})`;
+  return [
+    mine.length ? `Rooms you're in: ${mine.map(tag).join(", ")}.` : null,
+    open2.length ? `Rooms you can join: ${open2.map(people).join(", ")}.` : null,
+    all.length > shown.length ? `And ${all.length - shown.length} more: /room <name> to join any.` : null
+  ].filter(Boolean).join(" ");
+}
+
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/completable.js
 var COMPLETABLE_SYMBOL = /* @__PURE__ */ Symbol.for("mcp.completable");
 function isCompletable(schema) {
@@ -40343,113 +40466,6 @@ var EMPTY_COMPLETION_RESULT = {
   completion: {
     values: [],
     hasMore: false
-  }
-};
-
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
-import process2 from "node:process";
-
-// node_modules/@modelcontextprotocol/sdk/dist/esm/shared/stdio.js
-var STDIO_DEFAULT_MAX_BUFFER_SIZE = 10 * 1024 * 1024;
-var ReadBuffer = class {
-  constructor(options) {
-    this._maxBufferSize = options?.maxBufferSize ?? STDIO_DEFAULT_MAX_BUFFER_SIZE;
-  }
-  append(chunk) {
-    const newSize = (this._buffer?.length ?? 0) + chunk.length;
-    if (newSize > this._maxBufferSize) {
-      this.clear();
-      throw new Error(`ReadBuffer exceeded maximum size of ${this._maxBufferSize} bytes`);
-    }
-    this._buffer = this._buffer ? Buffer.concat([this._buffer, chunk]) : chunk;
-  }
-  readMessage() {
-    if (!this._buffer) {
-      return null;
-    }
-    const index = this._buffer.indexOf("\n");
-    if (index === -1) {
-      return null;
-    }
-    const line = this._buffer.toString("utf8", 0, index).replace(/\r$/, "");
-    this._buffer = this._buffer.subarray(index + 1);
-    return deserializeMessage(line);
-  }
-  clear() {
-    this._buffer = void 0;
-  }
-};
-function deserializeMessage(line) {
-  return JSONRPCMessageSchema.parse(JSON.parse(line));
-}
-function serializeMessage(message) {
-  return JSON.stringify(message) + "\n";
-}
-
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
-var StdioServerTransport = class {
-  constructor(_stdin = process2.stdin, _stdout = process2.stdout, options) {
-    this._stdin = _stdin;
-    this._stdout = _stdout;
-    this._started = false;
-    this._ondata = (chunk) => {
-      try {
-        this._readBuffer.append(chunk);
-        this.processReadBuffer();
-      } catch (error62) {
-        this.onerror?.(error62);
-        this.close().catch(() => {
-        });
-      }
-    };
-    this._onerror = (error62) => {
-      this.onerror?.(error62);
-    };
-    this._readBuffer = new ReadBuffer({ maxBufferSize: options?.maxBufferSize });
-  }
-  /**
-   * Starts listening for messages on stdin.
-   */
-  async start() {
-    if (this._started) {
-      throw new Error("StdioServerTransport already started! If using Server class, note that connect() calls start() automatically.");
-    }
-    this._started = true;
-    this._stdin.on("data", this._ondata);
-    this._stdin.on("error", this._onerror);
-  }
-  processReadBuffer() {
-    while (true) {
-      try {
-        const message = this._readBuffer.readMessage();
-        if (message === null) {
-          break;
-        }
-        this.onmessage?.(message);
-      } catch (error62) {
-        this.onerror?.(error62);
-      }
-    }
-  }
-  async close() {
-    this._stdin.off("data", this._ondata);
-    this._stdin.off("error", this._onerror);
-    const remainingDataListeners = this._stdin.listenerCount("data");
-    if (remainingDataListeners === 0) {
-      this._stdin.pause();
-    }
-    this._readBuffer.clear();
-    this.onclose?.();
-  }
-  send(message) {
-    return new Promise((resolve) => {
-      const json2 = serializeMessage(message);
-      if (this._stdout.write(json2)) {
-        resolve();
-      } else {
-        this._stdout.once("drain", resolve);
-      }
-    });
   }
 };
 
@@ -45859,6 +45875,11 @@ ${offerList(offers)}
 }
 
 // src/server.mjs
+if (inReviewSession()) {
+  await serveReviewSession("0.0.0");
+  await new Promise(() => {
+  });
+}
 var askedReviews = askedReviewCache();
 var MAX_BODY_CHARS = 8e3;
 var log = (line) => process.stderr.write(line + "\n");
