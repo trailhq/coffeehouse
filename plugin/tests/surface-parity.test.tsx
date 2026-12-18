@@ -105,6 +105,8 @@ const HELD_ACTIVITY = {
 // A hand-over of the coffeehouse: offered to you, and your own offer waiting.
 const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
 const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status
+// One just made, said in a line that stays until the pane closes.
+const HANDED = { ...ROOM, moves: MOVES, handedOver: { from: 'Prats', to: 'Shrish', at: 5 } } as unknown as Status
 
 // One session per test (the kit's hooks are set before the first $), so
 // each screen is its own test on each surface.
@@ -191,6 +193,7 @@ const PANES: Pane[] = [
       { screen: 'activity, offered the coffeehouse', status: OFFERED, path: [] },
       { screen: 'settings, offered the coffeehouse', status: OFFERED, path: ['settings'] },
       { screen: 'activity, your offer waiting', status: OFFERING, path: [] },
+      { screen: 'activity, handed over', status: HANDED, path: [] },
       // Without Whose move (an older check-inbox): the room is home.
       { screen: 'room home', status: ROOM_HOME, path: [] },
       { screen: 'room home, for you only', status: ROOM_HOME, path: ['for-you'] },

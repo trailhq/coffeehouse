@@ -2202,26 +2202,29 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Button key={pressedKey(key)} label={label} variant={primary ? 'primary' : 'secondary'} onPress={pressing(key, run)} />
     )
     // Words and buttons on one line; where the pane is too narrow for both,
-    // the buttons wrap to the line under the words.
+    // the buttons wrap to the line under the words. In a short terminal pane
+    // each is one row: the words are cut, the buttons stay beside them, so
+    // For you keeps its rows under it.
     const line = (key: string, words: RenderNode, buttons: RenderNode[]) => (
-      <Box key={key} flexDirection="row" alignItems="center" columnGap={2} rowGap={0} flexWrap="wrap" minWidth={0}>
-        {words}
+      <Box key={key} flexDirection="row" alignItems="center" columnGap={2} rowGap={0} minWidth={0} {...(short ? {} : { flexWrap: 'wrap' as const })}>
+        {short ? <Box flexShrink={1} minWidth={0}>{words}</Box> : words}
         <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
           {buttons}
         </Box>
       </Box>
     )
+    const wraps = short ? ('truncate-end' as const) : ('wrap' as const)
     return (
       <Box key="hand-over" flexDirection="column" gap="xs" flexShrink={0} {...edge}>
         <Box flexDirection="column" gap="sm" {...card}>
           {offer
-            ? line('hand-over-offer', <Text key="hand-over-offer-t" weight="semibold" wrap="wrap">{`${offer.from} offers you this coffeehouse`}</Text>, [
+            ? line('hand-over-offer', <Text key="hand-over-offer-t" weight="semibold" wrap={wraps}>{`${offer.from} offers you this coffeehouse`}</Text>, [
                 btn('hand-over-accept', 'Accept', true, () => act.answerHandOver(offer.from, true)),
                 btn('hand-over-decline', 'Decline', false, () => act.answerHandOver(offer.from, false)),
               ])
             : null}
-          {pending ? line('hand-over-pending', <Text key="hand-over-pending-t" dimColor wrap="wrap">{`Offered to ${pending.to}`}</Text>, [btn('hand-over-cancel', 'Cancel', false, () => act.cancelHandOver(pending.to))]) : null}
-          {said ? <Text key="handed-over" dimColor wrap="wrap">{said}</Text> : null}
+          {pending ? line('hand-over-pending', <Text key="hand-over-pending-t" dimColor wrap={wraps}>{`Offered to ${pending.to}`}</Text>, [btn('hand-over-cancel', 'Cancel', false, () => act.cancelHandOver(pending.to))]) : null}
+          {said ? <Text key="handed-over" dimColor wrap={wraps}>{said}</Text> : null}
         </Box>
       </Box>
     )
