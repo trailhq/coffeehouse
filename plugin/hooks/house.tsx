@@ -381,6 +381,9 @@ async function poll($: EngineInterface): Promise<void> {
   if (was && was.kind !== next.kind && (was.kind === 'outside' || next.kind === 'outside') && !(await read($, viewing))) {
     await update($, nav, () => [HOME])
     await update($, joining, () => null)
+    // A hand-over's line and an Undo were about the coffeehouse just left.
+    await update($, handedOverSaid, () => null)
+    await update($, lastDone, () => null)
     await refreshSetup($)
   }
   if (JSON.stringify(await read($, view)) !== JSON.stringify(next)) {

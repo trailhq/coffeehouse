@@ -1396,6 +1396,25 @@ for (const surface of ['desktop', 'terminal'] as const) {
   })
 }
 
+// The line is about the coffeehouse it was said in: leave it and start
+// another, and the new one's pane doesn't carry it.
+test('a hand-over line goes when the folder leaves that coffeehouse', async ($, on) => {
+  let status: object = { ...STATUS, moves: MOVES, handedOver: { from: 'Prats', to: 'Shrish', at: 9 } }
+  await house($, on, 'terminal', true, status as unknown as Status, {}, [], {}, {
+    steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : argv.includes('status') ? status : undefined),
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await texts(ui)).toContain('Prats handed this coffeehouse to Shrish.')
+  status = { inRoom: false }
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await texts(ui)).toContain('Start a coffeehouse here')
+  status = ONE
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await texts(ui)).not.toContain('Start a coffeehouse here')
+  expect(await texts(ui)).not.toContain('Prats handed this coffeehouse to Shrish.')
+  await ui.unmount()
+})
+
 test('a hand-over of this folder’s coffeehouse is not offered while another is on screen', async ($, on) => {
   await house($, on, 'terminal', true, { ...WITH_HOUSES, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status, {}, HISTORY, { handOverToYou: { from: 'Prats', at: 5 } })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
