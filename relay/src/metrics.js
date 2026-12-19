@@ -29,7 +29,7 @@
 //   GET  /metrics      Authorization: Bearer <METRICS_TOKEN>   -> report()
 //   POST /metrics/pr   { minutes, inRoom }                     -> 204 (prResponse)
 
-import { safeEqual, sha256 } from "./protocol.js";
+import { GUIDE_EVENTS, safeEqual, sha256 } from "./protocol.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -86,6 +86,9 @@ export function installFrom(params) {
   const now = params.get("tz");
   const agent = params.get("agent");
   const version = params.get("version");
+  // The plugin's own files, which a reload can move on while the local
+  // server (version) stays. Plugins from before it send none.
+  const pluginVersion = params.get("plugin_version");
   return {
     id,
     installedOn,
@@ -93,6 +96,7 @@ export function installFrom(params) {
     ...(isTimeZone(now) && { currentTimezone: now }),
     ...(AGENTS.has(agent) && { agent }),
     ...(VERSION.test(version ?? "") && { version }),
+    ...(VERSION.test(pluginVersion ?? "") && { pluginVersion }),
   };
 }
 
@@ -185,18 +189,25 @@ function newUserDay(install, started) {
   return install.first_usage_at && mayBeNew(install, started) ? localDate(install.first_usage_at, install.first_usage_tz) : null;
 }
 
-// The P0 events: the only ones the relay stores. A message is sent by the
-// person (with their yes) or automatically; only the person's is usage.
+// The P0 events, and the guide's (protocol.js): the only ones the relay
+// stores. A message is sent by the person (with their yes) or automatically;
+// only the person's is usage.
 const P0_EVENTS = new Set(["install_init", "plugin_installed", "plugin_updated", "house_created", "room_joined", "room_created", "message_sent"]);
+const STORED = new Set([...P0_EVENTS, ...Object.keys(GUIDE_EVENTS)]);
 const SENT_BY = new Set(["person", "automatic"]);
 const ARRIVALS = new Set(["new", "member"]);
 const AGENTS = new Set(["claude-code", "codex", "grok", "other"]);
 const VISIBILITIES = new Set(["public", "private"]);
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 // Events that happen in a coffeehouse, and those in one of its rooms.
-const IN_A_HOUSE = new Set(["house_created", "room_joined", "room_created", "message_sent"]);
+const IN_A_HOUSE = new Set(["house_created", "room_joined", "room_created", "message_sent", ...Object.keys(GUIDE_EVENTS)]);
 const IN_A_ROOM = new Set(["room_joined", "room_created", "message_sent"]);
 const given = (v) => typeof v === "string" && v.length > 0;
+// Who was in the room (room-counts.js), on the events that name their room:
+// joins and sends. Whole numbers only.
+const ROOM_COUNTS = ["num_members", "num_users", "num_members_active", "num_users_active"];
+const COUNTED_IN_A_ROOM = new Set(["room_joined", "message_sent"]);
+const whole = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 const visibility = (v) => (VISIBILITIES.has(v) ? v : null);
 
 export class Metrics {
@@ -242,9 +253,24 @@ export class Metrics {
   // isn't kept. Stored with both clocks. An event time more than a day ahead
   // of the relay's is a wrong clock, so the relay's time is used instead; a
   // time zone that isn't a real one is stored as none.
-  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, arrivedAs = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, now = Date.now() }) {
-    if (!this.db || !P0_EVENTS.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
-    const own = { arrived_as: null, sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null };
+  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, arrivedAs = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, detail = null, counts = null, serverVersion = null, pluginVersion = null, now = Date.now() }) {
+    // The room counts may still be being worked out (index.js): wait for them
+    // here, where nothing else does. Ones that can't be worked out are none.
+    counts = await Promise.resolve(counts).catch(() => null);
+    if (!this.db || !STORED.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
+    const own = { arrived_as: null, sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null, detail: null, ...Object.fromEntries([...ROOM_COUNTS, "room_messages"].map((k) => [k, null])), server_version: null, plugin_version: null };
+    // Which code made it, on every event: the local server, and the plugin's
+    // files its session runs on. Only what looks like a version.
+    if (VERSION.test(serverVersion ?? "")) own.server_version = serverVersion;
+    if (VERSION.test(pluginVersion ?? "")) own.plugin_version = pluginVersion;
+    // A guide event's detail, when it takes one: only one of its own words.
+    if (Object.hasOwn(GUIDE_EVENTS, event)) {
+      const details = GUIDE_EVENTS[event];
+      if (details !== null) {
+        if (!details.includes(detail)) return;
+        own.detail = detail;
+      }
+    }
     if (event === "install_init" && ARRIVALS.has(arrivedAs)) own.arrived_as = arrivedAs;
     if (event === "message_sent") {
       if (SENT_BY.has(sentBy)) own.sent_by = sentBy;
@@ -270,13 +296,19 @@ export class Metrics {
       if (given(house)) {
         own.house_id = await roomHash(house);
         own.house_visibility = visibility(houseVisibility);
-      } else if (event !== "message_sent") return;
+      } else if (event !== "message_sent" && !Object.hasOwn(GUIDE_EVENTS, event)) return;
     }
     if (IN_A_ROOM.has(event) && own.house_id) {
       if (event === "room_created" && !given(room)) return;
       own.room_id = given(room) ? await innerRoomHash(house, room) : "main";
       own.room_visibility = visibility(roomVisibility);
     }
+    // Who was in the room when it happened, and how many messages the room had
+    // before it: on joins and sends, which name their room. Not on starting a
+    // coffeehouse or a room (one person, nothing said yet), nor on the guide's
+    // events (which room the pane showed isn't known): null, never a guess. A
+    // count the relay couldn't read stays null too.
+    if (counts && own.house_id && COUNTED_IN_A_ROOM.has(event)) for (const k of [...ROOM_COUNTS, "room_messages"]) own[k] = whole(counts[k]);
     const received = new Date(now).toISOString();
     const at = typeof eventTimestamp === "string" ? Date.parse(eventTimestamp) : NaN;
     let happened = Number.isNaN(at) || at > now + DAY_MS ? received : new Date(at).toISOString();
@@ -311,7 +343,7 @@ export class Metrics {
   // runs) is someone from before install ids updating, not a newcomer
   // installing: its first agent is a plugin_updated with no from_version,
   // never a plugin_installed. An agent it adds later is a plugin_installed.
-  async installSeen({ install, agent = null, version = null, eventTimezone = null, now = Date.now() }) {
+  async installSeen({ install, agent = null, version = null, pluginVersion = null, eventTimezone = null, now = Date.now() }) {
     if (!this.db || typeof install !== "string" || !INSTALL_ID.test(install)) return;
     const rows = (
       await this.db
@@ -331,12 +363,13 @@ export class Metrics {
       .sort(compareVersions)
       .at(-1);
     const running = VERSION.test(version ?? "") ? version : null;
+    const made = { serverVersion: version, pluginVersion };
     if (AGENTS.has(agent) && !seen.some((e) => e.agent === agent)) {
-      if (!member || seen.length) await this.eventRecorded({ event: "plugin_installed", install, agent, toVersion: running, eventTimezone, now });
-      else if (running) await this.eventRecorded({ event: "plugin_updated", install, agent, toVersion: running, eventTimezone, now });
+      if (!member || seen.length) await this.eventRecorded({ event: "plugin_installed", install, agent, toVersion: running, eventTimezone, ...made, now });
+      else if (running) await this.eventRecorded({ event: "plugin_updated", install, agent, toVersion: running, eventTimezone, ...made, now });
     }
     if (running && newest && compareVersions(running, newest) > 0) {
-      await this.eventRecorded({ event: "plugin_updated", install, fromVersion: newest, toVersion: running, eventTimezone, now });
+      await this.eventRecorded({ event: "plugin_updated", install, fromVersion: newest, toVersion: running, eventTimezone, ...made, now });
     }
   }
 

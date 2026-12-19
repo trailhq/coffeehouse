@@ -67,9 +67,9 @@ test("a send says which event it is and who sent it; when and where it happened 
   assert.equal("event" in send({}), false);
 });
 
-async function setup() {
+async function setup(extraEnv = {}) {
   const METRICS = fakeD1();
-  const env = { METRICS };
+  const env = { METRICS, ...extraEnv };
   env.DIRECTORY = namespace(Directory, env);
   env.ROOMS = namespace(Room, env);
   const room = env.ROOMS.getByName(HOUSE);
@@ -156,6 +156,13 @@ test("a message keeps the agent of the connection it was sent on; one from befor
   assert.deepEqual(sent.map((e) => e.agent), ["claude-code", "codex", null, "codex"], "never what the send says");
 });
 
+test("a refused send names the message it refuses, so the client tells that send", opts, async () => {
+  const { join, say } = await setup({ LIMIT_SENDS: { limit: async () => ({ success: false }) } });
+  const asha = join("Asha", { counted: true, install: INSTALL });
+  await say(asha, { type: "send", id: "m1", payload: "hi" });
+  assert.deepEqual(asha.sent.at(-1), { type: "error", error: "sending too fast; wait a minute and send again", id: "m1" });
+});
+
 test("a send that doesn't say which event it is records none", opts, async () => {
   const { join, say, events } = await setup();
   await say(join("Asha", { counted: true, install: INSTALL }), { type: "send", id: "m1", payload: "hi" });
@@ -193,9 +200,9 @@ async function house(visibility = "public") {
     accepted.push(ws);
     accept(ws);
   };
-  const connect = async (name, member, { install = ID, tz = LA, count, agent, version } = {}) => {
+  const connect = async (name, member, { install = ID, tz = LA, count, agent, version, pluginVersion } = {}) => {
     // install: null is a plugin from before install ids.
-    const q = new URLSearchParams({ token: TOKEN, name, member, ...(install && { install, installed_on: "2026-12-11", installed_tz: LA }), tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }) });
+    const q = new URLSearchParams({ token: TOKEN, name, member, ...(install && { install, installed_on: "2026-12-11", installed_tz: LA }), tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }), ...(pluginVersion && { plugin_version: pluginVersion }) });
     const res = await room.fetch(new Request(`https://relay.test/rooms/${HOUSE}/ws?${q}`));
     assert.equal(res.upgraded, true, await res.text());
     return accepted.at(-1);
@@ -221,7 +228,28 @@ async function house(visibility = "public") {
       .all()
       .map((r) => [r.install_id, r.arrived_as]);
   };
-  return { connect, say, events, seatHouse, plugin, arrivals, settle };
+  const counts = async () => {
+    await settle();
+    return METRICS.raw
+      .prepare("SELECT event, install_id, room_id, num_members, num_users, num_members_active, num_users_active, room_messages FROM events WHERE house_id IS NOT NULL ORDER BY rowid")
+      .all()
+      .map((r) => ({ ...r }));
+  };
+  const outside = async () => {
+    await settle();
+    return METRICS.raw
+      .prepare("SELECT event, num_members, num_users, num_members_active, num_users_active, room_messages FROM events WHERE house_id IS NULL ORDER BY rowid")
+      .all()
+      .map((r) => ({ ...r }));
+  };
+  const versions = async () => {
+    await settle();
+    return METRICS.raw
+      .prepare("SELECT event, install_id, server_version, plugin_version FROM events ORDER BY rowid")
+      .all()
+      .map((r) => [r.event, r.install_id, r.server_version, r.plugin_version]);
+  };
+  return { connect, say, events, seatHouse, plugin, arrivals, settle, counts, outside, versions, room };
 }
 
 const none = { event_timezone: LA, house_id: null, house_visibility: null, room_id: null, room_visibility: null, sent_by: null };
@@ -418,4 +446,169 @@ test("a newcomer's two connections at once still arrive new: its first connectio
   } finally {
     Metrics.prototype.eventRecorded = write;
   }
+});
+
+// Who was in the room: counts on the events that name their room, joins and
+// sends, never names or ids (see room-counts.js). Not on starting a
+// coffeehouse or a room (always one person, nothing said), nor on the
+// guide's events (which room the pane showed isn't known). Members are names, people and their
+// agents; users are installs. The person acting is counted, active too.
+// room_messages: the messages the room had before the event.
+const seen = (r) => [r.event, r.install_id, r.num_members, r.num_users, r.num_members_active, r.num_users_active, r.room_messages];
+
+test("joins and sends say who was in the room, counted with the person, and how many messages the room had before; starting a coffeehouse says nothing of one", opts, async () => {
+  const { connect, say, counts } = await house("public");
+  const alex = await connect("Alex", CREATOR);
+  await say(alex, message("m1", "2026-12-16T10:00:00.000Z", "person"));
+  await say(alex, message("m2", "2026-12-16T10:01:00.000Z", "person"));
+  await say(alex, { type: "active" });
+  // Alex's agent: another name in the coffeehouse, on Alex's machine.
+  await connect("Alex's agent", "g".repeat(43));
+  const sam = await connect("Sam", "s".repeat(43), { install: ID_B });
+  await say(sam, message("m3", "2026-12-16T10:05:00.000Z", "person"));
+  // The agent's join is no event of its own: its install joined main already
+  // (each install's room_joined is kept once). It still counts as a member.
+  // Written without waiting, so in whatever order they land.
+  assert.deepEqual(anyOrder((await counts()).map(seen)), anyOrder([
+    ["house_created", ID, null, null, null, null, null],
+    ["room_joined", ID, 1, 1, 1, 1, 0],
+    ["message_sent", ID, 1, 1, 1, 1, 0],
+    ["message_sent", ID, 1, 1, 1, 1, 1],
+    ["room_joined", ID_B, 3, 2, 2, 2, 2],
+    ["message_sent", ID_B, 3, 2, 2, 2, 2],
+  ]));
+});
+
+test("in a room inside the coffeehouse, only that room's members count; whether they're active is the coffeehouse's; starting the room says nothing of one", opts, async () => {
+  const { connect, say, counts } = await house("public");
+  const alex = await connect("Alex", CREATOR);
+  const maya = await connect("Maya", "m".repeat(43), { install: `1.${"m".repeat(22)}` });
+  const sam = await connect("Sam", "s".repeat(43), { install: ID_B });
+  await say(maya, { type: "active" });
+  await say(alex, { type: "active" });
+  await say(alex, { type: "room_create", rid: "pricing0001", meta: "sealed", visibility: "public" });
+  await say(alex, message("m1", "2026-12-16T10:00:00.000Z", "person", { room: "pricing0001" }));
+  await say(sam, { type: "room_join", room: "pricing0001" });
+  const inner = (await counts()).filter((r) => r.room_id && r.room_id !== "main");
+  assert.deepEqual(anyOrder(inner.map(seen)), anyOrder([
+    ["room_created", ID, null, null, null, null, null],
+    ["room_joined", ID, 1, 1, 1, 1, 0],
+    ["message_sent", ID, 1, 1, 1, 1, 0],
+    ["room_joined", ID_B, 2, 2, 2, 2, 1],
+  ]));
+});
+
+test("a count that can't be read is left empty; the event is still kept", opts, async () => {
+  const { connect, say, counts, room } = await house("public");
+  const alex = await connect("Alex", CREATOR);
+  room.sql.exec("DROP TABLE member_installs");
+  await say(alex, message("m1", "2026-12-16T10:00:00.000Z", "person"));
+  // Written without waiting, so the send's row is found, not taken as the last.
+  assert.deepEqual((await counts()).filter((r) => r.event === "message_sent").map(seen), [["message_sent", ID, 1, null, 1, 1, 0]]);
+});
+
+test("the coffeehouse keeps which name connected from which install only as its own scramble of the install, never the id, and nothing for someone who opted out", opts, async () => {
+  const { connect, settle, room } = await house("public");
+  await connect("Alex", CREATOR);
+  await connect("Alex's agent", "g".repeat(43));
+  await connect("Otto", "o".repeat(43), { install: `1.${"o".repeat(22)}`, count: 0 });
+  await settle();
+  await new Promise((r) => setTimeout(r, 20));
+  const rows = room.sql.exec("SELECT name, tag FROM member_installs ORDER BY name").toArray();
+  assert.deepEqual(rows.map((r) => r.name), ["alex", "alexsagent"], "names as their skeletons");
+  assert.equal(rows[0].tag, rows[1].tag, "one machine, one scramble");
+  for (const r of rows) {
+    assert.match(r.tag, /^[A-Za-z0-9_-]{22}$/);
+    assert.ok(!r.tag.includes(ID.slice(2)) && r.tag !== ID, "never the install id");
+  }
+});
+
+test("a scramble that fails once is tried again next time, not remembered as failed", opts, async () => {
+  const { room } = await house("public");
+  const { subtle } = globalThis.crypto;
+  const sign = subtle.sign;
+  let fail = true;
+  subtle.sign = async function (...args) {
+    if (fail) {
+      fail = false;
+      throw new Error("no crypto right now");
+    }
+    return sign.apply(this, args);
+  };
+  try {
+    await assert.rejects(room.tagOf(ID));
+    assert.match(await room.tagOf(ID), /^[A-Za-z0-9_-]{22}$/);
+  } finally {
+    subtle.sign = sign;
+  }
+});
+
+test("the guide's events say nothing of a room, since which one the pane showed isn't known; nor do an install's own events", opts, async () => {
+  const { connect, say, counts, outside } = await house("public");
+  const alex = await connect("Alex", CREATOR, { agent: "claude-code", version: "0.1.67" });
+  await say(alex, message("m1", "2026-12-16T10:00:00.000Z", "person"));
+  await say(alex, { type: "active" });
+  const sam = await connect("Sam", "s".repeat(43), { install: ID_B, agent: "claude-code", version: "0.1.67" });
+  await say(sam, { type: "event", event: "guide_nudge_click", detail: "hello" });
+  const guide = (await counts()).filter((r) => r.event.startsWith("guide_"));
+  assert.deepEqual(guide.map(seen), [["guide_nudge_click", ID_B, null, null, null, null, null]]);
+  const own = await outside();
+  assert.deepEqual([...new Set(own.map((r) => r.event))].sort(), ["install_init", "plugin_installed"]);
+  for (const r of own) assert.deepEqual([r.num_members, r.num_users, r.num_members_active, r.num_users_active, r.room_messages], [null, null, null, null, null], r.event);
+});
+
+// Which code made each event: the local server that sent it (server_version,
+// the connection's version, which it reads once as it starts) and the
+// plugin's files its session runs on (plugin_version), which a reload can
+// move on while the server stays. Plugins from before plugin_version say none.
+test("a connection may say the plugin's own version beside its local server's", () => {
+  const base = `install=${ID}&installed_on=2026-12-11&installed_tz=${LA}`;
+  const got = installFrom(params(`${base}&version=0.1.67&plugin_version=0.1.68`));
+  assert.deepEqual([got.version, got.pluginVersion], ["0.1.67", "0.1.68"]);
+  assert.equal("pluginVersion" in installFrom(params(`${base}&plugin_version=${"9".repeat(40)}`)), false, "only a version that looks like one");
+});
+
+test("a frame that can make an event may say the plugin's version; one that isn't a version is dropped", () => {
+  const p = (f) => parseClientFrame(JSON.stringify(f));
+  assert.equal(p({ type: "send", id: "m1", payload: "p", plugin_version: "0.1.68" }).pluginVersion, "0.1.68");
+  assert.equal(p({ type: "event", event: "guide_open", detail: "button", plugin_version: "0.1.68" }).pluginVersion, "0.1.68");
+  assert.equal(p({ type: "room_join", room: "pricing0001", plugin_version: "0.1.68" }).pluginVersion, "0.1.68");
+  assert.equal(p({ type: "room_create", rid: "pricing0001", meta: "m", plugin_version: "0.1.68" }).pluginVersion, "0.1.68");
+  assert.equal("pluginVersion" in p({ type: "send", id: "m1", payload: "p", plugin_version: "not a version!" }), false);
+});
+
+test("every event says its local server's version and its plugin's; a frame's plugin version wins over the connection's; an old plugin's is empty", opts, async () => {
+  const { connect, say, versions } = await house("public");
+  const alex = await connect("Alex", CREATOR, { agent: "claude-code", version: "0.1.68", pluginVersion: "0.1.68" });
+  // Alex reloads the plugin: the files are 0.1.69, the local server stays 0.1.68.
+  await say(alex, { ...message("m1", "2026-12-16T10:00:00.000Z", "person"), plugin_version: "0.1.69" });
+  await say(alex, { type: "event", event: "guide_open", detail: "button", plugin_version: "0.1.69" });
+  await say(alex, { type: "room_create", rid: "pricing0001", meta: "sealed", visibility: "public", plugin_version: "0.1.69" });
+  const sam = await connect("Sam", "s".repeat(43), { install: ID_B, agent: "codex", version: "0.1.62" });
+  await say(sam, message("m2", "2026-12-16T10:05:00.000Z", "person"));
+  const maya = `1.${"m".repeat(22)}`;
+  await connect("Maya", "m".repeat(43), { install: maya });
+  assert.deepEqual(anyOrder(await versions()), anyOrder([
+    ["install_init", ID, "0.1.68", "0.1.68"],
+    ["plugin_installed", ID, "0.1.68", "0.1.68"],
+    ["house_created", ID, "0.1.68", "0.1.68"],
+    ["room_joined", ID, "0.1.68", "0.1.68"],
+    ["message_sent", ID, "0.1.68", "0.1.69"],
+    ["guide_open", ID, "0.1.68", "0.1.69"],
+    ["room_created", ID, "0.1.68", "0.1.69"],
+    ["room_joined", ID, "0.1.68", "0.1.69"],
+    ["install_init", ID_B, "0.1.62", null],
+    ["plugin_installed", ID_B, "0.1.62", null],
+    ["room_joined", ID_B, "0.1.62", null],
+    ["message_sent", ID_B, "0.1.62", null],
+    ["install_init", maya, null, null],
+    ["room_joined", maya, null, null],
+  ]));
+});
+
+test("a version that isn't one is stored as none", opts, async () => {
+  const { Metrics } = await import("../src/metrics.js");
+  const db = fakeD1();
+  await new Metrics(db).eventRecorded({ event: "install_init", install: ID, eventTimestamp: "2026-12-11", serverVersion: "x y", pluginVersion: "9".repeat(40) });
+  assert.deepEqual({ ...db.raw.prepare("SELECT server_version, plugin_version FROM events").get() }, { server_version: null, plugin_version: null });
 });

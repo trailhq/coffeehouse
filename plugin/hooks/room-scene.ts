@@ -34,7 +34,9 @@ export type Status = {
   room?: string
   elsewhere?: { name: string; unread: number; forMe?: number; needsYou?: number }[]
   // private: only its members see it; keyless: this device has no key for it yet.
-  rooms?: { name: string; joined: boolean; here?: boolean; people?: number; by?: string; at?: number; private?: boolean; keyless?: boolean }[]
+  rooms?: { name: string; joined: boolean; here?: boolean; people?: number; by?: string; at?: number; private?: boolean; keyless?: boolean; last?: LastSaid }[]
+  // main's newest message, for the pane's glimpse of it.
+  mainLast?: LastSaid
   // The room this folder was in when someone archived it (it is in main
   // now), until the pane has said so. Absent from an older script.
   archivedFrom?: string | null
@@ -57,6 +59,7 @@ export type Status = {
   // What went out today without a question first, newest first (auto).
   // Absent from an older script.
   sentForYou?: SentForYou[]
+  sentForYouCount?: number
   work?: Record<string, PersonWork>
   needsYouCount?: number
   // What came in since I last pressed Mark all read.
@@ -95,6 +98,8 @@ export type Status = {
   houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown }[]
   // The coffeehouse shown, when the pane asked for another one.
   lookingAt?: unknown
+  // That coffeehouse is one made for a session the person shared.
+  shared?: unknown
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -103,17 +108,14 @@ const HAND_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 const handName = (v: unknown): v is string => typeof v === 'string' && HAND_NAME.test(v)
 const handAt = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
+// The last hand-over of the coffeehouse in a status, its names plain, or null.
+export function handedOverIn(s: { handedOver?: { from?: unknown; to?: unknown; at?: unknown } | null }): { from: string; to: string; at: number } | null {
+  const h = s.handedOver
+  return h && handName(h.from) && handName(h.to) && handAt(h.at) ? { from: h.from, to: h.to, at: h.at } : null
+}
+
 // How many waiting questions get a card of their own; the rest are counted.
 export const MAX_ASKS = 2
-
-// The people left off the list, in words. They spoke this week and are
-// mostly not here, so the count says so: a bare "+11 more" reads as eleven
-// people present.
-export function moreLine(more: number, offline: number | null): string {
-  if (offline === null) return `+${more} more spoke this week`
-  if (offline === more) return `+${more} more spoke this week, all offline now`
-  return `+${more} more spoke this week, ${offline} offline now`
-}
 
 // "39m ago" → "39m", "just now" → "now".
 export function shortAgo(ago: string): string {
@@ -151,10 +153,6 @@ export function someNames(names: string[], max = 3): string {
 // How many rows a message may take in the pane before it is clipped, with a
 // press to read the rest.
 export const CLIP_ROWS = 5
-
-// The feed clips tighter, so a few long messages can't push People off the
-// pane: two rows each, and `▸ n more lines` for the rest.
-export const FEED_CLIP_ROWS = 2
 
 // How many rows a message takes at `width` columns: each of its lines, wrapped,
 // so one long paragraph counts as the rows it fills, not as one line.
@@ -208,23 +206,6 @@ export function heardHow(
   return { who: mine ? 'You' : from, verb, to: names.length ? names.join(', ') : 'the room', mine, forMe: !mine && me !== undefined && to.includes(me) }
 }
 
-// Who a new message came from and went to, as the pane heads it: "Aarsh
-// replied to you" for an answer to my question, else "Shubhra to the room",
-// "Vidushi asked Rushil", "Prats answered you".
-export function freshHow(m: Pick<Fresh, 'from' | 'kind' | 'to' | 'replyToMe'>, me: string | undefined): { who: string; rest: string; replyToMe: boolean } {
-  if (m.replyToMe) return { who: m.from, rest: ' replied to you', replyToMe: true }
-  const to = m.to.map(n => (n === me ? 'you' : n))
-  const verb = m.kind === 'ask' ? 'asked' : m.kind === 'answer' ? 'answered' : 'to'
-  return { who: m.from, rest: ` ${verb} ${to.length ? to.join(', ') : 'the room'}`, replyToMe: false }
-}
-
-// What a teammate's message was, as a few words: "Asked Karthik Ravi",
-// "Told the room", "Answered Shrish, Rushabh".
-export function saidHow(kind: string, to: string[]): string {
-  const verb = kind === 'ask' ? 'Asked' : kind === 'answer' ? 'Answered' : 'Told'
-  return `${verb} ${to.length ? to.join(', ') : 'the room'}`
-}
-
 // Who sits where: questions that need you first, as cards, then the ones you
 // set aside, then what is new since you looked; then each online
 // teammate in the order the store gives (latest first), less those already
@@ -241,7 +222,9 @@ function named(text: unknown): string | null {
 const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 // needsYou: what needs the person in that room (Needs you there), shown as a
 // count on its row; the room's own items show only once it's the one you're in.
-export type RoomRow = { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }
+// A room's newest message as the rooms list glimpses it.
+export type LastSaid = { from: string; quote: string; ago: string }
+export type RoomRow = { name: string; here: boolean; joined: boolean; unread: number; needsYou: number; people?: number; last?: LastSaid }
 export type InnerRooms = { room: string | null; mine: { name: string; here: boolean; unread: number }[]; joinable: { name: string; people: number; by: string | null }[]; list: RoomRow[] }
 
 // The rooms in the order the list shows them: the one you're in, then the
@@ -252,9 +235,13 @@ export function orderRooms<T extends { name: string; here: boolean; joined: bool
   const rank = (r: T) => (r.here ? 0 : (r.needsYou ?? 0) > 0 ? 1 : r.unread > 0 ? 2 : r.joined ? 3 : 4)
   return [...rooms].sort((a, b) => rank(a) - rank(b) || (b.at ?? 0) - (a.at ?? 0) || Number(b.name === 'main') - Number(a.name === 'main') || a.name.localeCompare(b.name))
 }
-export function innerRooms(s: Pick<Status, 'room' | 'elsewhere' | 'rooms'>): InnerRooms {
+export function innerRooms(s: Pick<Status, 'room' | 'elsewhere' | 'rooms' | 'mainLast'>): InnerRooms {
   const rooms = (s.rooms ?? []).filter(r => ROOM_NAME.test(r.name) && r.name !== 'main')
-  if (!rooms.length) return { room: null, mine: [], joinable: [], list: [{ name: 'main', here: true, joined: true, unread: 0, needsYou: 0 }] }
+  const glimpse = (v: unknown): { last?: LastSaid } => {
+    const l = v as Partial<LastSaid> | undefined
+    return l && typeof l.from === 'string' && typeof l.quote === 'string' && typeof l.ago === 'string' ? { last: { from: l.from.slice(0, 60), quote: l.quote.slice(0, 200), ago: l.ago.slice(0, 20) } } : {}
+  }
+  if (!rooms.length) return { room: null, mine: [], joinable: [], list: [{ name: 'main', here: true, joined: true, unread: 0, needsYou: 0, ...glimpse(s.mainLast) }] }
   const room = typeof s.room === 'string' && (s.room === 'main' || ROOM_NAME.test(s.room)) ? s.room : 'main'
   const news = new Map((s.elsewhere ?? []).map(e => [e.name, e.unread]))
   const needs = new Map((s.elsewhere ?? []).map(e => [e.name, e.needsYou ?? 0]))
@@ -263,9 +250,9 @@ export function innerRooms(s: Pick<Status, 'room' | 'elsewhere' | 'rooms'>): Inn
     mine: [{ name: 'main', here: room === 'main', unread: news.get('main') ?? 0 }, ...rooms.filter(r => r.joined).map(r => ({ name: r.name, here: r.name === room, unread: news.get(r.name) ?? 0 }))],
     joinable: rooms.filter(r => !r.joined).map(r => ({ name: r.name, people: r.people ?? 0, by: r.by && r.by !== 'a teammate' ? r.by : null })),
     list: orderRooms([
-      { name: 'main', here: room === 'main', joined: true, unread: news.get('main') ?? 0, needsYou: needs.get('main') ?? 0, at: 0 },
-      ...rooms.map(r => ({ name: r.name, here: r.name === room, joined: Boolean(r.joined), unread: r.joined ? (news.get(r.name) ?? 0) : 0, needsYou: r.joined ? (needs.get(r.name) ?? 0) : 0, at: r.at ?? 0 })),
-    ]).map(({ name, here, joined, unread, needsYou }) => ({ name, here, joined, unread, needsYou })),
+      { name: 'main', here: room === 'main', joined: true, unread: news.get('main') ?? 0, needsYou: needs.get('main') ?? 0, at: 0, ...glimpse(s.mainLast) },
+      ...rooms.map(r => ({ name: r.name, here: r.name === room, joined: Boolean(r.joined), unread: r.joined ? (news.get(r.name) ?? 0) : 0, needsYou: r.joined ? (needs.get(r.name) ?? 0) : 0, at: r.at ?? 0, people: r.people ?? 0, ...glimpse(r.last) })),
+    ]).map(r => ({ name: r.name, here: r.here, joined: r.joined, unread: r.unread, needsYou: r.needsYou, ...('people' in r ? { people: r.people } : {}), ...(r.last ? { last: r.last } : {}) })),
   }
 }
 
@@ -302,6 +289,7 @@ export function roomView(s: Status): RoomView {
     ...innerRooms(s),
     ...(s.houses?.length ? { houses: otherHouses(s) } : {}),
     ...(typeof s.lookingAt === 'string' && s.lookingAt.trim() ? { lookingAt: s.lookingAt.trim().slice(0, 60) } : {}),
+    ...(s.shared === true ? { shared: true } : {}),
     members: (s.members ?? [])
       .filter(m => typeof m?.name === 'string')
       .map(m => ({
@@ -331,6 +319,8 @@ export function roomView(s: Status): RoomView {
     work: s.work && typeof s.work === 'object' ? s.work : {},
     moves: s.moves && Array.isArray(s.moves.yours) ? { yours: s.moves.yours, waiting: s.moves.waiting ?? [], closed: s.moves.closed ?? [], github: s.moves.github === 'on' ? 'on' : 'off' } : null,
     sentForYou: (Array.isArray(s.sentForYou) ? s.sentForYou : []).filter(m => typeof m?.seq === 'number' && typeof m.body === 'string').map(m => ({ seq: m.seq, to: (m.to ?? []).map(String), body: m.body, ago: String(m.ago ?? '') })),
+    // An older script sends no count: what it lists.
+    sentForYouCount: Math.max(s.sentForYouCount ?? 0, Array.isArray(s.sentForYou) ? s.sentForYou.length : 0),
     needsYouCount: s.needsYouCount ?? s.needsYou?.length ?? Math.max(s.needCount ?? (s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     // Every online teammate's seat, those asking me included, for People.
@@ -362,7 +352,7 @@ export function roomView(s: Status): RoomView {
     awayNotes: Object.fromEntries(Object.entries(s.awayNotes ?? {}).filter(([, note]) => typeof note === 'string' && note.trim() !== '')),
     handOverToYou: s.handOverToYou && handName(s.handOverToYou.from) && handAt(s.handOverToYou.at) ? { from: s.handOverToYou.from, at: s.handOverToYou.at } : null,
     handOverPending: s.handOverPending && handName(s.handOverPending.to) && handAt(s.handOverPending.at) ? { to: s.handOverPending.to, at: s.handOverPending.at } : null,
-    handedOver: s.handedOver && handName(s.handedOver.from) && handName(s.handedOver.to) && handAt(s.handedOver.at) ? { from: s.handedOver.from, to: s.handedOver.to, at: s.handedOver.at } : null,
+    handedOver: handedOverIn(s),
   }
 }
 
@@ -390,32 +380,9 @@ export function letters(initials: string | undefined): string {
   return (initials ?? '').replace(/[^A-Z0-9?]/g, '').slice(0, 2) || '?'
 }
 
-// A colour mixed toward white by `amount` (0 to 1), as a hex colour.
-export function lighter(hex: string, amount: number): string {
-  return (
-    '#' +
-    [1, 3, 5]
-      .map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * amount))
-      .map(n => n.toString(16).padStart(2, '0'))
-      .join('')
-  )
-}
-
-// A person's badge as a picture, for the desktop app, VS Code and the phone:
-// their initials in a circle, a little bigger than a line of text. Tinted,
-// not solid: a soft wash of their colour behind, and their colour, a little
-// lighter, on the letters. Calmer than a block of colour, and still tells
-// people apart. The same everywhere in the pane, at the size it's drawn.
+// A person's badge, as the room pane draws it, a little bigger than a line
+// of text.
 export const BADGE_SIZE = 20
-export function badgeSvg(colour: string | undefined, initials: string | undefined, size = BADGE_SIZE): string {
-  const r = size / 2
-  const fill = badgeColour(colour)
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">` +
-    `<circle cx="${r}" cy="${r}" r="${r}" fill="${fill}" fill-opacity=".22"/>` +
-    `<text x="${r}" y="${r}" dy=".35em" text-anchor="middle" font-size="${+(size * 0.42).toFixed(1)}" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(fill, 0.5)}">${letters(initials)}</text></svg>`
-  )
-}
 
 // A clipped message's words as plain text, since the surface cuts them where
 // its rows end and the markdown left open there would show its marks: no
@@ -562,10 +529,4 @@ export function historyText(messages: Heard[], me: string | undefined): string {
 // its own paragraphs stay inside the quote.
 function quote(text: string): string {
   return text.split('\n').map(l => (l.trim() ? `> ${l}` : '>')).join('\n')
-}
-
-// How many people's cells fit across the pane, each `cell` columns wide with
-// a column between: one to four.
-export function gridColumns(columns: number, cell: number): number {
-  return Math.max(1, Math.min(4, Math.floor((columns + 1) / (cell + 1))))
 }
