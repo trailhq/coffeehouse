@@ -65582,6 +65582,12 @@ function liveThreadSessions(store2, home2, seqs, { hook = null, now = Date.now()
   }
   return out;
 }
+function unwokenThreadReplies(store2, home2, messages) {
+  const roomId = wakeClaimRoom(store2);
+  if (!roomId) return [];
+  const all = store2.messages();
+  return messages.filter((m) => threadSession(store2, m.seq, all) !== null && !memberWakeFired(home2, roomId, m.seq, m.ts)).map((m) => m.seq);
+}
 
 // src/wake.mjs
 var WAKE_MARK2 = "arrived while this session was idle";
@@ -65657,21 +65663,43 @@ function wakeCommand(template, { session, prompt, plugin = "" }) {
 function nextWake({ store: store2, seen, autoAnswer = false, agent = null, people = null, now = Date.now() }) {
   const forMe = store2.wakeable(now);
   const reviews = reviewAsksWaiting(store2, now);
-  let latest = [...forMe, ...reviews].reduce((a, m) => !a || m.seq > a.seq ? m : a, null);
+  const newest = (list) => list.reduce((a, m) => !a || m.seq > a.seq ? m : a, null);
   const hook = store2.hookState();
   if (!seen.started) {
     seen.started = true;
     seen.since = now;
-    seen.lastWakeSeq = latest?.seq ?? 0;
+    seen.lastWakeSeq = newest([...forMe, ...reviews])?.seq ?? 0;
+    seen.threadFloor = seen.lastWakeSeq;
     return null;
   }
-  const late2 = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
-  if (late2) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
-  if (!latest) return null;
-  const owner = threadOwner(store2, latest.seq, hook, now);
-  if (owner && !agentSessions(hook, now, agent).includes(owner)) return null;
-  const pick3 = (h) => owner ? idleSessions(h, now, agent).includes(owner) ? owner : null : idleSession(h, now, agent);
-  if (!pick3(hook)) return null;
+  const owners = threadOwners(store2, [...forMe, ...reviews], hook, now);
+  const pickFor = (owner) => (h) => owner ? idleSessions(h, now, agent).includes(owner) ? owner : null : idleSession(h, now, agent);
+  let latest = null;
+  let pick3 = null;
+  const tried = seen.threadTried ??= [];
+  for (const seq of threadReplies(store2, forMe).reverse()) {
+    if (!(seq > (seen.threadFloor ?? Infinity)) || tried.includes(seq)) continue;
+    const owner = owners[seq] ?? null;
+    if (owner && !agentSessions(hook, now, agent).includes(owner)) continue;
+    if (!pickFor(owner)(hook)) continue;
+    latest = forMe.find((m) => m.seq === seq);
+    pick3 = pickFor(owner);
+    tried.push(seq);
+    if (tried.length > THREAD_TRIED_KEPT) tried.shift();
+    break;
+  }
+  const inThread = Boolean(latest);
+  let late2 = false;
+  if (!latest) {
+    latest = newest([...forMe, ...reviews].filter((m) => owners[m.seq] === void 0));
+    late2 = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
+    if (late2) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
+    if (!latest) return null;
+    const owner = owners[latest.seq] ?? null;
+    if (owner && !agentSessions(hook, now, agent).includes(owner)) return null;
+    pick3 = pickFor(owner);
+    if (!pick3(hook)) return null;
+  }
   seen.lastWakeSeq = Math.max(latest.seq, seen.lastWakeSeq ?? 0);
   const mode = autoAnswer ? "answer" : "draft";
   const review = reviews.some((m) => m.seq === latest.seq);
@@ -65680,7 +65708,7 @@ function nextWake({ store: store2, seen, autoAnswer = false, agent = null, peopl
   let session = null;
   const roomId = wakeClaimRoom(store2);
   store2.updateHookState((h) => {
-    if (!late2 && latest.seq <= (h.wakeSeq ?? 0)) return null;
+    if (!late2 && !inThread && latest.seq <= (h.wakeSeq ?? 0)) return null;
     const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);
     const idle = pick3(h);
     if (!idle) return null;
@@ -65719,13 +65747,21 @@ function agentSessions(hook, now, agent) {
   const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
   return Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a).map(([id]) => id);
 }
-function threadOwner(store2, seq, hook, now) {
+function threadOwners(store2, messages, hook, now) {
   try {
-    return liveThreadSessions(store2, store2.home, [seq], { hook, now })[seq] ?? null;
+    return liveThreadSessions(store2, store2.home, messages.map((m) => m.seq), { hook, now });
   } catch {
-    return null;
+    return {};
   }
 }
+function threadReplies(store2, messages) {
+  try {
+    return unwokenThreadReplies(store2, store2.home, messages);
+  } catch {
+    return [];
+  }
+}
+var THREAD_TRIED_KEPT = 50;
 
 // src/wake-command.mjs
 var WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;

@@ -14,7 +14,7 @@
 import { agentName } from "./agent.mjs";
 import { notPostedFor, reviewAsksWaiting } from "./review.mjs";
 import { claimMemberWake, wakeClaimRoom } from "./store.mjs";
-import { liveThreadSessions } from "./thread.mjs";
+import { liveThreadSessions, unwokenThreadReplies } from "./thread.mjs";
 
 // Every wake prompt says this, and only a turn whose text carries it is held
 // to Coffeehouse's tools. Claude Code's module uses the same words.
@@ -264,28 +264,58 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, people
   // A review request read during a turn still wakes the session once the
   // turn ends: that it was read doesn't mean it was reviewed.
   const reviews = reviewAsksWaiting(store, now);
-  let latest = [...forMe, ...reviews].reduce((a, m) => (!a || m.seq > a.seq ? m : a), null);
+  const newest = (list) => list.reduce((a, m) => (!a || m.seq > a.seq ? m : a), null);
   const hook = store.hookState();
   if (!seen.started) {
     seen.started = true;
     seen.since = now;
-    seen.lastWakeSeq = latest?.seq ?? 0;
+    seen.lastWakeSeq = newest([...forMe, ...reviews])?.seq ?? 0;
+    // What waits when the server starts never wakes, a reply in a thread too.
+    seen.threadFloor = seen.lastWakeSeq;
     return null;
   }
-  // A review asked for in words may be known as one only after a newer
-  // message woke the session: it still gets its own wake.
-  const late = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
-  if (late) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
-  if (!latest) return null;
   // A reply to what one of this agent's sessions sent is that session's while
   // it is there (thread.mjs): it wakes when that session is idle, and waits,
   // unmarked, while it runs a turn (whose hooks tell it). A store that can't
   // say leaves today's rule.
   // One of another agent's (a Claude Code session's) is left to it.
-  const owner = threadOwner(store, latest.seq, hook, now);
-  if (owner && !agentSessions(hook, now, agent).includes(owner)) return null;
-  const pick = (h) => (owner ? (idleSessions(h, now, agent).includes(owner) ? owner : null) : idleSession(h, now, agent));
-  if (!pick(hook)) return null;
+  const owners = threadOwners(store, [...forMe, ...reviews], hook, now);
+  const pickFor = (owner) => (h) => (owner ? (idleSessions(h, now, agent).includes(owner) ? owner : null) : idleSession(h, now, agent));
+  // First, a reply in one of the person's threads that no session has woken
+  // for: its own session's while that is there, anyone's once it isn't. It
+  // may be older than the last wake here, since a newer message, anyone's,
+  // may have woken another session while it waited for its own (found in
+  // review on 2026-12-19). Each at most once here; the person's claim keeps
+  // it to one wake.
+  let latest = null;
+  let pick = null;
+  const tried = (seen.threadTried ??= []);
+  for (const seq of threadReplies(store, forMe).reverse()) {
+    if (!(seq > (seen.threadFloor ?? Infinity)) || tried.includes(seq)) continue;
+    const owner = owners[seq] ?? null;
+    if (owner && !agentSessions(hook, now, agent).includes(owner)) continue;
+    if (!pickFor(owner)(hook)) continue;
+    latest = forMe.find((m) => m.seq === seq);
+    pick = pickFor(owner);
+    tried.push(seq);
+    if (tried.length > THREAD_TRIED_KEPT) tried.shift();
+    break;
+  }
+  const inThread = Boolean(latest);
+  // Otherwise the newest message that is no session's in particular.
+  // A review asked for in words may be known as one only after a newer
+  // message woke the session: it still gets its own wake.
+  let late = false;
+  if (!latest) {
+    latest = newest([...forMe, ...reviews].filter((m) => owners[m.seq] === undefined));
+    late = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
+    if (late) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
+    if (!latest) return null;
+    const owner = owners[latest.seq] ?? null;
+    if (owner && !agentSessions(hook, now, agent).includes(owner)) return null;
+    pick = pickFor(owner);
+    if (!pick(hook)) return null;
+  }
   seen.lastWakeSeq = Math.max(latest.seq, seen.lastWakeSeq ?? 0);
   const mode = autoAnswer ? "answer" : "draft";
   // Whether the message this wake is for is a review request still waiting:
@@ -306,7 +336,7 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, people
   let session = null;
   const roomId = wakeClaimRoom(store);
   store.updateHookState((h) => {
-    if (!late && latest.seq <= (h.wakeSeq ?? 0)) return null;
+    if (!late && !inThread && latest.seq <= (h.wakeSeq ?? 0)) return null;
     const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);
     const idle = pick(h);
     if (!idle) return null;
@@ -376,13 +406,27 @@ function agentSessions(hook, now, agent) {
     .map(([id]) => id);
 }
 
-// The session message `seq` is a reply to, while it is there, or null (see
-// thread.mjs). This agent's is woken here; another's (a Claude Code session
-// wakes itself) is left to it.
-function threadOwner(store, seq, hook, now) {
+// Of `messages`, the ones that are a reply to what a session that is still
+// there sent, with that session: { [seq]: session } (see thread.mjs). This
+// agent's is woken here; another's (a Claude Code session wakes itself) is
+// left to it. A store that can't say: none.
+function threadOwners(store, messages, hook, now) {
   try {
-    return liveThreadSessions(store, store.home, [seq], { hook, now })[seq] ?? null;
+    return liveThreadSessions(store, store.home, messages.map((m) => m.seq), { hook, now });
   } catch {
-    return null;
+    return {};
   }
 }
+
+// Of `messages`, the replies in the person's threads no session has woken
+// for, oldest first. A store that can't say: none.
+function threadReplies(store, messages) {
+  try {
+    return unwokenThreadReplies(store, store.home, messages);
+  } catch {
+    return [];
+  }
+}
+
+// How many replies a server remembers having tried to wake for.
+const THREAD_TRIED_KEPT = 50;

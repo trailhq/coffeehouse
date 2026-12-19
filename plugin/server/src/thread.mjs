@@ -20,7 +20,7 @@
 // the message answers nothing the person sent from a session that was
 // recorded, today's rule stands: whichever idle session claims it first.
 import { nobodyThere } from "./attended.mjs";
-import { boundSessions, isAlive } from "./store.mjs";
+import { boundSessions, isAlive, memberWakeFired, wakeClaimRoom } from "./store.mjs";
 import { STALE_SESSION_MS, liveSessions } from "./wake.mjs";
 
 // How far up a chain of replies to look: a thread is rarely this deep.
@@ -84,6 +84,19 @@ export function liveThreadSessions(store, home, seqs, { hook = null, now = Date.
     if (live.get(sid)) out[seq] = sid;
   }
   return out;
+}
+
+// Of `messages` (ones a wake may be for), the numbers of the replies in one of
+// the person's threads that none of their sessions has woken for yet. Such a
+// reply may still wake a session though a wake mark has moved past it: a
+// newer message may have woken another session first, while the reply waited
+// for its own (found in review on 2026-12-19). The person's claim
+// (claimMemberWake) keeps it to one wake.
+export function unwokenThreadReplies(store, home, messages) {
+  const roomId = wakeClaimRoom(store);
+  if (!roomId) return [];
+  const all = store.messages();
+  return messages.filter((m) => threadSession(store, m.seq, all) !== null && !memberWakeFired(home, roomId, m.seq, m.ts)).map((m) => m.seq);
 }
 
 // The session other than `sid` that message `seq` is left for, or null: what

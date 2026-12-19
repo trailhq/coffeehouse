@@ -67,6 +67,9 @@ function mine(r, seq, sid, extra = {}) {
 const theirs = (r, seq, extra = {}) =>
   r.store.appendMessage({ seq, id: `theirs-${seq}`, ts: Date.now(), from: "Priya", kind: "answer", body: `reply ${seq}`, to: ["Alex"], ...extra });
 
+// Who a server's wake is for, and for which message.
+const pick = (w) => (w ? { session: w.session, seq: w.seq } : null);
+
 // Two of the person's Claude Code sessions in the folder, both open: A in
 // this process, B in the test runner's.
 function twoSessions(r) {
@@ -195,6 +198,68 @@ test("in Claude Code, a reply to a session that's gone wakes whichever session c
   assert.deepEqual(claim(r, 2, "B"), { claimed: true, review: false });
 });
 
+// Found in review on 2026-12-19 (PR #241): a reply to what session A sent (#2)
+// and a newer question for anyone (#3) arrived together. B claimed #3, which
+// moved the folder's wake mark past #2, so A's claim on its own reply was
+// refused, B's inbox left it for A, and nothing woke for it.
+test("in Claude Code, a reply that arrives with a newer message is still claimed by its session, once, after another session claims the newer one", () => {
+  const r = room();
+  twoSessions(r);
+  mine(r, 1, "A");
+  theirs(r, 2, { reply_to: 1 });
+  theirs(r, 3, { kind: "ask" });
+  assert.deepEqual(claim(r, 3, "B"), { claimed: true, review: false });
+  assert.deepEqual(claim(r, 2, "B"), { claimed: false, review: false }, "A's still");
+  assert.deepEqual(claim(r, 2, "A"), { claimed: true, review: false });
+  assert.deepEqual(claim(r, 2, "A"), { claimed: false, review: false }, "once");
+  assert.equal(r.store.hookState().wakeSeq, 3, "the mark stays at the newest");
+});
+
+test("in Claude Code, once the session a reply is for is gone, another session claims it, though it claimed a newer message already", () => {
+  const r = room();
+  twoSessions(r);
+  mine(r, 1, "A");
+  theirs(r, 2, { reply_to: 1 });
+  theirs(r, 3, { kind: "ask" });
+  assert.deepEqual(claim(r, 3, "B"), { claimed: true, review: false });
+  // A's process moves on to another session (/clear): A is gone.
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "D" });
+  assert.deepEqual(claim(r, 2, "B"), { claimed: true, review: false });
+  // A message nobody's thread leads to stays below the mark, as today.
+  theirs(r, 4, { kind: "ask" });
+  theirs(r, 5, { kind: "ask" });
+  assert.deepEqual(claim(r, 5, "B"), { claimed: true, review: false });
+  assert.deepEqual(claim(r, 4, "D"), { claimed: false, review: false });
+});
+
+test("the status names the replies in the person's threads that no session has woken for, and the newest message that is no session's in particular", () => {
+  const r = room();
+  twoSessions(r);
+  mine(r, 1, "A");
+  theirs(r, 2, { reply_to: 1 });
+  theirs(r, 3, { kind: "ask" });
+  let s = hook(r, "status");
+  assert.deepEqual(s.threadUnwoken, [2]);
+  assert.equal(s.wakeSeq, 3);
+  assert.equal(s.wakeFreeSeq, 3);
+  // Once a session woke for it, it's no longer waiting for one.
+  claim(r, 2, "A");
+  assert.equal(hook(r, "status").threadUnwoken, undefined);
+  // The newest is A's: the newest that is anyone's is older.
+  theirs(r, 4, { kind: "ask" });
+  theirs(r, 5, { reply_to: 1 });
+  s = hook(r, "status");
+  assert.equal(s.wakeSeq, 5);
+  assert.equal(s.wakeFreeSeq, 4);
+  assert.deepEqual(s.threadUnwoken, [5]);
+  // With A gone, the reply is still waiting for a wake, and it is anyone's.
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "D" });
+  s = hook(r, "status");
+  assert.deepEqual(s.threadUnwoken, [5]);
+  assert.equal(s.threadSessions, undefined);
+  assert.equal(s.wakeFreeSeq, 5);
+});
+
 test("the status tells each session's module which replies are another session's", () => {
   const r = room();
   twoSessions(r);
@@ -308,6 +373,43 @@ test("in an agent the server wakes (Codex), a reply wakes the session that sent 
   r.store.updateHookState((h) => ({ sessions: { B: h.sessions.B }, pendingWake: null }));
   theirs(r, 4, { reply_to: 1 });
   assert.equal(nextWake({ store: r.store, seen, now })?.session, "B");
+});
+
+// The same as in Claude Code (found in review on 2026-12-19, PR #241): B woke
+// for the newer message and read it, and the next check found nothing newer
+// than its mark, so A never woke for its reply.
+test("in an agent the server wakes, a reply that arrives with a newer message still wakes its session once the other woke for the newer one", () => {
+  const r = room();
+  const now = Date.now();
+  r.store.updateHookState({ sessions: { A: now - 60_000, B: now }, turns: { A: { state: "running", at: now }, B: { state: "idle", at: now } } });
+  const seen = {};
+  nextWake({ store: r.store, seen, now });
+  mine(r, 1, "A");
+  theirs(r, 2, { reply_to: 1 });
+  theirs(r, 3, { kind: "ask" });
+  // A is busy: B wakes for the newer one, which is anyone's, and reads it.
+  assert.deepEqual(pick(nextWake({ store: r.store, seen, now })), { session: "B", seq: 3 });
+  r.store.markShownRead([3]);
+  r.store.updateHookState((h) => ({ pendingWake: null, turns: { ...h.turns, A: { state: "idle", at: now }, B: { state: "running", at: now } } }));
+  assert.deepEqual(pick(nextWake({ store: r.store, seen, now })), { session: "A", seq: 2 });
+  r.store.updateHookState({ pendingWake: null });
+  assert.equal(nextWake({ store: r.store, seen, now }), null, "once");
+});
+
+test("in an agent the server wakes, once the session a reply is for is gone, another wakes for it, though it woke for a newer message already", () => {
+  const r = room();
+  const now = Date.now();
+  r.store.updateHookState({ sessions: { A: now - 60_000, B: now }, turns: { A: { state: "running", at: now }, B: { state: "idle", at: now } } });
+  const seen = {};
+  nextWake({ store: r.store, seen, now });
+  mine(r, 1, "A");
+  theirs(r, 2, { reply_to: 1 });
+  theirs(r, 3, { kind: "ask" });
+  assert.deepEqual(pick(nextWake({ store: r.store, seen, now })), { session: "B", seq: 3 });
+  r.store.markShownRead([3]);
+  // A closes: its replies are anyone's.
+  r.store.updateHookState((h) => ({ pendingWake: null, sessions: { B: h.sessions.B } }));
+  assert.deepEqual(pick(nextWake({ store: r.store, seen, now })), { session: "B", seq: 2 });
 });
 
 test("a server that wakes its own agent's sessions leaves a reply that is a Claude Code session's", () => {

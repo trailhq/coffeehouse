@@ -10,7 +10,7 @@ import { originUrl, repoTop } from "../../server/src/repo.mjs";
 import { notPostedFor, reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
 import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
-import { liveThreadSessions } from "../../server/src/thread.mjs";
+import { liveThreadSessions, unwokenThreadReplies } from "../../server/src/thread.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, isSpareFolder, settings, shares } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
 import { allOtherHouses, otherHousesNews, whoseMove, workNow } from "./for-you.mjs";
@@ -92,6 +92,18 @@ function threadSessionsOf(messages) {
   }
 }
 
+// { wakeFreeSeq, threadUnwoken } for the status, from the messages a wake may
+// be for and the sessions their threads belong to: never fails the status.
+function threadWakes(wakeable, owners) {
+  const free = wakeable.filter((m) => owners[m.seq] === undefined).at(-1)?.seq ?? 0;
+  try {
+    const unwoken = unwokenThreadReplies(store, homeDir(), wakeable);
+    return { wakeFreeSeq: free, ...(unwoken.length && { threadUnwoken: unwoken }) };
+  } catch {
+    return { wakeFreeSeq: free };
+  }
+}
+
 // This person's reviews in sessions of their own: this coffeehouse's from the
 // last day, and the ones going on in any other. Absent when there are none.
 function reviewsFor(roomId) {
@@ -156,6 +168,7 @@ function printStatus() {
   const mine = settings(homeDir());
   const leftOpen = asksToAnswer(store, mine).filter((m) => Date.now() - (m.ts ?? 0) > LEFT_OPEN_MS).at(-1);
   const work = workNow();
+  const threads = threadSessionsOf([...forMe, ...waitingReviews, ...(leftOpen ? [leftOpen] : [])]);
   emit({
     inRoom: true,
     // Whether a turn started for a message may answer it here, and how the
@@ -308,7 +321,14 @@ function printStatus() {
     // person's sessions sent, with that session, while it is there
     // (server/src/thread.mjs): only it wakes for them, so another session's
     // module leaves them. Absent when there are none.
-    ...threadSessionsOf([...forMe, ...waitingReviews, ...(leftOpen ? [leftOpen] : [])]),
+    ...threads,
+    // `wakeFreeSeq`: of the messages a wake may be for, the newest that is no
+    // session's in particular, which a session aims at when the newest is
+    // another's. `threadUnwoken`: the replies in the person's threads that no
+    // session has woken for, which may wake their own session (or any, once
+    // it is gone) though a newer message woke another first. Absent when
+    // there are none.
+    ...threadWakes(notInBackground(store.wakeable()), threads.threadSessions ?? {}),
     ...reviewsNow(),
     toAnswer: pending.toAnswer.length,
     // How many of those need me, set-aside ones left out: `questions`
