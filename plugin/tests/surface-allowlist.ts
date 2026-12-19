@@ -25,6 +25,11 @@ export default {
   "desktopOnlyTests": [
     {
       "file": "house.test.tsx",
+      "test": "in an app the room keeps its faces row, with no For you on top: only the terminal's room changed",
+      "reason": "It checks that the app's room is unchanged; the terminal's room is the test before it, which mounts on 'terminal'."
+    },
+    {
+      "file": "house.test.tsx",
       "test": "/house opens this pane, the only command that does, and the app opens it by itself in a room",
       "reason": "The app opens the pane by itself; the terminal's side, opened with /house, is its own test."
     },

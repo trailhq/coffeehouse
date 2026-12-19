@@ -22,8 +22,8 @@ import { notePress } from './one-yes'
 import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
-import type { Screen, Seat } from './house-scene'
-import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
+import type { RoomFollow, Screen, Seat } from './house-scene'
+import { HOME, back, followRoom, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
 import type { SendBox, Target } from './house-model'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
@@ -1152,6 +1152,20 @@ let topPending = false
 function toTop($: EngineInterface): void {
   void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
 }
+// A room's newest message is brought into view when the room is drawn anew,
+// and when a new message comes while the person is at the newest
+// (followRoom). In a terminal's room the messages scroll in a box of their
+// own (who is here and For you stay above it), which would otherwise open
+// at its top, the oldest. Scrolling to
+// the end, not to a message's row, also reaches a reply, which has no row of
+// its own in the timeline.
+let following: RoomFollow | null = null
+function toNewest($: EngineInterface): void {
+  void (async () => {
+    await $.clock.sleep(60).catch(() => undefined)
+    await $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
+  })()
+}
 
 // `asked`: by the person (/house, the line above the prompt), who then gets
 // the keyboard in it in a terminal.
@@ -1317,6 +1331,13 @@ export const houseHooks: Hooks = on => {
     return next(e)
   })
 
+  // Whether the person is at the room's newest message, from where they
+  // scrolled it last (the room's box counts its own rows).
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, ($, e, next) => {
+    if (following) following = { ...following, atNewest: e.offset >= e.contentRows - e.bodyRows }
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
     const can = abilitiesOf(e, rest)
@@ -1384,6 +1405,15 @@ export const houseHooks: Hooks = on => {
       )
     }
     const msgs = (await read($, heard)) ?? []
+    // The room is drawn when it is on top of what the pane shows, not a
+    // message or a person opened from it. On every surface: the app's pane
+    // scrolls as a whole and a terminal's room box on its own, and either
+    // way the end is the newest message.
+    const drawn = (await read($, nav)).at(-1)?.kind === 'room' && (await read($, roomOpen))
+    const where = drawn ? `${(await read($, viewing))?.house ?? ''}#${v.room ?? 'main'}` : null
+    const followed = followRoom(following, where, msgs.reduce((n, m) => Math.max(n, m.seq), 0))
+    following = followed.next
+    if (followed.scroll) toNewest($)
     const me = v.members.find(m => m.me)?.name ?? v.me?.who ?? null
     const showing = await read($, viewing)
     const there = showing ? ` in the coffeehouse "${showing.house}"` : ''

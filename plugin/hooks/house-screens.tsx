@@ -42,7 +42,7 @@ import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
 import { contextOf, homeModel, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
-import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
+import { terminalHome, terminalMessage, terminalMoveRow, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
 import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
@@ -567,7 +567,36 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     }
     // A room's timeline: a model, drawn for the surface's look.
     const m = roomModel(c, act)
-    return graphic ? appRoom(el, kit, m, facesRow, aloneBlock) : terminalRoom(el, kit, can, m, facesRow, aloneBlock)
+    if (graphic) return appRoom(el, kit, m, facesRow, aloneBlock)
+    // A terminal's room with Whose move has who is here as Activity's line
+    // of names and For you on top, so neither needs a trip back to
+    // Activity. A room of one keeps the faces row. The app keeps its faces
+    // row: the side panel shows For you a tab away, with pictures.
+    const head = Boolean(moves) && !alone
+    return terminalRoom(el, kit, can, m, head ? peopleLine : facesRow, aloneBlock, head ? yoursOnTop : undefined)
+  }
+
+  // In a terminal's room, what is for you, on top: how many, the first two,
+  // and what you wait on as a count. The line opens Activity, where all of
+  // it is.
+  const ROOM_YOURS = 2
+  const yoursOnTop = () => {
+    const home = homeModel(c, act)
+    const top = home.yours.slice(0, ROOM_YOURS).map(it => ({ ...it, first: false }))
+    const rest = [home.yours.length > top.length ? `${home.yours.length - top.length} more` : '', home.waiting.length ? `waiting on ${home.waiting.length}` : ''].filter(Boolean).join(' · ')
+    const row = terminalMoveRow(el, kit, can)
+    return (
+      <Box key="room-yours" flexDirection="column" gap="xs" flexShrink={0}>
+        {press('room-yours-open', 'Open Activity, with everything for you', () => act.tab('activity'), (
+          <Box flexDirection="row" alignItems="center" gap={1} {...edge}>
+            <Text size="footnote" weight="semibold">For you</Text>
+            {home.yours.length ? <Text size="footnote" weight="semibold" color="claude">{String(home.yours.length)}</Text> : <Text size="footnote" dimColor>Nothing right now</Text>}
+            <Text size="footnote" dimColor>{rest ? `· ${rest} ›` : '›'}</Text>
+          </Box>
+        ))}
+        {top.map(row)}
+      </Box>
+    )
   }
 
   // ------------------------------------------------------------ who's here
