@@ -13,7 +13,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderSurface, UiPressArgument } from 'claude-code'
 
-import type { CharacterLook, FaceStyle, Heard, HouseReply, ListedRoom, Move, OpenRoom, Place, RoomView, RoomsHere } from '../types'
+import type { AgentWaiting, CharacterLook, FaceStyle, Heard, HouseReply, ListedRoom, Move, OpenRoom, Place, RoomView, RoomsHere } from '../types'
 import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
@@ -24,7 +24,10 @@ import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
-import type { SendBox, Target } from './house-model'
+import type { Actions, HouseData, SendBox, Target } from './house-model'
+import { contextOf } from './house-model'
+import type { DecKeys } from './house-decisions'
+import { DECISION_KEYS, decisionKey, decisionsModel, hiddenAgent } from './house-decisions'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
 import { drawSetup, firstField } from './house-setup'
@@ -113,6 +116,25 @@ const handedOverSaid = atom({ plugin: 'coffeehouse', key: 'handedOverSaid' } as 
 // you can find it again and add to what you said.
 type Kept = { move: Move; at: number }
 const kept = atom({ plugin: 'coffeehouse', key: 'houseKept' } as const, [] as Kept[], { shape: 'house-kept-1' })
+// Decisions (house-decisions.ts): the one at the top, by key; what was
+// answered or hidden here; the answer in its few seconds before it goes; the
+// box for your own words, kept as the reply box is; what was answered today
+// (kept in the plugin's store too); and the people turned off or added in
+// Rules since the pane opened, so they stay listed with their switch.
+type DecLog = { at: number; text: string; by: 'you' | 'rule' }
+const decFocusAt = atom({ plugin: 'coffeehouse', key: 'houseDecFocus' } as const, null as string | null)
+const decHidden = atom({ plugin: 'coffeehouse', key: 'houseDecHidden' } as const, [] as string[])
+const decPending = atom({ plugin: 'coffeehouse', key: 'houseDecPending' } as const, null as { token: number; key: string; text: string } | null, { shape: 'house-dec-pending-1' })
+const decText = atom({ plugin: 'coffeehouse', key: 'houseDecText' } as const, '')
+const decDrawn = atom({ plugin: 'coffeehouse', key: 'houseDecDrawn' } as const, null as string | null)
+const decHas = atom({ plugin: 'coffeehouse', key: 'houseDecHas' } as const, false)
+const decLog = atom({ plugin: 'coffeehouse', key: 'houseDecLog' } as const, [] as DecLog[], { shape: 'house-dec-log-1' })
+const rulesOff = atom({ plugin: 'coffeehouse', key: 'houseRulesOff' } as const, [] as string[])
+const rulesNew = atom({ plugin: 'coffeehouse', key: 'houseRulesNew' } as const, [] as string[])
+// Your own sessions' waits hidden here, and what was answered today: kept
+// across sessions in the plugin's store.
+const DEC_HIDDEN_KEY = 'houseDecHidden'
+const DEC_LOG_KEY = 'houseDecLog'
 const sameMove = (a: Move, b: Move) => a.key === b.key && (a.room ?? '') === (b.room ?? '')
 async function keepReplied($: EngineInterface, v: RoomView | null, seq: number, me: string | null): Promise<void> {
   if (v?.kind !== 'room' || !v.moves) return
@@ -310,6 +332,7 @@ async function firstStop($: EngineInterface, s: Screen): Promise<string | null> 
     return v?.kind === 'room' && (v.room ?? 'main') !== 'main' ? 'add-name' : 'make-invite'
   }
   if (s.kind === 'peek') return 'peek-join'
+  if (s.kind === 'decisions') return 'tab-decisions'
   if (s.kind === 'rooms' || s.kind === 'houses') return null
   return 'back'
 }
@@ -801,6 +824,251 @@ async function fill($: EngineInterface, text: string): Promise<void> {
   await $.prompt.fill({ text })
 }
 
+// ---------------------------------------------------------------- decisions
+
+// An answer pressed in Decisions (house-decisions.ts) goes after a few
+// seconds, with Undo on a bar at the pane's foot until then; a second answer
+// sends the first at once. The press (or the key, 1 to 4) is the person's yes
+// to exactly what the button says, and it goes back to whoever asked by the
+// paths the pane already uses: send's reply, and react.
+const UNDO_MS = 5000
+type Answering = { token: number; key: string; typed: string | null; run: () => Promise<void> }
+let answering: Answering | null = null
+let answerToken = 0
+// What Decisions shows while it is the screen on top, for its keys: every
+// decision's key in the queue's order, the one at the top, the first control
+// of each, and the answers of the one at the top. Read by the ui.key hook,
+// which has 50 ms and so can't read anything else.
+let decKeys: (DecKeys & { runs: (() => void)[] }) | null = null
+
+const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).replace(/\s\S*$/, '')}…`)
+
+// The box for your own words, kept as the reply box's is (typeReply, setReply).
+async function typeDec($: EngineInterface, text: string): Promise<void> {
+  await update($, decText, () => text)
+  if (!steady() && (await read($, decDrawn)) !== null) await update($, decDrawn, () => null)
+  const has = text.trim() !== ''
+  if ((await read($, decHas)) !== has) await update($, decHas, () => has)
+}
+async function setDec($: EngineInterface, text: string): Promise<void> {
+  await update($, decText, () => text)
+  const drawn = steady() && text === '' ? steadyEmpty(await read($, decDrawn)) : text
+  await update($, decDrawn, () => drawn)
+  await update($, decHas, () => text.trim() !== '')
+}
+
+// The ring on the first of these that is drawn, once the screen has redrawn.
+async function focusFirst($: EngineInterface, keys: string[]): Promise<void> {
+  if (!drawnOn?.ring) return
+  await $.clock.sleep(120).catch(() => undefined)
+  for (const key of keys) {
+    const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
+    if (!(got && typeof got === 'object' && 'deny' in got && got.deny)) {
+      ringAt = key
+      return
+    }
+  }
+}
+
+async function decFocus($: EngineInterface, key: string, first: string): Promise<void> {
+  await update($, decFocusAt, () => key)
+  await setDec($, '')
+  void focusFirst($, [first, 'tab-decisions'])
+}
+
+async function logAnswer($: EngineInterface, text: string): Promise<void> {
+  const today = new Date().toDateString()
+  const entry: DecLog = { at: Date.now(), text: cut(text.replace(/\s+/g, ' ').trim(), 200), by: 'you' }
+  const next = [...(await read($, decLog)).filter(e => new Date(e.at).toDateString() === today), entry].slice(-50)
+  await update($, decLog, () => next)
+  await $.store.set(DEC_LOG_KEY, next).catch(() => undefined)
+}
+
+async function decAnswer($: EngineInterface, key: string, x: Move, how: 'draft' | 'words' | 'seen' | 'done', text: string): Promise<void> {
+  await flushAnswer($)
+  const from = x.from ?? x.who
+  const v = await read($, view)
+  // Where it was asked, and the coffeehouse on screen, as they are now: the
+  // answer goes there even if the pane shows another by the time it goes.
+  const room = x.room ?? (v?.kind === 'room' ? (v.room ?? undefined) : undefined)
+  const house = (await read($, viewing))?.house
+  const token = ++answerToken
+  const words = how === 'draft' || how === 'words'
+  const line = words ? `Sending to ${from}: “${cut(text.replace(/\s+/g, ' ').trim(), 60)}”` : how === 'seen' ? `Telling ${from} you’re on it` : `Marking ${from}’s message done`
+  answering = { token, key, typed: how === 'words' ? text : null, run: () => sendAnswer($, key, x, how, text, room, house) }
+  await update($, decPending, () => ({ token, key, text: line }))
+  // It leaves the queue while it waits to go; the next comes up.
+  await update($, decHidden, h => [...h.filter(k => k !== key), key])
+  await update($, decFocusAt, () => null)
+  if (how === 'words') await setDec($, '')
+  void focusFirst($, ['dec-o1', 'dec-hide', 'tab-decisions'])
+  void (async () => {
+    await $.clock.sleep(UNDO_MS).catch(() => undefined)
+    if (answering?.token === token) await flushAnswer($)
+  })()
+}
+
+// The answer waiting to go goes now.
+async function flushAnswer($: EngineInterface): Promise<void> {
+  const w = answering
+  if (!w) return
+  answering = null
+  await update($, decPending, p => (p?.token === w.token ? null : p))
+  await w.run()
+}
+
+// Undo: the answer doesn't go, and it is back at the top with what you typed.
+async function decUndo($: EngineInterface): Promise<void> {
+  const w = answering
+  answering = null
+  await update($, decPending, () => null)
+  if (!w) return
+  await update($, decHidden, h => h.filter(k => k !== w.key))
+  await update($, decFocusAt, () => w.key)
+  if (w.typed) await setDec($, w.typed)
+  $.ui.toast('Undone: nothing was sent.', { timeoutMs: 4000 })
+  void focusFirst($, ['dec-o1', 'dec-own', 'tab-decisions'])
+}
+
+async function sendAnswer($: EngineInterface, key: string, x: Move, how: 'draft' | 'words' | 'seen' | 'done', text: string, room: string | undefined, house: string | undefined): Promise<void> {
+  const from = x.from ?? x.who
+  const there = house ? ` in ${house}` : ''
+  const say = (line: string, toast = line, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(toast, { timeoutMs })
+  }
+  // Not sent: it comes back to the queue, and the box gets the words back.
+  const back = async (why: string) => {
+    await update($, decHidden, h => h.filter(k => k !== key))
+    if (how === 'words' && !(await read($, decText)).trim()) await setDec($, text)
+    say(why)
+  }
+  try {
+    if (how === 'seen' || how === 'done') {
+      const args = { seq: x.seq, what: how, ...(room ? { room } : {}), ...(house ? { house } : {}) }
+      const { said, isError } = await callServer($, 'react', args, `The user pressed ${how === 'done' ? 'Done' : 'On it'} on ${from}'s message #${x.seq} in Decisions, in the Coffeehouse pane.`, () => notePress(args))
+      if (isError) return void (await back(`Couldn't tell ${from}${there}: ${oneLine(said) || 'the server refused it'}`))
+      const notYet = notSentYet(said, `Your reaction to ${from}'s message`)
+      if (notYet) return void (await back(notYet))
+      say(how === 'done' ? `Marked ✓ done for ${from}${there}` : `Marked 👀 on it for ${from}${there}`, undefined, 4000)
+      await logAnswer($, text)
+    } else {
+      const args: Record<string, unknown> = { kind: x.kind === 'answer' ? 'answer' : 'tell', reply_to: x.seq, body: text.trim(), ...(room ? { room } : {}), ...(house ? { house } : {}) }
+      const consent =
+        how === 'draft'
+          ? `The user pressed Send on the suggested reply to ${from}'s message in Decisions, in the Coffeehouse pane${house ? `, showing their coffeehouse "${house}"` : ''}.`
+          : `The user typed this answer to ${from} in Decisions, in the Coffeehouse pane${house ? `, showing their coffeehouse "${house}"` : ''}, and pressed Send.`
+      const { said, isError } = await callServer($, 'send', args, consent)
+      if (isError) return void (await back(`Couldn't send to ${from}${there}: ${oneLine(said) || 'the server refused it'}`))
+      const notYet = notSentYet(said, `Your reply to ${from}${there}`)
+      if (notYet) return void (await back(notYet))
+      const v = await read($, view)
+      if (!house) await keepReplied($, v, x.seq, v?.kind === 'room' ? (v.members.find(m => m.me)?.name ?? v.me?.who ?? null) : null)
+      say(`Sent to ${from}${there}: ${text.trim()}`, `Sent to ${from}${there}`, 4000)
+      await logAnswer($, `To ${from}: ${text}`)
+    }
+    await poll($)
+  } catch (err) {
+    await back(`Couldn't answer ${from}${there}: ${oneLine(err instanceof Error ? err.message : String(err))}`)
+  }
+}
+
+// The box's Send (or Enter): the words typed, read when it is pressed.
+async function decSendTyped($: EngineInterface, key: string, x: Move, typed?: string): Promise<void> {
+  const text = (typed ?? (await read($, decText))).trim()
+  if (!text) return void $.ui.toast('Type your answer first.', { timeoutMs: 4000 })
+  await decAnswer($, key, x, 'words', text)
+}
+
+// Change the draft first: it goes in the box for your own words.
+async function decEditDraft($: EngineInterface, text: string): Promise<void> {
+  await setDec($, text)
+  void focusIn($, 'dec-own')
+}
+
+// Hide: one of your own sessions' waits, until that session asks again.
+// Kept across sessions, a hundred at most.
+async function decHide($: EngineInterface, w: AgentWaiting): Promise<void> {
+  const id = hiddenAgent(w)
+  await update($, decHidden, h => [...h.filter(k => k !== id), id])
+  const stored = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
+  const next = [...(Array.isArray(stored) ? stored : []).filter((k): k is string => typeof k === 'string' && k !== id), id].slice(-100)
+  await $.store.set(DEC_HIDDEN_KEY, next).catch(() => undefined)
+  $.ui.toast('Hidden until that session asks again.', { timeoutMs: 4000 })
+  void focusFirst($, ['dec-o1', 'dec-hide', 'tab-decisions'])
+}
+
+// Rules: the person's standing yes as it is kept (settings.json's mode and
+// answerFor, server/src/mode.mjs and people.mjs), changed by check-inbox as
+// the first send's Always allow is (statusline.ts). The press is the
+// person's own choice. This folder's coffeehouse only: the people always
+// allowed by name count in the one they were named in.
+async function alwaysAllow($: EngineInterface, name: string): Promise<void> {
+  if (await elsewhereNow($, 'Always allow')) return
+  const ok = await checkInbox($, ['answer-for', JSON.stringify([name])])
+    .then(r => (r as { ok?: unknown } | null)?.ok === true)
+    .catch(() => false)
+  if (!ok) return void $.ui.toast(`Couldn’t always allow ${name}. Ask Claude to “always allow ${name}”.`, { timeoutMs: 8000 })
+  await update($, rulesNew, n => [...n.filter(x => x !== name), name])
+  await update($, rulesOff, n => n.filter(x => x !== name))
+  $.ui.log(`${name} is always allowed now: your Claude answers their questions from what it knows.`)
+  $.ui.toast(`${name} is always allowed now. Anything that decides something still comes to Decisions.`, { timeoutMs: 6000 })
+  await poll($)
+}
+async function setRule($: EngineInterface, name: string | null, turnOn: boolean): Promise<void> {
+  if (await elsewhereNow($, 'Rules')) return
+  if (name !== null && turnOn) return alwaysAllow($, name)
+  const step = name === null ? ['mode', turnOn ? 'auto' : 'manual'] : ['stop-answer-for', name]
+  const ok = await checkInbox($, step)
+    .then(r => (r as { ok?: unknown } | null)?.ok === true)
+    .catch(() => false)
+  if (!ok) return void $.ui.toast('Coffeehouse couldn’t change that rule. Ask Claude, or use /coffeehouse:mode.', { timeoutMs: 8000 })
+  if (name !== null) {
+    await update($, rulesOff, n => [...n.filter(x => x !== name), name])
+    await update($, rulesNew, n => n.filter(x => x !== name))
+  }
+  const said =
+    name !== null
+      ? `${name} is no longer always allowed: their questions wait for you.`
+      : turnOn
+        ? 'Auto is on: what you ask for goes without a second question, and teammates’ questions are answered from what your Claude knows.'
+        : 'Manual: every message is a draft first, and your yes sends it.'
+  $.ui.log(said)
+  $.ui.toast(said, { timeoutMs: 6000 })
+  await poll($)
+}
+
+// What Decisions keeps across sessions: your sessions' waits hidden, and
+// what was answered today. An answer left waiting by a reload never went:
+// it shows again.
+async function loadDecisions($: EngineInterface): Promise<void> {
+  const hidden = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
+  const stillHidden = Array.isArray(hidden) ? hidden.filter((k): k is string => typeof k === 'string') : []
+  const now = await read($, decHidden)
+  await update($, decHidden, () => [...new Set([...now, ...stillHidden])])
+  const stale = await read($, decPending)
+  if (stale && answering?.token !== stale.token) {
+    await update($, decPending, () => null)
+    await update($, decHidden, h => h.filter(k => k !== stale.key))
+  }
+  const today = new Date().toDateString()
+  const log = await $.store.get(DEC_LOG_KEY).catch(() => undefined)
+  if (Array.isArray(log)) {
+    const fit = log.filter((e): e is DecLog => Boolean(e) && typeof e === 'object' && typeof (e as DecLog).at === 'number' && typeof (e as DecLog).text === 'string' && ((e as DecLog).by === 'you' || (e as DecLog).by === 'rule'))
+    await update($, decLog, () => fit.filter(e => new Date(e.at).toDateString() === today).slice(-50))
+  }
+}
+
+// This session's id, so a wait of its own says "this chat".
+async function sessionIdOf($: EngineInterface): Promise<string | null> {
+  try {
+    const id = await $.session.id()
+    return typeof id === 'string' && id ? id : null
+  } catch {
+    return null
+  }
+}
+
 async function makeAgent($: EngineInterface): Promise<void> {
   const v = await read($, view)
   await fill($, makeAgentPrompt(v?.kind === 'room' ? v.room : null))
@@ -811,13 +1079,14 @@ async function makeAgent($: EngineInterface): Promise<void> {
   })()
 }
 
-// Activity (what needs you), Rooms (the list), or the room you're in,
-// opened from Rooms: Back there goes to Rooms.
-async function showTab($: EngineInterface, to: 'activity' | 'rooms' | 'room'): Promise<void> {
+// Decisions (what waits on your answer), Activity (what needs you), Rooms
+// (the list), or the room you're in, opened from Rooms: Back there goes to
+// Rooms.
+async function showTab($: EngineInterface, to: 'decisions' | 'activity' | 'rooms' | 'room'): Promise<void> {
   await closeReply($)
   await forgetDone($)
   await update($, roomOpen, () => to === 'room')
-  await update($, nav, () => (to === 'rooms' ? [HOME, { kind: 'rooms' }] : [HOME]))
+  await update($, nav, () => (to === 'rooms' ? [HOME, { kind: 'rooms' }] : to === 'decisions' ? [HOME, { kind: 'decisions' }] : [HOME]))
   // A room opens at its newest message, as a chat does; a tab at its top.
   scrollSoon($, to === 'room' ? 'end' : 'start')
 }
@@ -1162,6 +1431,7 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   await update($, nav, () => [HOME])
   await update($, shown, () => PAGE)
   await loadFaces($)
+  await loadDecisions($).catch(() => undefined)
   // A reopened pane draws the box with what was typed before.
   await setFoot($, await read($, draft))
   await closeReply($)
@@ -1241,6 +1511,7 @@ async function startHouse($: EngineInterface): Promise<void> {
   roomActions.houseChanged = (said: string) => changed($, said)
   await update($, viewing, () => null)
   await closeReply($)
+  await loadDecisions($).catch(() => undefined)
   // A phone (Remote Control) draws no pane: a terminal with one attached is
   // still a terminal here (surface.ts's docksPanes).
   const inApp = docksPanes(await $.session.surfaces())
@@ -1294,6 +1565,19 @@ export const houseHooks: Hooks = on => {
     return {}
   })
 
+  // Decisions' keys, in a terminal (house-decisions.ts's decisionKey says
+  // which do what, and when they go on as typed). Decided from what the last
+  // drawing showed, as a key has 50 ms.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: [...DECISION_KEYS] }, async ($, e, next) => {
+    const keys = decKeys
+    const does = decisionKey(e.key, e, ringAt, keys, answering !== null)
+    if ('pass' in does) return next(e)
+    if ('undo' in does) void decUndo($)
+    else if ('focus' in does) void decFocus($, does.focus, does.first)
+    else if ('answer' in does) keys?.runs[does.answer - 1]?.()
+    return {}
+  })
+
   // Which control was pressed, for the ring to go back to it (the keyboard,
   // above). Only noted: the press goes on.
   on('ui.press', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
@@ -1314,6 +1598,13 @@ export const houseHooks: Hooks = on => {
     // Said and seen: the hand-over's line goes with the pane, as Undo does.
     await update($, handedOverSaid, () => null)
     await update($, lastDone, () => null)
+    // An answer waiting in Decisions goes now: it was pressed, and its Undo
+    // goes with the pane. What was turned on or off there is listed afresh.
+    await flushAnswer($).catch(() => undefined)
+    await update($, decFocusAt, () => null)
+    await update($, rulesOff, () => [])
+    await update($, rulesNew, () => [])
+    decKeys = null
     return next(e)
   })
 
@@ -1388,9 +1679,10 @@ export const houseHooks: Hooks = on => {
     const showing = await read($, viewing)
     const there = showing ? ` in the coffeehouse "${showing.house}"` : ''
     const people = peopleOf(v, msgs)
-    return drawHouse(
-      { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
-      {
+    // An answer waiting to go that this module no longer holds (a reload
+    // dropped it) has no Undo to offer: loadDecisions brings it back.
+    const pending = await read($, decPending)
+    const data: HouseData = {
         can,
         nav: await read($, nav),
         view: withKept(v, await read($, kept), await read($, stopped), showing?.house ?? null),
@@ -1427,8 +1719,17 @@ export const houseHooks: Hooks = on => {
         repo: await repoOffer($, v),
         undo: await read($, lastDone),
         originals: await read($, originals),
-      },
-      {
+        decFocus: await read($, decFocusAt),
+        decHidden: await read($, decHidden),
+        decPending: pending && answering?.token === pending.token ? { key: pending.key, text: pending.text } : null,
+        decDrawn: await read($, decDrawn),
+        decHas: await read($, decHas),
+        decLog: await read($, decLog),
+        rulesOff: await read($, rulesOff),
+        rulesNew: await read($, rulesNew),
+        mySession: await sessionIdOf($),
+      }
+    const actions: Actions = {
         go: s => void goTo($, s),
         // The guide, opened from the ? in the top row; a Try it in it. Each
         // is one of the guide's moments for the counts.
@@ -1540,8 +1841,25 @@ export const houseHooks: Hooks = on => {
         keepPrivate: () => void keepPrivate($),
         undoDone: () => void undoDone($),
         toggleOriginal: seq => void update($, originals, o => (o.includes(seq) ? o.filter(x => x !== seq) : [...o, seq])),
-      },
-    )
+        decFocus: (key, first) => void decFocus($, key, first),
+        decAnswer: (key, x, how, text) => void decAnswer($, key, x, how, text),
+        decType: text => void typeDec($, text),
+        decSendTyped: (key, x, typed) => void decSendTyped($, key, x, typed),
+        decEditDraft: text => void decEditDraft($, text),
+        decUndo: () => void decUndo($),
+        decHide: w => void decHide($, w),
+        alwaysAllow: name => void alwaysAllow($, name),
+        setRule: (name, turnOn) => void setRule($, name, turnOn),
+      }
+    // Decisions' keys act on what it shows now (the ui.key hook below).
+    const top = data.nav[data.nav.length - 1]
+    if (top?.kind === 'decisions') {
+      const m = decisionsModel(contextOf(data), actions)
+      const firsts = new Map(m.order.map((k, i) => [k, i < m.teammates.length ? 'dec-o1' : 'dec-hide'] as const))
+      const runs = m.focused?.options.map(o => o.act.run) ?? []
+      decKeys = { order: m.order, focused: m.focused?.key ?? null, firsts, options: runs.length, runs }
+    } else decKeys = null
+    return drawHouse({ Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) }, data, actions)
   })
 }
 

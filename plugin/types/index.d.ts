@@ -74,6 +74,17 @@ export type Move = {
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
 export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
+// One of the person's own sessions on this computer that waits on them: a
+// permission Claude Code asked for, or a question it put (its Notification
+// hook; server/src/waiting.mjs). What Claude Code itself said, the session's
+// folder (its name, and its path with ~ for home), the desktop app's id for
+// its chat, and since when. Never anything a teammate wrote.
+export type AgentWaiting = { session: string; kind: 'permission' | 'question'; message: string; folder?: string; path?: string; chat?: string; at: number; ago: string; minutes: number }
+// What answers for the person here, for the room pane's Rules: the people
+// always allowed who count here (with the login the relay vouched for, and
+// whether tools may run for them), the teammates who could be named, and
+// whether a repo publishes this coffeehouse.
+export type Rules = { people: { name: string; login?: string; acts?: boolean }[]; nameable: string[]; published: boolean }
 // A message that went out today without asking the person first (auto).
 export type SentForYou = { seq: number; to: string[]; body: string; ago: string }
 export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo; review?: { kind: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr: string } }
@@ -180,6 +191,15 @@ export type RoomView =
       handOverToYou: { from: string; at: number } | null
       handOverPending: { to: string; at: number } | null
       handedOver: { from: string; to: string; at: number } | null
+      // How the person's messages go out (null: not chosen yet), and whether
+      // teammates' questions are answered here without them. Absent from an
+      // older script.
+      mode?: 'auto' | 'manual' | null
+      autoAnswer?: boolean
+      // The person's own sessions that wait on them, the longest first, and
+      // what answers for them here. Absent from an older script.
+      agentsWaiting?: AgentWaiting[]
+      rules?: Rules | null
     }
 
 // One thing a teammate told the room, as check-inbox's `person` prints it;
@@ -300,6 +320,12 @@ export type HouseScreen =
   | { kind: 'howto' }
   // The person's coffeehouses, from the name in the top row.
   | { kind: 'houses' }
+  // Decisions, the first tab: what waits on the person's answer, from
+  // teammates and from their own sessions; and its two pages, the rules
+  // that answer for them and what was answered today.
+  | { kind: 'decisions' }
+  | { kind: 'rules' }
+  | { kind: 'answered' }
 // How faces are drawn in the room pane: initials on a colour, or the
 // café's pixel characters. Kept across sessions in the plugin's store.
 export type FaceStyle = 'initials' | 'characters'
@@ -376,6 +402,21 @@ declare module 'claude-code' {
       // and the replies whose original is opened whole.
       houseLastDone: Shaped<{ seq: number; from: string; room?: string; kept?: { move: Move; at: number } } | null>
       houseOriginals: number[]
+      // Decisions: the one open at the top, by its key (null: the first);
+      // what was answered or hidden here and isn't to show while it goes;
+      // the answer in its few seconds before it goes, for Undo; what is
+      // typed in the box for your own words, as the reply box keeps it; what
+      // was answered today; and the people turned off or added in Rules
+      // since the pane opened, so they stay listed.
+      houseDecFocus: string | null
+      houseDecHidden: string[]
+      houseDecPending: Shaped<{ token: number; key: string; text: string } | null>
+      houseDecText: string
+      houseDecDrawn: string | null
+      houseDecHas: boolean
+      houseDecLog: Shaped<{ at: number; text: string; by: 'you' | 'rule' }[]>
+      houseRulesOff: string[]
+      houseRulesNew: string[]
     }
   }
 }

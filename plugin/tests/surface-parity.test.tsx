@@ -102,6 +102,11 @@ const HELD_ACTIVITY = {
   needsYou: [...ROOM.needsYou, { seq: 207, from: 'Prats', kind: 'ask', to: ['Shrish'], body: 'Launch post is up for review', ago: '2h ago', mine: null, reactions: [], draft: HELD }],
   needsYouCount: 2,
 } as unknown as Status
+// Decisions: a question with your Claude's draft from a teammate, and a
+// session of yours waiting on a permission, which the desktop app can open;
+// one teammate always allowed, another who could be.
+const WAITS = [{ session: 'sess-1', kind: 'permission', message: 'Claude needs your permission to use Bash', folder: 'web', path: '~/code/web', chat: 'local_def-456', at: 5, ago: '5m ago', minutes: 5 }]
+const DECIDING = { ...HELD_ACTIVITY, mode: 'manual', autoAnswer: false, agentsWaiting: WAITS, rules: { people: [{ name: 'Rushabh', login: 'rnagda' }], nameable: ['Rushabh', 'Prats'], published: false } } as unknown as Status
 // A hand-over of the coffeehouse: offered to you, and your own offer waiting.
 const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
 const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status
@@ -235,6 +240,11 @@ const PANES: Pane[] = [
       { screen: 'activity, just marked done', status: ACTIVITY, path: ['mv-seq_207_Prats-t-done'] },
       { screen: 'activity, a reply', status: REPLY, path: [] },
       { screen: 'activity, a reply, original opened', status: REPLY, path: ['original-207'] },
+      { screen: 'decisions', status: DECIDING, path: ['tab-decisions'] },
+      { screen: 'decisions, your session at the top', status: DECIDING, path: ['tab-decisions', 'dc-ag-sess-1-q'] },
+      { screen: 'decisions, changing the draft', status: DECIDING, path: ['tab-decisions', 'dec-o2'] },
+      { screen: 'rules', status: DECIDING, path: ['tab-decisions', 'dec-rules'] },
+      { screen: 'answered today', status: DECIDING, path: ['tab-decisions', 'dec-answered'] },
     ],
   },
 ]

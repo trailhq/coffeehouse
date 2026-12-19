@@ -6,6 +6,7 @@ import { noteSessionFresh, nobodyThere } from "../../server/src/attended.mjs";
 import { isShortWake } from "../../server/src/wake.mjs";
 import { keepLauncher } from "../status-line.mjs";
 import { bindAgentSession, homeDir, noteSessionStarted, sessionStarted } from "../../server/src/store.mjs";
+import { clearWaiting, noteWaiting, waitingKind } from "../../server/src/waiting.mjs";
 import { heldAs, inThisTurn, noteWokenAnswer } from "./checks.mjs";
 import { trackAsks } from "./for-you.mjs";
 import { AGENT, claudePid, DECLARED, event, FEATURES, input, MINE, session, store } from "./setup.mjs";
@@ -75,6 +76,29 @@ export function startHookEvent() {
   if (session && event === "tool") {
     touchSession();
     noteWokenAnswer();
+  }
+}
+
+// A Claude Code session that waits on the person (a permission, a question),
+// for the room pane's Decisions in any session on this computer
+// (server/src/waiting.mjs), in or out of a coffeehouse: its notification
+// notes it, and anything it does after takes it off. Only Claude Code's: its
+// notifications are the ones read here. Never worth failing a hook for.
+export function noteWaitingSession() {
+  if (AGENT || FEATURES.serverWake) return;
+  const sid = typeof input.session_id === "string" ? input.session_id : null;
+  if (!sid) return;
+  try {
+    if (event === "notify") {
+      const kind = waitingKind(input.notification_type, input.message);
+      if (!kind) return;
+      const chat = /^local_[A-Za-z0-9-]{1,64}$/.test(process.env.CLAUDE_CODE_HOST_SESSION_ID ?? "") ? process.env.CLAUDE_CODE_HOST_SESSION_ID : null;
+      noteWaiting(homeDir(), { session: sid, kind, message: input.message, folder: store.projectDir, chat, pid: claudePid });
+    } else if (["session", "prompt", "tool", "stop"].includes(event)) {
+      clearWaiting(homeDir(), sid);
+    }
+  } catch {
+    // The pane lists one fewer, or one too many until its time is up.
   }
 }
 

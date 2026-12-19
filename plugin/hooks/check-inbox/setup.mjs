@@ -38,7 +38,7 @@ export const event = args[0];
 // Whether this run has answered already (see emit): a session's start says
 // one thing, not two.
 export let emitted = false;
-const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work", "clear-sent", "clear-move"].includes(event);
+const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "stop-answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work", "clear-sent", "clear-move"].includes(event);
 // What every event shares, set by setUp() in check-inbox.mjs's order;
 // `room` is read after the pretool hold (readRoom).
 export let input, session, claudePid, bound, folderHouse, looking, house, store, room;

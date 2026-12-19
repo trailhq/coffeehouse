@@ -4,8 +4,9 @@ import type { RenderNode } from 'claude-code'
 import type { Actions, El, HouseData } from '../hooks/house-model'
 import { contextOf, homeModel, openedModel, roomModel, roomsModel } from '../hooks/house-model'
 import { kitOf } from '../hooks/house-kit'
-import { terminalHome, terminalMessage, terminalRoom, terminalRooms } from '../hooks/house-terminal'
-import { appHome, appMessage, appRoom, appRooms } from '../hooks/house-app'
+import { terminalDecisions, terminalHome, terminalMessage, terminalRoom, terminalRooms } from '../hooks/house-terminal'
+import { appDecisions, appHome, appMessage, appRoom, appRooms } from '../hooks/house-app'
+import { answeredModel, decisionsModel, hiddenAgent, rulesModel } from '../hooks/house-decisions'
 import { peopleOf } from '../hooks/house-scene'
 import type { InRoom, Screen } from '../hooks/house-scene'
 import { roomView } from '../hooks/room-scene'
@@ -29,8 +30,9 @@ const APP_ONLY: { id: RegExp; why: string }[] = [
 // Drawn in place of the bar's icons by an app that has none to draw: the
 // same three as the bar, so not drawn by one that has them, nor the terminal.
 const NO_ICONS_ONLY = /^tl-\d+-reply$/
-// Not actions of a model: the reply box's field and its send icon.
-const FIELD = /^(input:reply-\d+|reply-\d+-send)$/
+// Not actions of a model: the reply box's field and its send icon, and
+// Decisions' box for your own words and its send icon.
+const FIELD = /^(input:reply-\d+|reply-\d+-send|input:dec-own|dec-own-send)$/
 
 const msg = (seq: number, from: string, kind: string, to: string[], body: string, extra: Partial<Heard> = {}): Heard => ({ seq, from, kind, to, ago: `${seq % 60}m ago`, minutes: seq % 60, body, reactions: [], agent: 'Claude', ...extra })
 const HISTORY: Heard[] = [
@@ -75,6 +77,25 @@ const STATUS = {
   moves: MOVES,
   sentForYou: [{ seq: 9, to: ['Rushabh'], body: 'Please review PR 193.', ago: '2m' }],
 } as unknown as Status
+
+// Decisions: the room above, with a review asked of you that nobody has
+// started, a session of yours waiting on a permission (its chat opens in the
+// desktop app), one teammate always allowed and another who could be.
+const PR41 = { url: 'https://github.com/acme/app/pull/41', number: 41, repo: 'app', title: 'Fix the build', state: 'open' }
+const WAITS = [{ session: 'sess-1', kind: 'permission', message: 'Claude needs your permission to use Bash', folder: 'web', path: '~/code/web', chat: 'local_def-456', at: 5, ago: '5m ago', minutes: 5 }]
+const DECIDING = {
+  ...STATUS,
+  moves: { ...MOVES, yours: [...MOVES.yours, { key: 'github.com/acme/app#41|Prats', seq: 215, who: 'Prats', from: 'Prats', kind: 'review', line: 'Review PR 41 · Fix the build', ago: '30m', pr: PR41, body: 'Can you review PR 41?' }] },
+  mode: 'manual',
+  autoAnswer: false,
+  agentsWaiting: WAITS,
+  rules: { people: [{ name: 'Rushabh', login: 'rnagda' }], nameable: ['Rushabh', 'Prats'], published: false },
+} as unknown as Status
+const NOTHING = { ...STATUS, moves: { ...MOVES, yours: [] }, agentsWaiting: [], rules: { people: [], nameable: [], published: false } } as unknown as Status
+const deciding = (status: Status, over: Partial<HouseData> = {}): Partial<HouseData> => {
+  const view = roomView(status) as InRoom
+  return { view, people: peopleOf(view, HISTORY), nav: [{ kind: 'room' }, { kind: 'decisions' }] as Screen[], ...over }
+}
 
 const EL = { Box: 'Box', Text: 'Text', Button: 'Button', Markdown: 'Markdown', Input: 'Input' } as unknown as El
 const APP_EL = { ...EL, Svg: 'Svg' } as unknown as El
@@ -184,6 +205,34 @@ const SCREENS: Screen_[] = [
     model: d => roomsModel(contextOf(d), ACT),
     terminal: (d, m) => terminalRooms(EL, kitOf(EL, contextOf(d), ACT), d.can, m),
     app: (d, m) => appRooms(APP_EL, kitOf(APP_EL, contextOf(d), ACT), m),
+  },
+  ...[
+    { name: 'decisions, a question with a draft at the top', over: deciding(DECIDING) },
+    { name: 'decisions, a review at the top', over: deciding(DECIDING, { decFocus: 'dc-github_com_acme_app_41_Prats#215' }) },
+    { name: 'decisions, your session at the top', over: deciding(DECIDING, { decFocus: hiddenAgent(WAITS[0] as never) }) },
+    { name: 'decisions, changing the draft', over: deciding(DECIDING, { decDrawn: 'Yes, it is up on staging.', decHas: true }) },
+    { name: 'decisions, nothing waits', over: deciding(NOTHING) },
+  ].map(x => ({
+    ...x,
+    model: (d: HouseData) => decisionsModel(contextOf(d), ACT),
+    terminal: (d: HouseData, m: never) => terminalDecisions(EL, kitOf(EL, contextOf(d), ACT), d.can, m),
+    app: (d: HouseData, m: never) => appDecisions(APP_EL, kitOf(APP_EL, contextOf(d), ACT), d.can, m),
+  })),
+  ...[
+    { name: 'rules', over: deciding(DECIDING, { nav: [{ kind: 'room' }, { kind: 'decisions' }, { kind: 'rules' }] as Screen[], rulesOff: ['Prats'] }) },
+    { name: 'rules, in another coffeehouse', over: deciding({ ...DECIDING, lookingAt: 'pricing' } as unknown as Status, { nav: [{ kind: 'room' }, { kind: 'decisions' }, { kind: 'rules' }] as Screen[] }) },
+  ].map(x => ({
+    ...x,
+    model: (d: HouseData) => rulesModel(contextOf(d), ACT),
+    terminal: (d: HouseData, m: never) => kitOf(EL, contextOf(d), ACT).rulesPage(m),
+    app: (d: HouseData, m: never) => kitOf(APP_EL, contextOf(d), ACT).rulesPage(m),
+  })),
+  {
+    name: 'answered today',
+    over: deciding(DECIDING, { nav: [{ kind: 'room' }, { kind: 'decisions' }, { kind: 'answered' }] as Screen[], decLog: [{ at: Date.now(), text: 'To Prats: Yes, it is up on staging.', by: 'you' }] }),
+    model: d => answeredModel(contextOf(d), ACT),
+    terminal: (d, m) => kitOf(EL, contextOf(d), ACT).answeredPage(m),
+    app: (d, m) => kitOf(APP_EL, contextOf(d), ACT).answeredPage(m),
   },
   {
     name: 'room timeline',

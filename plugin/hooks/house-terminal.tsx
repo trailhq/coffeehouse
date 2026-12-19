@@ -7,14 +7,15 @@
 // inline pane).
 //
 // What it leaves out, and why: pictures (the faces are initials), the hover
-// bars (their actions are the row's words), and the claude:// link to the
-// chat working on an item (a terminal can't open it; listed in
-// plugin/tests/surface-allowlist.ts).
+// bars (their actions are the row's words), and the claude:// links to the
+// chat working on an item and to a session of yours that waits on you (a
+// terminal can't open them; listed in plugin/tests/surface-allowlist.ts).
 
 import type { RenderNode } from 'claude-code'
 import type { El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomItem, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
+import type { DecisionsModel, QueueRow } from './house-decisions'
 import type { Abilities } from './surface'
 
 // Activity: For you, then who's here (For you first in a short pane, so
@@ -281,6 +282,59 @@ export function terminalRoom(el: El, kit: Kit, can: Abilities, m: RoomModel, fac
       {kit.reconnecting(m.reconnecting)}
       <Box key="timeline" flexDirection="column" flexGrow={1} gap="sm" minHeight={0} overflowY="scroll">
         {rows.length ? rows : m.alone && !m.onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', m.empty)}</Box>}
+      </Box>
+    </Box>
+  )
+}
+
+// Decisions: the one at the top, its answers a Tab apart and numbered for
+// the keys 1 to 4, what else can be done with it, then the queue as lines
+// (› marks the one at the top), and Rules and Answered today. All of it is
+// what scrolls, so a short pane follows the keyboard down it. A session of
+// yours that waits says where it is: a terminal can't open it.
+export function terminalDecisions(el: El, kit: Kit, can: Abilities, m: DecisionsModel): RenderNode {
+  const { Box, Text } = el
+  const { face, small, edge, toolWords, rowPress, sectionHead, claudeMark, decisionTop } = kit
+  const x = m.focused
+  const queueRow = (r: QueueRow) => (
+    <Box key={`${r.k}-row`} flexDirection="column" flexShrink={0}>
+      {rowPress(r.select.id, r.select.label, r.select.run, (
+        <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+          <Text {...(r.current ? { color: 'claude' } : { dimColor: true })}>{r.current ? '›' : ' '}</Text>
+          {r.face ? face(`${r.k}-face`, r.face, 20) : claudeMark(`${r.k}-face`)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text wrap="truncate-end" {...(r.current ? { weight: 'semibold' as const } : {})}>{r.title}</Text>
+            {can.short ? null : <Text size="footnote" wrap="truncate-end" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.sub}</Text>}
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  )
+  const group = (key: string, title: string, rows: QueueRow[]) =>
+    rows.length ? (
+      <Box key={key} flexDirection="column" flexShrink={0}>
+        {sectionHead(`${key}-h`, title, rows.length, false)}
+        {rows.map(queueRow)}
+      </Box>
+    ) : null
+  return (
+    <Box key="decisions" flexDirection="column" gap={can.short ? 'sm' : 'md'} overflowY="scroll" paddingRight={can.short ? 0 : 3} {...edge}>
+      {x ? (
+        <Box key="dec-card" flexDirection="column" gap="sm" flexShrink={0}>
+          {decisionTop(x)}
+          {toolWords('dec-links', x.links)}
+          {x.options.length && can.ring ? small('dec-keys', m.keys) : null}
+        </Box>
+      ) : m.empty ? (
+        <Box key="dec-empty" flexDirection="column" flexShrink={0}>
+          <Text weight="semibold">{m.empty.title}</Text>
+          {small('dec-empty-t', m.empty.line)}
+        </Box>
+      ) : null}
+      {group('dec-teammates', 'Teammates waiting on you', m.teammates)}
+      {group('dec-agents', 'Your agents, paused', m.agents)}
+      <Box key="dec-foot" flexDirection="row" flexShrink={0}>
+        {toolWords('dec-pages', [m.rules, m.answered])}
       </Box>
     </Box>
   )
