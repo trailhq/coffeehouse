@@ -166,7 +166,7 @@ export function okayFor(house, { to, body, review }, now = Date.now()) {
 // uses, a private key, a link with a password in it, or a line of an .env
 // file. It only ever holds a message back for the person to look at. The same
 // list as in hooks/one-yes.ts; a test keeps them equal.
-const SECRETS = [
+export const SECRETS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)?[-_A-Za-z0-9]{20,}/,
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,})/,
@@ -191,6 +191,18 @@ export function noteSentForYou(store, seq, now = Date.now()) {
   if (!Number.isInteger(seq) || seq < 1) return;
   const kept = store.readJson(SENT_FILE, []).filter((s) => s.seq !== seq && now - s.at < SENT_MS);
   store.writeJson(SENT_FILE, [...kept, { seq, at: now }].slice(-50));
+}
+
+// Clear on one in the pane, or Clear all: `older` takes every one sent up to
+// it too, the ones past what the pane lists included, and leaves one that
+// went out after the pane last looked. Only this list: the message stays in
+// the room, and nobody is told.
+export function clearSentForYou(store, seq, { older = false } = {}) {
+  if (!Number.isInteger(seq) || seq < 1) return false;
+  const all = store.readJson(SENT_FILE, []);
+  const kept = all.filter((s) => (older ? s.seq > seq : s.seq !== seq));
+  if (kept.length !== all.length) store.writeJson(SENT_FILE, kept);
+  return true;
 }
 
 // The messages themselves, newest first.

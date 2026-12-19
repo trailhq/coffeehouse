@@ -267,6 +267,26 @@ export function whoTo(m: { from: string; to: readonly string[] }, me: string | n
   return { from: name(m.from), to: m.to.length ? m.to.map(name).join(', ') : 'room' }
 }
 
+// Who a message is from and for, said the same way everywhere the pane
+// shows one: "Gaurav → Anay in #main", "Gaurav → Everyone in #main", with
+// You for me on either side. `toMe`: it names me.
+export type Route = { from: string; to: string; room: string; toMe: boolean }
+export function routeOf(m: { from: string; to: readonly string[] }, me: string | null, room: string): Route {
+  const w = whoTo(m, me)
+  return { from: w.from, to: w.to === 'room' ? 'Everyone' : w.to, room, toMe: Boolean(me && m.from !== me && m.to.includes(me)) }
+}
+// Who a message replies to, for a reply shown away from its thread (For
+// you): "Prats replied to Rushabh". From what the room's history holds, else
+// what needs-you kept of it; null when it starts something.
+export function repliedToOf(seq: number, heard: readonly { seq: number; from: string; replyTo?: number }[], kept?: { from: string } | null): string | null {
+  const h = heard.find(x => x.seq === seq)
+  const parent = h?.replyTo !== undefined ? heard.find(x => x.seq === h.replyTo) : undefined
+  return parent?.from ?? kept?.from ?? null
+}
+export function routeText(r: Route): string {
+  return `${r.from} → ${r.to} in #${r.room}`
+}
+
 // Which agent sent it, for the message's own screen: "Rushabh's Claude", or
 // the agent member itself.
 export function sentBy(m: { from: string; agent?: string }, me: string | null): string | null {
@@ -278,17 +298,34 @@ export function sentBy(m: { from: string; agent?: string }, me: string | null): 
 
 export type Thread = { message: Heard | null; parent: Heard | null; replies: Heard[] }
 
-// A message, the one it answers, and its replies oldest first: what opening
-// a message shows.
-export function threadOf(seq: number, heard: readonly Heard[]): Thread {
-  const message = heard.find(h => h.seq === seq) ?? null
-  const parent = message?.replyTo !== undefined ? (heard.find(h => h.seq === message.replyTo) ?? null) : null
-  const replies = heard.filter(h => h.replyTo === seq).sort((a, b) => a.seq - b.seq)
-  return { message, parent, replies }
+// The message a thread starts with: follow what each message replies to
+// up to one that replies to nothing kept here. As in Slack, a reply to a
+// reply is still the first message's thread.
+export function rootOf(seq: number, heard: readonly Heard[]): number {
+  const bySeq = new Map(heard.map(h => [h.seq, h]))
+  let at = seq
+  const seen = new Set<number>()
+  for (let h = bySeq.get(at); h?.replyTo !== undefined && bySeq.has(h.replyTo) && !seen.has(h.replyTo); h = bySeq.get(at)) {
+    seen.add(at)
+    at = h.replyTo
+  }
+  return at
 }
 
-export function replyCount(seq: number, heard: readonly Heard[]): number {
-  return heard.filter(h => h.replyTo === seq).length
+// A whole thread, flat: the message it starts with, then every reply in it,
+// however deep, oldest first. Opening any message in it shows this.
+// `parent` stays for older callers and is always null now.
+export function threadOf(seq: number, heard: readonly Heard[]): Thread {
+  const root = rootOf(seq, heard)
+  const message = heard.find(h => h.seq === root) ?? null
+  const inIt = new Set([root])
+  // Messages arrive in order, but a pass per level keeps an odd order right.
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const h of heard) if (h.replyTo !== undefined && inIt.has(h.replyTo) && !inIt.has(h.seq)) (inIt.add(h.seq), (grew = true))
+  }
+  const replies = heard.filter(h => h.seq !== root && inIt.has(h.seq)).sort((a, b) => a.seq - b.seq)
+  return { message, parent: null, replies }
 }
 
 // A message's reactions said plainly: "✓ Done by Prats · 👀 Anay is on it".
@@ -305,12 +342,6 @@ export function reactionLine(m: { reactions?: { who: string; what: 'done' | 'see
     parts.push(`👀 ${names === 'you' ? 'You’re' : `${names[0]!.toUpperCase()}${names.slice(1)} ${seen.length === 1 ? 'is' : 'are'}`} on it`)
   }
   return parts.join(' · ')
-}
-
-// What sits under a message in a list: its replies and reactions, or nothing.
-export function metaLine(m: Heard, heard: readonly Heard[], me: string | null): string {
-  const n = replyCount(m.seq, heard)
-  return [n ? `${n} ${n === 1 ? 'reply' : 'replies'}` : '', reactionLine(m, me)].filter(Boolean).join(' · ')
 }
 
 // The room's messages for the timeline: replies sit inside their message,
@@ -332,8 +363,3 @@ export function stopAgentPrompt(s: Seat): string {
   return `Stop my coffeehouse agent "${s.name}"`
 }
 
-// Ask, on a person: their agent by its word when known; an agent by name.
-export function askPromptFor(s: Seat, agentWord: string | null): string {
-  if (s.isAgent) return `Ask ${s.name} `
-  return `Ask ${s.name}'s ${agentWord ?? 'agent'} `
-}

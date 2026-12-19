@@ -137,3 +137,19 @@ test("a message's label says what it is and who it's for", () => {
   assert.equal(M.labelFor({ kind: "answer", to: ["Sam", "Ann", "Bo"] }), "Answers Sam, Ann and 1 more");
   assert.equal(M.labelFor({ kind: "tell", to: [] }), "To everyone");
 });
+
+test("what someone is working on comes from the room's pull request titles, and goes when they have none", () => {
+  const { M } = cafeModel();
+  const data = room("active");
+  data.status.working = { Me: "readable pane in VS Code", Sam: "iOS push for answers" };
+  M.apply(data, true);
+  // Its first word is capitalised, unless it has capitals of its own.
+  assert.equal(M.me.working, "Readable pane in VS Code");
+  assert.equal(M.people.get("Sam").working, "iOS push for answers");
+  delete data.status.working.Sam;
+  M.apply(data, false);
+  assert.equal(M.people.get("Sam").working, null);
+  // A page from before the room said what people work on shows nothing.
+  M.apply(room("active"), false);
+  assert.equal(M.me.working, null);
+});

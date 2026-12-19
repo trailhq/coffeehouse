@@ -132,7 +132,7 @@ test("a private room starts with a key of its own, wrapped for this device", asy
     [["pricing", "private", true]],
   );
   // Its messages go out sealed with its key, not the coffeehouse's.
-  void conn.send({ kind: "tell", body: "just us", room: rid }, 50);
+  void conn.send({ kind: "tell", body: "just us", room: rid }, 50).catch(() => {});
   await sentOne("send");
   const [send] = of("send");
   assert.equal((await decrypt(key, send.payload, roomContext(HOUSE, rid))).body, "just us");

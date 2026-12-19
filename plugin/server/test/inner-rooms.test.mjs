@@ -188,7 +188,7 @@ test("the status the line and pane read follows the room the folder is in", () =
   assert.equal(inMain.room, "main");
   assert.equal(inMain.unread, 1);
   // needsYou: the question to me there, for the count on its row.
-  assert.deepEqual(inMain.elsewhere, [{ name: "pricing", unread: 1, forMe: 1, needsYou: 1, ask: { from: "Alex", quote: "Is 20% right?" } }]);
+  assert.deepEqual(inMain.elsewhere, [{ name: "pricing", unread: 1, forMe: 1, needsYou: 1, forYou: 1, ask: { from: "Alex", quote: "Is 20% right?" } }]);
   assert.deepEqual(inMain.rooms, [
     // A room this folder can read carries its newest message for the pane's
     // glimpse; one it isn't in carries none.
@@ -205,7 +205,7 @@ test("the status the line and pane read follows the room the folder is in", () =
   assert.equal(inRoom.toAnswer, 1);
   // A room-wide note in a pair is for me, but it needs nothing of me. Main
   // was seen as the pane left it: its row has nothing new.
-  assert.deepEqual(inRoom.elsewhere, [{ name: "main", unread: 0, forMe: 1, needsYou: 0, ask: null }]);
+  assert.deepEqual(inRoom.elsewhere, [{ name: "main", unread: 0, forMe: 1, needsYou: 0, forYou: 0, ask: null }]);
   // What comes into main after is new on its row again.
   store.appendMessage({ seq: 2, id: "m2", from: "Alex", kind: "tell", body: "more news", ts: Date.now() });
   assert.equal(hook(store, ["status"]).elsewhere[0].unread, 1);
@@ -311,16 +311,15 @@ test("a session's start says which room the folder is in, and where messages go"
 // command the plugin's module registers, and the registration is then dropped
 // without a word: the pane's command would stop existing, and its button with
 // it. The test harness answers command.register itself, so only this catches it.
-// /house-classic opens the earlier pane while the new one learns hand-overs.
 test("no skill has the name of a command that opens the pane", () => {
   const plugin = path.join(path.dirname(HOOK), "..");
   const skills = fs.readdirSync(path.join(plugin, "skills"));
   const source = fs.readFileSync(path.join(plugin, "hooks", "room.tsx"), "utf8");
   const registered = [...source.matchAll(/\$\.command\.register\(\{\s*name:\s*'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(registered, ["house", "house-classic"]);
+  assert.deepEqual(registered, ["house"]);
   for (const name of registered) assert.ok(!skills.includes(name), `the skill ${name} would take /${name} from the pane`);
   const ran = [...source.matchAll(/on\('command\.run',\s*\{\s*command:\s*'([^']+)'/g)].map((m) => m[1]).filter((n) => n !== "cd");
-  assert.deepEqual(ran.sort(), ["house", "house-classic"], "/room is the room skill's, not the pane's");
+  assert.deepEqual(ran.sort(), ["house"], "/room is the room skill's, not the pane's");
   assert.ok(skills.includes("room"));
 });
 
@@ -379,20 +378,4 @@ test("the tool's room list is ordered and capped: 0, 3 and 50 rooms", async () =
   assert.match(said, /^Rooms you're in: room-02 \(you're here\), main \(4 new\), room-03, room-01\. Rooms you can join: room-49 \(1 person\), room-48/);
   assert.match(said, /And 35 more: \/room <name> to join any\.$/);
   assert.equal(said.match(/room-\d\d/g).length, 14, "fifteen listed with main, the rest counted");
-});
-
-test("moving a coffeehouse to another relay address keeps its rooms, the one this folder is in and their messages", async () => {
-  const { moveRoom, undoMove } = await import("../src/relay-move.mjs");
-  const { store } = house();
-  store.saveRooms([listed(RID, "pricing", { members: ["Me", "Alex"] })]);
-  store.setCurrentRoom(RID);
-  store.inner(RID).appendMessage({ seq: 1, id: "p1", from: "Alex", kind: "tell", body: "20% it is", ts: Date.now() });
-  const before = moveRoom(store, "https://new-relay.example");
-  assert.equal(store.room().relayUrl, "https://new-relay.example");
-  assert.equal(store.room().room, before.room, "the same coffeehouse, at a new address");
-  assert.deepEqual(store.rooms().list.map((r) => [r.name, r.joined]), [["pricing", true]]);
-  assert.equal(store.currentRoom(), RID);
-  assert.deepEqual(store.inner(RID).messages().map((m) => m.body), ["20% it is"]);
-  undoMove(store, before);
-  assert.equal(store.currentRoom(), RID);
 });

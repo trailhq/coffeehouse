@@ -31,6 +31,16 @@ test("sign-in is off without a client id, or without anything to check against",
   assert.deepEqual(publicConfig(githubConfig({})), { github: null });
 });
 
+test("the API URL loses its trailing slashes, quickly even with many slashes inside", () => {
+  assert.equal(githubConfig({}).api, "https://api.github.com");
+  assert.equal(githubConfig({ GITHUB_API_URL: " https://ghe.example/api/v3/// " }).api, "https://ghe.example/api/v3");
+  assert.equal(githubConfig({ GITHUB_API_URL: "///" }).api, "");
+  const slashes = "/".repeat(100_000);
+  const start = Date.now();
+  assert.equal(githubConfig({ GITHUB_API_URL: `https://x${slashes}y` }).api, `https://x${slashes}y`);
+  assert.ok(Date.now() - start < 1000);
+});
+
 test("the public config never carries the relay's own token", () => {
   const out = JSON.stringify(publicConfig(githubConfig(env)));
   assert.ok(!out.includes("relay-token"));
