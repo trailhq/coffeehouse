@@ -260,6 +260,29 @@ test("the status names the replies in the person's threads that no session has w
   assert.equal(s.wakeFreeSeq, 5);
 });
 
+// Found in review on 2026-12-19 (PR #241): the record of which session sent
+// what was kept per folder, while wake claims are per person, so a session in
+// a second clone in the same room took a reply, and its own session was
+// refused. The record is the person's now, as their claims are.
+test("a reply is its session's in another folder in the same room too", () => {
+  const r = room();
+  const folder2 = tmp("coffeehouse-thread-proj2-");
+  const store2 = new Store(r.home, folder2);
+  store2.saveRoom(r.store.room());
+  const r2 = { ...r, folder: folder2, store: store2 };
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "A" });
+  bindSession(r.home, process.ppid, folder2, null, null, { sessionId: "B" });
+  mine(r, 1, "A");
+  store2.appendMessage(r.store.messages().find((m) => m.seq === 1));
+  theirs(r, 2, { reply_to: 1 });
+  theirs(r2, 2, { reply_to: 1 });
+  assert.equal(threadSession(store2, 2), "A");
+  assert.deepEqual(hook(r2, "status", { pid: process.ppid }).threadSessions, { 2: "A" });
+  assert.deepEqual(claim(r2, 2, "B"), { claimed: false, review: false });
+  assert.deepEqual(claim(r, 2, "A"), { claimed: true, review: false });
+  assert.ok(fs.existsSync(path.join(r.home, "sent-from.json")), "kept in the Coffeehouse home");
+});
+
 test("the status tells each session's module which replies are another session's", () => {
   const r = room();
   twoSessions(r);
@@ -349,7 +372,7 @@ test("the send tool records the session of the Claude Code process it serves, un
   } finally {
     await server.client.close();
   }
-  const kept = JSON.parse(fs.readFileSync(path.join(r.store.houseDir, "sent-from.json"), "utf8"));
+  const kept = JSON.parse(fs.readFileSync(path.join(r.home, "sent-from.json"), "utf8"));
   assert.deepEqual(Object.values(kept).map((v) => v.session), ["A"]);
 });
 

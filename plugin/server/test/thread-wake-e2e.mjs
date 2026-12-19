@@ -161,7 +161,7 @@ const stored = (seq) => alexStore().messages().some((m) => m.seq === seq);
 const unread = () => alexStore().unread().map((m) => m.seq);
 const sentFrom = () => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(alexStore().houseDir, "sent-from.json"), "utf8"));
+    return JSON.parse(fs.readFileSync(path.join(alexHome, "sent-from.json"), "utf8"));
   } catch {
     return {};
   }

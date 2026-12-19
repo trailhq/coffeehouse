@@ -59543,7 +59543,14 @@ var HOOK_SEQ_MARKS = ["wakeSeq", "notifiedSeq", "toolNotifiedSeq", "toldFor", "s
 var ROOM_STATE = ["lastSeq", "readSeq", "readAhead", "receiptSeq", "reads", "unreadable", "reactionsTold"];
 var SENT_FROM_FILE = "sent-from.json";
 var SENT_FROM_KEEP = 500;
-var SENT_SESSION = /^[A-Za-z0-9_-]{1,128}$/;
+function readSentFrom(home2) {
+  try {
+    const all = JSON.parse(fs3.readFileSync(path3.join(home2, SENT_FROM_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
 var Store = class _Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
   // room's: its messages, read marks and hook state live in rooms/<rid>/
@@ -59776,29 +59783,25 @@ var Store = class _Store {
   }
   // Which of the person's sessions sent each of their messages, by the
   // message's id: on this machine only, never in a message or a frame (see
-  // thread.mjs). One file for the coffeehouse, its rooms' messages and all,
-  // the newest SENT_FROM_KEEP.
+  // thread.mjs). Kept in the Coffeehouse home for every folder, room and
+  // coffeehouse, as the person's wake claims are: a session in another clone
+  // in the same room leaves a reply to one of these alone too (found in
+  // review on 2026-12-19).
   noteSentFrom(id, session, now = Date.now()) {
-    if (this.rid) return this.house().noteSentFrom(id, session, now);
-    if (typeof id !== "string" || !id || typeof session !== "string" || !SENT_SESSION.test(session)) return;
-    this.ensureDir();
-    this.withLock("sent-from.lock", () => {
-      const kept = { ...this.readJson(SENT_FROM_FILE, {}), [id]: { session, at: now } };
+    if (typeof id !== "string" || !id || typeof session !== "string" || !PLAIN_SESSION.test(session)) return;
+    withHomeLock(this.home, "sent-from.lock", () => {
+      const kept = { ...readSentFrom(this.home), [id]: { session, at: now } };
       const newest = Object.entries(kept).filter(([, v]) => v && typeof v.session === "string" && Number.isFinite(v.at)).sort((a, b) => b[1].at - a[1].at).slice(0, SENT_FROM_KEEP);
-      this.writeJson(SENT_FROM_FILE, Object.fromEntries(newest));
+      const file2 = path3.join(this.home, SENT_FROM_FILE);
+      const tmp = `${file2}.${process.pid}.tmp`;
+      fs3.writeFileSync(tmp, JSON.stringify(Object.fromEntries(newest), null, 2), { mode: FILE_MODE });
+      fs3.renameSync(tmp, file2);
     });
   }
   // The session message `id` was sent from, or null when none was recorded.
   sentFrom(id) {
-    if (this.rid) return this.house().sentFrom(id);
-    let kept;
-    try {
-      kept = this.readJson(SENT_FROM_FILE, {});
-    } catch {
-      return null;
-    }
-    const s = typeof id === "string" ? kept?.[id]?.session : null;
-    return typeof s === "string" && SENT_SESSION.test(s) ? s : null;
+    const s = typeof id === "string" ? readSentFrom(this.home)[id]?.session : null;
+    return typeof s === "string" && PLAIN_SESSION.test(s) ? s : null;
   }
   // Every session's hooks and every server's wake check in this folder write
   // this one file, so a change is made under its lock, from what the file
