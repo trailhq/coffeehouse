@@ -14,7 +14,7 @@
 // or the message answers nothing the person sent, today's rule stands.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -339,6 +339,32 @@ test("the inbox leaves another session's replies unread for it, and shows them i
   }
   assert.deepEqual(r.store.unread(), []);
   assert.equal(r.store.state().readSeq, 3);
+});
+
+// Found in review on 2026-12-19 (PR #241): marking what a session read took
+// readSeq and readAhead from one read of state.json and wrote them back later,
+// with no lock. Two sessions each reading their own part of one inbox at once
+// could undo each other's marks, and read messages would show as new again.
+test("two sessions marking what they read at once both keep their marks", async () => {
+  const r = room();
+  const N = 60;
+  for (let seq = 1; seq <= N; seq++) theirs(r, seq, { kind: "tell" });
+  const storeUrl = new URL("../src/store.mjs", import.meta.url).href;
+  const marker = (parity) =>
+    new Promise((resolve, reject) => {
+      const code = `
+        const { Store } = await import(${JSON.stringify(storeUrl)});
+        const store = new Store(${JSON.stringify(r.home)}, ${JSON.stringify(r.folder)});
+        for (let seq = ${parity}; seq <= ${N}; seq += 2) store.markShownRead([seq]);
+      `;
+      const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"] });
+      let err = "";
+      child.stderr.on("data", (d) => (err += d));
+      child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(err))));
+    });
+  await Promise.all([marker(1), marker(2)]);
+  assert.equal(r.store.state().readSeq, N);
+  assert.deepEqual(r.store.unread(), []);
 });
 
 test("the person asking to see their inbox shows them everything, another session's replies too", async () => {

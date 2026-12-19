@@ -36,6 +36,8 @@ import { Store } from "../src/store.mjs";
 // Made-up people, new on every run: kept out of the relay's usage counts.
 process.env.COFFEEHOUSE_NO_COUNT = "1";
 delete process.env.CLAUDE_PLUGIN_DATA;
+// Run from a review session, the servers would inherit its variable and do nothing.
+delete process.env.COFFEEHOUSE_REVIEW_SESSION;
 
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));

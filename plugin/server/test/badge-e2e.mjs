@@ -19,6 +19,8 @@ process.env.COFFEEHOUSE_NO_COUNT = "1";
 const relay = process.argv[2] || "http://localhost:8787";
 const serverJs = path.join(path.dirname(fileURLToPath(import.meta.url)), "../dist/server.mjs");
 delete process.env.CLAUDE_PLUGIN_DATA;
+// Run from a review session, the servers would inherit its variable and do nothing.
+delete process.env.COFFEEHOUSE_REVIEW_SESSION;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function session(label) {

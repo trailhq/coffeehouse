@@ -1445,18 +1445,28 @@ export class Store {
     return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
   }
 
-  updateState(patch) {
-    if (this.rid) {
-      const own = {};
-      const rest = {};
-      for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own : rest)[k] = v;
-      if (Object.keys(own).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own, updatedAt: Date.now() });
-      if (Object.keys(rest).length) this.house().updateState(rest);
-      return this.state();
-    }
-    const next = { ...this.state(), ...patch, updatedAt: Date.now() };
-    this.writeJson("state.json", next);
-    return next;
+  // Changes state.json under its lock, from what it holds at that moment:
+  // `change` is a patch, or a function of the current state that returns one
+  // (or nothing, to leave it). Two sessions marking what they read at once
+  // can't undo each other's marks (found in review on 2026-12-19). Returns
+  // the state.
+  updateState(change) {
+    this.ensureDir();
+    return this.withLock("state.lock", () => {
+      const patch = typeof change === "function" ? change(this.state()) : change;
+      if (!patch) return this.state();
+      if (this.rid) {
+        const own = {};
+        const rest = {};
+        for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own : rest)[k] = v;
+        if (Object.keys(own).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own, updatedAt: Date.now() });
+        if (Object.keys(rest).length) this.house().updateState(rest);
+        return this.state();
+      }
+      const next = { ...this.state(), ...patch, updatedAt: Date.now() };
+      this.writeJson("state.json", next);
+      return next;
+    });
   }
 
   // When a session in this project last had a turn with someone at the
@@ -1836,12 +1846,16 @@ export class Store {
     return out;
   }
 
+  // Marks read everything up to `seq`. Decided under the state's lock, from
+  // the mark at that moment, so it never moves back.
   markRead(seq) {
-    const { readSeq, readAhead } = this.state();
-    if (seq <= readSeq) return;
-    // Nothing read ahead (and always, before readAhead): as it always was.
-    if (!Array.isArray(readAhead) || !readAhead.length) return void this.updateState({ readSeq: seq });
-    this.markShownRead(this.messages().filter((m) => m.seq > readSeq && m.seq <= seq).map((m) => m.seq));
+    this.updateState((st) => {
+      const readSeq = st.readSeq ?? 0;
+      if (seq <= readSeq) return null;
+      // Nothing read ahead (and always, before readAhead): as it always was.
+      if (!Array.isArray(st.readAhead) || !st.readAhead.length) return { readSeq: seq };
+      return this.shownRead(st, this.messages().filter((m) => m.seq > readSeq && m.seq <= seq).map((m) => m.seq)).patch;
+    });
   }
 
   // Marks read the messages one session was shown, when another's were left
@@ -1849,17 +1863,27 @@ export class Store {
   // still unread, and those shown past it are kept in readAhead. Returns the
   // new readSeq, for the relay's read receipt.
   markShownRead(seqs) {
+    let upTo = 0;
+    this.updateState((st) => {
+      const shown = this.shownRead(st, seqs);
+      upTo = shown.upTo;
+      return shown.patch;
+    });
+    return upTo;
+  }
+
+  // The marks for having been shown `seqs`, from state `st`.
+  shownRead(st, seqs) {
     const me = this.room()?.name;
-    const { readSeq } = this.state();
-    const ahead = this.readAhead(readSeq);
+    const readSeq = st.readSeq ?? 0;
+    const ahead = new Set(Array.isArray(st.readAhead) ? st.readAhead.filter((n) => Number.isInteger(n) && n > readSeq) : []);
     for (const n of seqs) if (Number.isInteger(n) && n > readSeq) ahead.add(n);
     let upTo = readSeq;
     for (const m of this.messages().filter((x) => x.seq > readSeq).sort((a, b) => a.seq - b.seq)) {
       if (m.from !== me && !ahead.has(m.seq)) break;
       upTo = m.seq;
     }
-    this.updateState({ readSeq: upTo, readAhead: [...ahead].filter((n) => n > upTo).sort((a, b) => a - b) });
-    return upTo;
+    return { upTo, patch: { readSeq: upTo, readAhead: [...ahead].filter((n) => n > upTo).sort((a, b) => a - b) } };
   }
 
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
