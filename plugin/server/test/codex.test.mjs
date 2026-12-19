@@ -149,11 +149,12 @@ test("the README walks a new user through Codex in order, status line included",
     "codex plugin marketplace add trailhq/coffeehouse",
     "codex plugin add coffeehouse@coffeehouse",
     "codex features enable tui_extensions_statusline",
-    "codex app-server daemon restart",
+    "Settings, then Hooks, then Coffeehouse",
     "/hooks",
-    "join this Coffeehouse room as Alex",
+    "codex app-server daemon restart",
     "/statusline",
     "Choose a status line provider",
+    "join this Coffeehouse room as Alex",
   ];
   let at = 0;
   for (const step of steps) {
@@ -162,6 +163,8 @@ test("the README walks a new user through Codex in order, status line included",
     at = found + step.length;
   }
   assert.doesNotMatch(codex, /optional/i, "the status line is part of setting up, not an option");
+  assert.match(codex, /Paste this into Codex/, "setup starts with one prompt to paste, which works in the ChatGPT app too");
+  assert.match(codex, /ChatGPT app: Settings, then Hooks/, "app users trust hooks in Settings: /hooks is the terminal's");
   assert.match(codex, /first prompt/, "a session can be woken, and offers the status line, only after its first prompt");
   assert.match(codex, /add its `dev-marketplace` folder as the marketplace/, "how to try a checkout, which AGENTS.md points to");
   assert.match(codex, /approve each room tool the first few times/, "the approvals a new user meets are expected, so they say yes");
@@ -258,9 +261,33 @@ test("the server follows the session a request names, and never the folder Codex
   try {
     const before = (await s.call("status")).text;
     assert.doesNotMatch(before, /room elsewhere/, "the background server's folder is not this session's");
-    assert.match(before, /doesn't know which folder/);
+    assert.match(before, /can't see this chat's folder yet[\s\S]*Before I start, Coffeehouse needs one approval from you[\s\S]*\*\*Hooks\*\*[\s\S]*Trust all[\s\S]*\/hooks[\s\S]*Tell me when you're done/);
     bindAgentSession(path.join(home, ".coffeehouse"), "s1", mine);
     assert.match((await s.call("status", {}, { threadId: "s1", sessionId: "s1" })).text, /You are Alex in room mine/);
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("starting and joining check the hooks before asking anything", () => {
+  const src = fs.readFileSync(path.join(pluginRoot, "server", "src", "tools", "start-join.mjs"), "utf8");
+  assert.equal(src.split("Before asking the user anything, call the status tool").length - 1, 2, "both start and join say so");
+});
+
+test("a chat its hooks never recorded is asked for the hooks, never given an earlier chat's folder", async () => {
+  const home = tmp("coffeehouse-codex-home-");
+  const earlier = roomIn(home, "Old", "earlier");
+  // An earlier chat, from before its hooks stopped being trusted (or an older install's).
+  bindAgentSession(path.join(home, ".coffeehouse"), "s-earlier", earlier, Date.now() - 60_000);
+  const s = await startServer({ home, cwd: pluginRoot, env: CODEX_ENV });
+  try {
+    const asked = (await s.call("status", {}, { threadId: "s-new", sessionId: "s-new" })).text;
+    assert.doesNotMatch(asked, /room earlier/, "not the earlier chat's room");
+    assert.match(asked, /can't see this chat's folder yet/);
+    assert.match((await s.call("start", { name: "Alex", visibility: "private" }, { threadId: "s-new", sessionId: "s-new" })).text, /can't see this chat's folder yet/, "nothing is started in the earlier chat's folder");
+    const here = roomIn(home, "Alex", "here");
+    bindAgentSession(path.join(home, ".coffeehouse"), "s-new", here);
+    assert.match((await s.call("status", {}, { threadId: "s-new", sessionId: "s-new" })).text, /You are Alex in room here/, "once its hooks run, it follows them");
   } finally {
     await s.client.close();
   }

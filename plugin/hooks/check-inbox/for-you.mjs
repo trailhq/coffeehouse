@@ -11,7 +11,7 @@ import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, ref
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../../server/src/moves.mjs";
 import { WAKE_MARK, isShortWake } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
-import { args, emit, event, folderHouse, house, input, looking, room, SCRIPT, store } from "./setup.mjs";
+import { AGENT, args, emit, event, folderHouse, house, input, looking, room, SCRIPT, store } from "./setup.mjs";
 import { ago, suggestedOpen, whole } from "./shared.mjs";
 
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
@@ -191,7 +191,7 @@ export function otherHousesLine() {
     .filter((n) => n.forMe > 0);
   if (!news.length) return "";
   const said = news.map((n) => (n.ask ? `${JSON.stringify(n.ask.from)} asked your user in the coffeehouse "${n.house}"${n.ask.room !== MAIN_ROOM ? ` (room "${n.ask.room}")` : ""}` : `${n.forMe} message(s) for your user in the coffeehouse "${n.house}"`));
-  return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise mention them in a line.`;
+  return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise ${AGENT === "codex" ? "don't mention them unless your user asks: Codex shows nothing else of Coffeehouse's, so the line would read as noise" : "mention them in a line"}.`;
 }
 
 // Every room of this coffeehouse the person is in, each with its own store:

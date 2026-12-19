@@ -55,7 +55,7 @@ function offerRepoRoom() {
     return;
   }
   const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
-  const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
+  const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : ` Ask "What name do you want to join with?" (a person's name, not the agent's).`;
   emit({
     hookSpecificOutput: {
       hookEventName: START_EVENT,
@@ -131,7 +131,7 @@ function offerListedRoom() {
   const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
   const size = Number.isInteger(first.members) && first.members > 0 ? ` (${first.members === 1 ? "1 person" : `${first.members} people`} in it)` : "";
   const how = first.joinable
-    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
+    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask "What name do you want to join with?" (a person's name, not the agent's).`
     : `${first.visibility === "private" ? "It's private: to" : "To"} join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
   emit({
     hookSpecificOutput: {
