@@ -10,6 +10,7 @@ import { plainClient } from "./agent.mjs";
 import { RelayConnection } from "./relay-client.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, settings, shares } from "./store.mjs";
 import { answerShare } from "./share-answer.mjs";
+import { dropEnded, lineUnsent, linesDue } from "./live-share.mjs";
 import { askedReviews, log, home, VERSION, FEATURES, START_OR_JOIN, store, connection, currentPluginVersion, countsOff, installFor, server } from "./context.mjs";
 import { tokenFor } from "./signin.mjs";
 
@@ -67,8 +68,10 @@ function openHouse(h, counted) {
     // This relay's own install id, sent only once the connection counts.
     install: installFor(room.relayUrl),
     // This connection may be the first to store a message its folder's own
-    // sessions then read, so it decides this as theirs would.
-    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+    // sessions then read, so it decides this as theirs would. Not in a shared
+    // session's, theirs or one they visit: a stranger's words there never
+    // have the person's gh asked anything.
+    askedReview: h.kind ? null : (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
     // A review posted on GitHub gets its line in the room from whichever of
     // the person's servers is connected there (review-announce.mjs).
     onLive: (c) => announceRuns(c),
@@ -149,6 +152,7 @@ export function otherHousesLine() {
   let news;
   try {
     news = otherHouses(home, store.room() ? store : null)
+      .filter((h) => !h.kind)
       .map((h) => ({ name: h.name, ...h.store.news() }))
       .filter((n) => n.forMe || n.ask);
   } catch {
@@ -220,15 +224,41 @@ export async function roomSettled(rid, maxMs = 4000) {
   }
 }
 
-// Visitors in the coffeehouse of a session the person shared are answered by
-// a fresh session given only the page (share-answer.mjs), from the one server
-// that listens to that coffeehouse. One answer at a time per share.
+// Shares and visits that closed or expired are forgotten, as their relay says
+// it to this server or to the one listening there.
+export function dropOver() {
+  const standing = (room) => {
+    const mine = [...others.values()].find((o) => o.store.room()?.room === room);
+    if (mine) return { open: mine.conn.open, refused: mine.conn.refused };
+    const h = otherHouses(home, null).find((x) => x.store.room()?.room === room);
+    return { open: h?.store.state().connected === true };
+  };
+  const over = new Set(dropEnded(home, Date.now(), standing));
+  if (over.size) for (const [key, o] of [...others]) if (over.has(o.conn.room.room)) dropHouse(key);
+}
+
+// Visitors in the coffeehouse of a session the person shared before shares
+// were live are answered by a fresh session given only the page
+// (share-answer.mjs), from the one server that listens to that coffeehouse.
+// One answer at a time per share. A live share's are answered by the session
+// that shared it; here its visitors are only told when that can't be now
+// (live-share.mjs).
 const answering = new Set();
 export function answerShares() {
   for (const share of shares(home)) {
     if (answering.has(share.room)) continue;
     const open = [...others.values()].find((o) => o.store.room()?.room === share.room);
     if (!open?.conn.open) continue;
+    if (share.live === true) {
+      // A tell that answers nothing: the question stays open.
+      for (const line of linesDue(home, share.room, open.store)) {
+        open.conn.send({ kind: "tell", ...line, sentBy: "automatic" }).catch((err) => {
+          lineUnsent(home, share.room, open.store, line);
+          log(`coffeehouse: couldn't say the shared session "${share.topic}" can't answer now: ${err.message}`);
+        });
+      }
+      continue;
+    }
     answering.add(share.room);
     answerShare({ share, store: open.store, send: (m) => open.conn.send(m), log })
       .catch((err) => log(`coffeehouse: couldn't answer in the shared session "${share.topic}": ${err.message}`))

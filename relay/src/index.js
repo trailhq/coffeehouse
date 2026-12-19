@@ -22,7 +22,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { Directory, MAX_REPO_ROOMS, validateLookup, validateRepoKey, validateSealed } from "./directory.js";
-import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
+import { MAX_SHARE_HOURS, effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, installFrom, metricsResponse, prResponse } from "./metrics.js";
@@ -90,19 +90,27 @@ export default {
       // "share": a shared session's coffeehouse, the only kind that keeps a
       // snapshot and can be closed. Older clients never send it.
       let kind = null;
+      // How many hours a share stays open; one made without it, as older
+      // clients make them, stays open until its creator closes it.
+      let hours;
       try {
         const body = await request.json();
         if (typeof body?.creator === "string" && /^[A-Za-z0-9_-]{43}$/.test(body.creator)) creator = body.creator;
         if (body?.visibility === "public" || body?.visibility === "private") visibility = body.visibility;
         if (body?.kind === "share") kind = "share";
+        if (kind === "share") hours = body.hours;
       } catch {
         // No body: a client from before sign-in.
       }
+      if (hours !== undefined && !(Number.isInteger(hours) && hours >= 1 && hours <= MAX_SHARE_HOURS)) {
+        return new Response(`hours must be a whole number from 1 to ${MAX_SHARE_HOURS}`, { status: 400 });
+      }
+      const expiresAt = hours === undefined ? null : Date.now() + hours * 60 * 60 * 1000;
       const policy = policyOf(env);
       if (policy.privateOnly && visibility === "public") return new Response("this relay allows private rooms only", { status: 400 });
-      await stub.init(await sha256(token), creator, policy.privateOnly ? "private" : visibility, kind);
+      await stub.init(await sha256(token), creator, policy.privateOnly ? "private" : visibility, kind, expiresAt);
       ctx.waitUntil(record(new Metrics(env.METRICS).roomCreated(room)));
-      return Response.json({ room, token });
+      return Response.json({ room, token, ...(expiresAt && { expiresAt }) });
     }
 
     if (request.method === "GET" && url.pathname === "/metrics") {
@@ -240,6 +248,8 @@ const MAX_SNAPSHOT = 1_900_000;
 // What a closed coffeehouse says, to a connection it drops and to anyone
 // who comes later.
 const CLOSED = "this coffeehouse was closed";
+// The same, when a shared session's time was up.
+const EXPIRED = "this shared session expired";
 // A private room's invites that are neither used nor expired.
 const MAX_OPEN_TICKETS = 100;
 // How long an offer to hand a coffeehouse over stands. Long enough for
@@ -814,16 +824,43 @@ export class Room extends DurableObject {
     }
     if (!this.isCreator(secretHash)) return new Response("only the coffeehouse's creator can close it", { status: 403 });
     if (this.meta("kind") !== "share") return new Response("only a shared session's coffeehouse can be closed", { status: 403 });
+    await this.shut(CLOSED);
+    return new Response(null, { status: 204 });
+  }
+
+  // Closes it for good, saying why: its creator closed it, or its time was
+  // up. The first reason stands.
+  async shut(reason) {
     if (!this.meta("closed_at")) {
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('closed_at', ?)`, String(Date.now()));
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('closed_reason', ?)`, reason);
       this.sql.exec(`DELETE FROM snapshot`);
       this.sql.exec(`DELETE FROM messages`);
       this.sql.exec(`DELETE FROM room_messages`);
     }
-    // Its codes say it was closed, rather than open nothing.
-    await this.retireCodes(CLOSED);
-    this.closeWhere(() => true, 4003, CLOSED);
-    return new Response(null, { status: 204 });
+    const why = this.closedReason();
+    this.closeWhere(() => true, 4003, why);
+    // Its codes say why, rather than open nothing.
+    await this.retireCodes(why);
+    await this.ctx.storage.deleteAlarm();
+  }
+
+  // Why it is closed; one closed before reasons were kept was closed by its
+  // creator.
+  closedReason() {
+    return this.meta("closed_reason") ?? CLOSED;
+  }
+
+  // When a shared session ends by itself, or null.
+  expiresAt() {
+    return Number(this.meta("expires_at")) || null;
+  }
+
+  // Whether its time is up and nothing closed it yet. The alarm does that;
+  // asked on each request too, so a late alarm never keeps it open.
+  isOver(now = Date.now()) {
+    const end = this.expiresAt();
+    return end != null && now >= end && !this.meta("closed_at");
   }
 
   // ---- A shared session's snapshot ----
@@ -852,7 +889,11 @@ export class Room extends DurableObject {
 
   getSnapshot() {
     const row = this.sql.exec(`SELECT data FROM snapshot WHERE id = 1`).toArray()[0];
-    return row ? Response.json({ data: row.data }) : new Response("no snapshot", { status: 404 });
+    if (!row) return new Response("no snapshot", { status: 404 });
+    // With this relay's own clock, so the page's countdown doesn't depend on
+    // the reader's.
+    const expiresAt = this.expiresAt();
+    return Response.json({ data: row.data, ...(expiresAt && { expiresAt, now: Date.now() }) });
   }
 
   isCreator(secretHash) {
@@ -989,9 +1030,26 @@ export class Room extends DurableObject {
   }
 
   // A room with connections checks them every SWEEP_MS; an empty room has no
-  // alarm, so it costs nothing.
+  // alarm, so it costs nothing, unless it is a share with an end to keep.
+  // A room has one alarm, so it is always the next thing due.
+  nextAlarm(leaving) {
+    const end = this.meta("closed_at") ? null : this.expiresAt();
+    const sweep = this.live(leaving).length ? Date.now() + SWEEP_MS : null;
+    if (end == null || sweep == null) return end ?? sweep;
+    return Math.min(end, sweep);
+  }
+
+  async setNextAlarm(leaving) {
+    const next = this.nextAlarm(leaving);
+    if (next == null) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(next);
+  }
+
+  // Someone connected: a sweep already set stays as it is.
   async scheduleSweep() {
-    if ((await this.ctx.storage.getAlarm()) == null) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
+    const set = await this.ctx.storage.getAlarm();
+    const next = Math.min(Date.now() + SWEEP_MS, this.expiresAt() ?? Infinity);
+    if (set == null || set > next) await this.ctx.storage.setAlarm(next);
   }
 
   // The sweep. The relay answers pings without waking (the auto-response in
@@ -999,6 +1057,7 @@ export class Room extends DurableObject {
   // drop every connection silent for SILENT_MS, and tell the room when that,
   // or time passing since someone's last turn, changed who is here or active.
   async alarm() {
+    if (this.isOver()) return this.shut(EXPIRED);
     try {
       const now = Date.now();
       let dropped = 0;
@@ -1013,7 +1072,7 @@ export class Room extends DurableObject {
       // A throw would be retried a few times and then leave the room unswept.
       console.error("sweep failed:", err?.message ?? err);
     }
-    if (this.live().length) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
+    await this.setNextAlarm();
   }
 
   // Who is active right now, as one string to compare with what the room
@@ -1365,13 +1424,17 @@ export class Room extends DurableObject {
     return this.sql.exec(`SELECT 1 FROM devices WHERE secret_hash = ?`, secretHash).toArray().length > 0;
   }
 
-  async init(tokenHash, creatorHash = null, visibility = null, kind = null) {
+  async init(tokenHash, creatorHash = null, visibility = null, kind = null, expiresAt = null) {
     const existing = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (existing.length > 0) throw new Error("room already exists");
     this.sql.exec(`INSERT INTO meta (key, value) VALUES ('token_hash', ?)`, tokenHash);
     if (creatorHash) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('creator_hash', ?)`, creatorHash);
     if (visibility) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('visibility', ?)`, visibility);
     if (kind === "share") this.sql.exec(`INSERT INTO meta (key, value) VALUES ('kind', 'share')`);
+    if (expiresAt) {
+      this.sql.exec(`INSERT INTO meta (key, value) VALUES ('expires_at', ?)`, String(expiresAt));
+      await this.setNextAlarm();
+    }
     // A private room's creator is its first admitted member.
     if (visibility === "private" && creatorHash) this.sql.exec(`INSERT INTO admitted (secret_hash, via, at) VALUES (?, 'creator', ?)`, creatorHash, Date.now());
   }
@@ -1379,6 +1442,7 @@ export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/close")) return this.close(request);
+    if (this.isOver()) await this.shut(EXPIRED);
     // A closed coffeehouse lets nobody in and keeps nothing to read. A
     // connection is taken and closed with 4003, which every plugin stops on;
     // an older one retries a 410 for ever.
@@ -1386,10 +1450,10 @@ export class Room extends DurableObject {
       if (request.headers.get("Upgrade")?.toLowerCase() === "websocket" && url.pathname.endsWith("/ws")) {
         const [client, server] = Object.values(new WebSocketPair());
         server.accept();
-        server.close(4003, CLOSED);
+        server.close(4003, this.closedReason());
         return new Response(null, { status: 101, webSocket: client });
       }
-      return new Response(CLOSED, { status: 410 });
+      return new Response(this.closedReason(), { status: 410 });
     }
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
     if (request.method === "POST" && url.pathname.endsWith("/leave")) return this.leave(request);
@@ -1509,6 +1573,7 @@ export class Room extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
+    if (this.isOver()) return this.shut(EXPIRED);
     const { name, login, githubId, room, counted, install } = ws.deserializeAttachment();
     let frame;
     try {
@@ -1799,7 +1864,7 @@ export class Room extends DurableObject {
 
   async left(ws) {
     this.broadcastPresence(ws);
-    if (!this.live(ws).length) await this.ctx.storage.deleteAlarm();
+    if (!this.live(ws).length) await this.setNextAlarm(ws);
   }
 
   // The creator offers the house to one member, and it moves only when that

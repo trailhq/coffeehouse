@@ -13,7 +13,8 @@ import { vetSkill } from "../../server/src/review-skill.mjs";
 import { notePrompt, nobodyThere, promptNote } from "../../server/src/attended.mjs";
 import { WOKEN_TOOLS, allowedInWokenReview, wokenFeedback, noteAutomaticAnswer, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, homeDir, isPlainName, projectDirFrom, settings } from "../../server/src/store.mjs";
-import { args, emit, house, input, room, SCRIPT, session, store } from "./setup.mjs";
+import { noteAnswered as noteShareAnswered, overLimit } from "../../server/src/live-share.mjs";
+import { args, emit, house, input, link, room, SCRIPT, session, store } from "./setup.mjs";
 import { hookStateOr } from "./turn.mjs";
 
 // Claude Code's module heard a prompt: whether the person typed it.
@@ -86,6 +87,7 @@ function onSendcheck() {
 function onSent() {
   if (room) {
     noteSentForYou(store, Number(args[1]));
+    if (link?.role === "host") noteShareAnswered(homeDir(), link.room);
   }
   emit({ ok: Boolean(room) });
 }
@@ -166,6 +168,8 @@ function unanswerable(replyTo, to) {
   if (!named.every((name) => typeof name === "string" && recipientName(name, new Set([asker])) === asker)) return "to";
   // Passed to the person already: only they answer it now.
   if (passedOn(store, replyTo)) return "passed";
+  // A shared session answers visitors so many times an hour.
+  if (link?.role === "host" && overLimit(link.record)) return "limit";
   return answersAsker(settings(homeDir()), store, asked) ? null : "person";
 }
 

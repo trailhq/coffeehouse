@@ -63,6 +63,21 @@ export class Room {
     return isError ? { inRoom: false, error: text } : { ...parseStatus(text), text };
   }
 
+  // What a code opens, joining nothing: { share: true, by, topic, name } for a
+  // shared session, name being one this person is known by here, or null;
+  // { share: false } for anything else, with `over` when it was one that has
+  // ended, in the server's words.
+  async peek(invite) {
+    const { text, isError } = await this.server.call("join", { invite, peek: true }, 30_000);
+    if (isError) return { share: false, ...(/^this (shared session expired|coffeehouse was closed)$/.test(text.trim()) && { over: text.trim() }) };
+    try {
+      const { share, by, topic, name } = JSON.parse(text);
+      return share === true ? { share, by, topic, name } : { share: false };
+    } catch {
+      return { share: false };
+    }
+  }
+
   // { ok, text } with the server's own words on failure.
   async join({ invite, repoRoom, name }) {
     const args = invite !== undefined ? { invite, name } : { repo_room: repoRoom, name };

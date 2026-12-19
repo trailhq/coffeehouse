@@ -16,7 +16,10 @@ const agentFlag = process.argv.slice(2).find((a) => a.startsWith("--agent="));
 // The room pane showing another coffeehouse of the person's (see `looking`).
 const houseFlag = process.argv.slice(2).find((a) => a.startsWith("--house="));
 const roomFlag = process.argv.slice(2).find((a) => a.startsWith("--room="));
-export const args = process.argv.slice(2).filter((a) => a !== flag && a !== agentFlag && a !== houseFlag && a !== roomFlag);
+// A step for a shared session this session is linked to, not for its folder's
+// coffeehouse: --link=SESSION/ROOM (see links.mjs).
+const linkFlag = process.argv.slice(2).find((a) => a.startsWith("--link="));
+export const args = process.argv.slice(2).filter((a) => a !== flag && a !== agentFlag && a !== houseFlag && a !== roomFlag && a !== linkFlag);
 export const AGENT = agentTag(agentFlag?.slice("--agent=".length));
 export const DECLARED = { COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".length) : process.env.COFFEEHOUSE_CLIENT_FEATURES };
 export const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_WAKE: process.env.COFFEEHOUSE_EXPERIMENTAL_WAKE });
@@ -38,10 +41,11 @@ export const event = args[0];
 // Whether this run has answered already (see emit): a session's start says
 // one thing, not two.
 export let emitted = false;
-const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work", "clear-sent", "clear-move"].includes(event);
+const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work", "clear-sent", "clear-move", "links"].includes(event);
 // What every event shares, set by setUp() in check-inbox.mjs's order;
 // `room` is read after the pretool hold (readRoom).
-export let input, session, claudePid, bound, folderHouse, looking, house, store, room;
+// `link` is the shared session of --link, as links.mjs reads it.
+export let input, session, claudePid, bound, folderHouse, looking, link, house, store, room;
 
 // The setup every event needs, in the order it always ran: the hook's
 // input (not for the module's and the panes' steps), rooms of an older
@@ -86,8 +90,9 @@ export async function setUp() {
   // is sent, and no folder's current room moves.
   const LOOKS = ["status", "history", "clear-sent", "clear-move"];
   looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--house=".length), roomFlag?.slice("--room=".length)) : null;
-  house = looking ? looking.house : folderHouse;
-  store = looking ? looking.store : house.room() ? house.current() : house;
+  link = linkFlag ? await linkTo(linkFlag.slice("--link=".length)) : null;
+  house = looking ? looking.house : link ? link.store : folderHouse;
+  store = looking ? looking.store : link ? link.store : house.room() ? house.current() : house;
   // With the version of the plugin these hooks run from: the session's local
   // server tells the relay which code made each event, and moves to these
   // files when they are newer than its own (see bindSession).
@@ -111,6 +116,20 @@ function lookAt(named, roomNamed) {
   const name = roomNameFrom(roomNamed ?? "");
   const inner = name && name !== MAIN_ROOM ? there.rooms().list.find((r) => r.name === name && r.joined) : null;
   return { name: cleanLabel(found.house.name) || "another coffeehouse", house: there, store: inner ? there.inner(inner.id) : there };
+}
+
+// The shared session a step names, only for a session linked to it and a step
+// that has one; anything else stops here with nothing done.
+async function linkTo(named) {
+  const STEPS = ["wake", "answerable", "sendcheck", "sent", "answered", "suggest"];
+  const [sid, id] = named.split("/");
+  const { linksFor } = await import("../../server/src/session-links.mjs");
+  const { linked } = await import("./links.mjs");
+  const mine = STEPS.includes(event) ? linksFor(homeDir(), sid).find((l) => l.room === id) : null;
+  const found = mine && linked(homeDir(), mine);
+  if (found) return { ...found, sid };
+  emit({ why: "this session isn't in that shared session" });
+  process.exit(0);
 }
 
 export function emit(obj) {

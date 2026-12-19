@@ -8,6 +8,8 @@ import { firstWords } from "../../server/src/inbox.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../../server/src/pr-state.mjs";
+import { passedOn } from "../../server/src/mode.mjs";
+import { isStuck } from "../../server/src/session-links.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../../server/src/moves.mjs";
 import { WAKE_MARK, isShortWake } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
@@ -126,14 +128,18 @@ function otherHousesForYou() {
   if (otherHousesRead) return otherHousesRead;
   try {
     const cache = readPrCache(homeDir());
-    otherHousesRead = otherHouses(homeDir(), room ? store : null).map((h) => {
+    otherHousesRead = otherHouses(homeDir(), room ? store : null).filter((h) => h.kind !== "visit").map((h) => {
       let yours = [];
       try {
         yours = forYouIn(h.store, cache);
+        // In a live share its own session answers; the person is told of
+        // what it passed to them, and of what it couldn't answer. A visit is told of only where it is shown
+        // (links.mjs).
+        if (h.store.sharedKind() === "live") yours = yours.filter((x) => !isAskMove(x) || passedOn(h.store, x.seq) || isStuck(homeDir(), h.store.room()?.room, x.seq));
       } catch {
         // One coffeehouse's files are never worth failing the others'.
       }
-      return { name: cleanLabel(h.name) || "another coffeehouse", home: Boolean(looking && h.store.dir === folderHouse.dir), yours };
+      return { name: cleanLabel(h.name) || "another coffeehouse", home: Boolean(looking && h.store.dir === folderHouse.dir), kind: h.kind, yours };
     });
   } catch {
     // Another coffeehouse's files are never worth failing this one's status.
@@ -162,6 +168,7 @@ export function allOtherHouses() {
     forMe: h.yours.length,
     ask: askAmong(h.yours.filter((x) => x.unread)),
     ...(h.home && { home: true }),
+    ...(h.kind && { kind: h.kind }),
   }));
 }
 
@@ -235,6 +242,13 @@ function onClearMove() {
   emit({ ok });
 }
 
+// A room's messages as For you reads them. In a live share a visitor's
+// question names nobody, and is still the sharer's (forMe in store.mjs).
+function asAsked(st, me) {
+  if (st.sharedKind() !== "live") return st.messages();
+  return st.messages().map((m) => (m.kind === "ask" && m.from !== me && !m.to?.length ? { ...m, to: [me] } : m));
+}
+
 // movesOf for each of `stores` (roomStoresOf), as `me`, less what was
 // `cleared` (clearedMoves), with each room's
 // reactions and the pull request state in `cache`: [{ name, st, found }].
@@ -255,7 +269,7 @@ function movesByRoom(stores, me, names, cache, cleared) {
         }
       }
       const drafts = suggestedOpen(st.pending().toAnswer, st);
-      const found = movesOf({ messages: st.messages(), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
+      const found = movesOf({ messages: asAsked(st, me), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
       out.push({ name, st, found: { ...found, yours: found.yours.filter((x) => !x.clear || !cleared.includes(x.clear)) } });
     } catch {
       continue;

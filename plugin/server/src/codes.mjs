@@ -63,15 +63,16 @@ export async function wrapKey(secret, salt) {
 // page's Open in Codex. All sealed with the rest, so the relay never sees
 // them, and a client from before them reads the invite as it always did.
 // `snapshotKey`: for a shared session's coffeehouse, the key its page's
-// snapshot opens with, so the short code alone opens the page.
-export async function sealInvite(code, invite, { by = null, house = null, github = null, snapshotKey = null } = {}) {
+// snapshot opens with, so the short code alone opens the page; `expiresAt`:
+// when that coffeehouse ends, if it ends by itself.
+export async function sealInvite(code, invite, { by = null, house = null, github = null, snapshotKey = null, expiresAt = null } = {}) {
   const { key } = await codeKeys(code);
   const { relayUrl, room, token, key: roomKey, ticket } = invite;
   const label = cleanLabel(house);
   // x: a private room's one-time ticket, which the joiner redeems.
   return encrypt(
     key,
-    { u: relayUrl, r: room, t: token, k: roomKey, ...(ticket && { x: ticket }), ...(isPlainName(by) && { b: by }), ...(label && { h: label }), ...(isRepoSlug(github) && { g: github }), ...(typeof snapshotKey === "string" && snapshotKey && { s: snapshotKey }) },
+    { u: relayUrl, r: room, t: token, k: roomKey, ...(ticket && { x: ticket }), ...(isPlainName(by) && { b: by }), ...(label && { h: label }), ...(isRepoSlug(github) && { g: github }), ...(typeof snapshotKey === "string" && snapshotKey && { s: snapshotKey }), ...(Number.isFinite(expiresAt) && { e: expiresAt }) },
     SEAL_CONTEXT,
   );
 }
@@ -83,7 +84,7 @@ export async function openInvite(code, sealed) {
   } catch {
     throw new Error("this code doesn't open the invite");
   }
-  const { u, r, t, k, x, b, h, g, s } = opened ?? {};
+  const { u, r, t, k, x, b, h, g, s, e } = opened ?? {};
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
   // by, house: what a member's client wrote, so only plain text is kept.
   const house = typeof h === "string" ? cleanLabel(h) : "";
@@ -97,6 +98,7 @@ export async function openInvite(code, sealed) {
     ...(house && { house }),
     ...(isRepoSlug(g) && { github: g }),
     ...(typeof s === "string" && /^[A-Za-z0-9_-]{43}$/.test(s) && { snapshotKey: s }),
+    ...(Number.isFinite(e) && { expiresAt: e }),
   };
 }
 
@@ -146,4 +148,20 @@ export async function resolveInvite(text, { fetchCode, defaultRelay }) {
   const invite = await openInvite(parsed.code, sealed);
   if (!sameRelay(invite.relayUrl, relay)) throw new Error("that code's room is on another relay, so it wasn't used");
   return invite;
+}
+
+// The same for a join that may be of a shared session. Its code is joined from
+// any folder, so where the folder's repo names a relay of its own (repoRelay)
+// a code that relay doesn't have is also looked for on the built-in one, the
+// one a code with no relay in front means on the page. Only a shared session
+// found there is taken: an ordinary invite is looked for where it always was.
+export async function resolveShare(text, { fetchCode, relay, builtIn, repoRelay = false }) {
+  try {
+    return await resolveInvite(text, { fetchCode, defaultRelay: relay });
+  } catch (err) {
+    if (!repoRelay || relay === builtIn || parseCode(String(text ?? "").trim())?.relayUrl || !/^no invite with that code/.test(err.message)) throw err;
+    const found = await resolveInvite(text, { fetchCode, defaultRelay: builtIn }).catch(() => null);
+    if (!found?.snapshotKey) throw err;
+    return found;
+  }
 }

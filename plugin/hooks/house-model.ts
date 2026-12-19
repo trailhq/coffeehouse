@@ -8,7 +8,7 @@
 // principle 7).
 
 import type { Elements, UiPressArgument } from 'claude-code'
-import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
+import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou, SharedHere } from '../types'
 import { letters, preview, shortAgo } from './room-scene'
 import type { InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
@@ -59,7 +59,9 @@ export type Actions = {
   openRoom: (name: string, joined: boolean) => void
   createRoom: (name: string) => void
   makeInvite: () => void
-  closeShare: () => void
+  // Close a session they shared: the one on screen, or the one named.
+  closeShare: (house?: string) => void
+  copyLink: (share: SharedHere, press: UiPressArgument) => void
   copyInvite: (press: UiPressArgument) => void
   more: () => void
   toggleOffline: () => void
@@ -538,7 +540,7 @@ export function roomsModel(c: Ctx, act: Actions): RoomsModel {
 // ------------------------------------------------------------ inside a message
 
 // ‹ Back, on every screen but the tabs: to the room, or the screen under it.
-export const backTo = (c: Ctx, s: Screen) => (s.kind === 'room' ? `#${c.room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : 'Back')
+export const backTo = (c: Ctx, s: Screen) => (s.kind === 'room' ? `#${c.room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : s.kind === 'sessions' ? 'Shared sessions' : 'Back')
 export const backAction = (c: Ctx, act: Actions): Action => action('back', `Back to ${backTo(c, c.under)}`, '‹ Back', undefined, act.back)
 
 // One message of an opened thread, the first or a reply.

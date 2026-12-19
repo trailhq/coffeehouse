@@ -20,6 +20,7 @@ import { quietSignIn, nameSources, startSignIn } from "../signin.mjs";
 import { invitation } from "../invitation.mjs";
 import { historySettled, beginEmpty } from "../joining.mjs";
 import { formatMessages } from "./messages.mjs";
+import { joinShare, openInviteFor, peekAnswer } from "./visit.mjs";
 
 async function repoRoomsHere() {
   const defaultRelay = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
@@ -297,15 +298,25 @@ export function registerStartJoin(tool) {
   tool(
     "join",
     {
-      description: "Join a teammate's coffeehouse from an invite the user pasted. Use only when the user asks to join.",
+      description:
+        "Join a teammate's coffeehouse from an invite the user pasted, or a session a teammate shared, from its code or link. Use only when the user asks to join. " +
+        "A shared session joins from any folder and leaves this project's coffeehouse as it is; it needs no name when the user has used one on this computer before.",
       inputSchema: {
         invite: z.string().optional().describe("The invite exactly as the user pasted it: a link to a /join page (pass it whole, with everything after the #), a code like K7QM-4XPA-9RTW-HD3F, a relay and a code like relay.example.com/K7QM-4XPA-9RTW-HD3F, or older up1. text"),
         repo_room: z.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as the start tool listed it"),
-        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
+        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Needed for a coffeehouse; for a shared session, only when the tool asks"),
+        peek: z.boolean().optional().describe("Set by Coffeehouse's installer; leave it out"),
       },
     },
-    async ({ invite, repo_room, name }) => {
+    async ({ invite, repo_room, name, peek }) => {
+      // Looked at first: a shared session's code has nothing to do with this
+      // folder. One redeemed already in this session is an ordinary one.
+      const opened = invite !== undefined && repo_room === undefined && !pendingJoins.has(parseCode(invite)?.code) ? await openInviteFor(invite) : null;
+      if (peek) return opened ? peekAnswer(opened) : fail("Give the invite to look at.");
+      if (opened?.share) return joinShare(opened.parts, name);
+      if (opened?.over) return fail(`Couldn't join: ${opened.error.message}.`);
       if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
+      if (name === undefined) return fail("Ask the user what name teammates should see, then join again with it as name.");
       // Before anything is redeemed: a private invite works once.
       if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
       if ((invite === undefined) === (repo_room === undefined)) return fail("Give either an invite or repo_room, not both.");
@@ -326,7 +337,8 @@ export function registerStartJoin(tool) {
       const pasted = parseCode(invite)?.code;
       const pending = pasted ? pendingJoins.get(pasted) : null;
       try {
-        parts = pending?.parts ?? (await resolveInvite(invite, { fetchCode, defaultRelay: newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url }));
+        if (opened?.error) throw opened.error;
+        parts = pending?.parts ?? opened?.parts ?? (await resolveInvite(invite, { fetchCode, defaultRelay: newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url }));
       } catch (err) {
         return fail(err.message);
       }

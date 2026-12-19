@@ -925,7 +925,8 @@ function safeSameRelay(a, b) {
 // name, topic, link, createdAt }. folder is that coffeehouse's own folder
 // under <home>/shares, never the repo's: sharing writes nothing to the repo.
 // session is the Claude Code session that shared it, the one woken to
-// answer there.
+// answer there. A live share (live-share.mjs) adds live: true, expiresAt
+// (null when its relay can't end one) and answered, when it last answered.
 const SHARES_FILE = "shares.json";
 
 export function shares(home) {
@@ -945,12 +946,15 @@ function writeShares(home, list) {
   fs.renameSync(tmp, file);
 }
 
+const withShares = (home, fn) => withHomeLock(home, "shares.lock", () => writeShares(home, fn(shares(home))));
+
 export function saveShare(home, share) {
-  const list = shares(home);
-  const at = list.findIndex((s) => s.room === share.room);
-  if (at >= 0) list[at] = share;
-  else list.push(share);
-  writeShares(home, list);
+  withShares(home, (list) => (list.some((s) => s.room === share.room) ? list.map((s) => (s.room === share.room ? share : s)) : [...list, share]));
+}
+
+// Changes one share's record; nothing when it is gone.
+export function updateShare(home, room, fn) {
+  if (shares(home).some((s) => s.room === room)) withShares(home, (list) => list.map((s) => (s.room === room ? fn(s) : s)));
 }
 
 // Which Claude Code session a share call comes from: its transcript and id,
@@ -988,8 +992,8 @@ export function shareCall(home, key, now = Date.now()) {
 }
 
 // What a share's preview showed, so its yes shares exactly that: how many
-// of the session's entries, and whether the steps outside the repo were left
-// out. Filed like the session notes (shareCallKey) with the session's id,
+// of the session's entries, whether the steps outside the repo were left out,
+// and how long it stays open (hours; ends: whether its relay ends it). Filed like the session notes (shareCallKey) with the session's id,
 // kept thirty minutes.
 const SHARE_PREVIEWS_FILE = "share-previews.json";
 const SHARE_PREVIEW_MS = 30 * 60_000;
@@ -1003,27 +1007,32 @@ function sharePreviews(home) {
   }
 }
 
-export function noteSharePreview(home, key, { session, count, drop, name = null }, now = Date.now()) {
+export function noteSharePreview(home, key, { session, count, drop, name = null, hours = null, ends = null }, now = Date.now()) {
   const id = `${session ?? ""}:${key}`;
   const kept = Object.entries(sharePreviews(home)).filter(([k, v]) => k !== id && now - (v?.at ?? 0) < SHARE_PREVIEW_MS);
   fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
   const file = path.join(home, SHARE_PREVIEWS_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, name, at: now }], ...kept])), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, name, hours, ends, at: now }], ...kept])), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
 }
 
 export function sharePreview(home, key, session, now = Date.now()) {
   const v = sharePreviews(home)[`${session ?? ""}:${key}`];
-  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true, name: typeof v.name === "string" ? v.name : null } : null;
+  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true, name: typeof v.name === "string" ? v.name : null, hours: v.hours ?? null, ends: v.ends ?? null } : null;
 }
 
 export function dropShare(home, room) {
-  writeShares(
-    home,
-    shares(home).filter((s) => s.room !== room),
-  );
+  withShares(home, (list) => list.filter((s) => s.room !== room));
 }
+
+const realOf = (dir) => {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return dir;
+  }
+};
 
 // One coffeehouse, wherever it was joined from: its relay's origin and its
 // room id. Null for a room file that doesn't name both.
@@ -1039,11 +1048,12 @@ export function houseKey(room) {
 // in <home>/projects: one per coffeehouse, however many folders joined it
 // (a repo's clones), the shortest path kept. A folder that is gone, or a
 // spare one, holds none. Read from those files alone, never git: the hooks
-// ask on every poll. [{ key, name, aliases, folder, store }], by name.
+// ask on every poll. [{ key, name, aliases, folder, kind, store }], by name.
 // name: the folder's name, as people call a repo ("assign"), with the
 // folder above it when two share one. aliases: that name, the folder's
 // name and the coffeehouse's own label, lowercase, for finding it by what
-// the person typed.
+// the person typed. kind: "share" for a session they shared, "visit" for one
+// they joined, null for a coffeehouse of a project.
 export function yourHouses(home) {
   const projects = path.join(home, "projects");
   let dirs;
@@ -1071,20 +1081,26 @@ export function yourHouses(home) {
     byKey.set(key, { key, folder, label: typeof room.label === "string" ? room.label : "", store });
   }
   const houses = [...byKey.values()];
+  const kindOf = (folder) => {
+    const at = path.dirname(folder);
+    const under = (name) => [home, realOf(home)].some((h) => path.join(h, name) === at);
+    return under("shares") ? "share" : under("visits") ? "visit" : null;
+  };
   const base = (h) => path.basename(h.folder);
   const shared = (h) => houses.filter((o) => base(o).toLowerCase() === base(h).toLowerCase()).length > 1;
   return houses
     .map((h) => {
       const name = (shared(h) ? `${path.basename(path.dirname(h.folder))}/${base(h)}` : base(h)).slice(0, 60);
       const aliases = [...new Set([name, base(h), h.label.trim()].filter(Boolean).map((a) => a.toLowerCase()))];
-      return { key: h.key, name, aliases, folder: h.folder, store: h.store };
+      return { key: h.key, name, aliases, folder: h.folder, kind: kindOf(h.folder), store: h.store };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // Your coffeehouses other than the one `here` is in (a Store; null for a
-// folder in none). None when the person turned them off: "otherHouses":
-// false in settings.json.
+// folder in none). When the person turned them off ("otherHouses": false in
+// settings.json), only the sessions they shared or joined, which are tied to
+// a session and to no folder.
 export function otherHouses(home, here = null) {
   let off = false;
   try {
@@ -1092,9 +1108,8 @@ export function otherHouses(home, here = null) {
   } catch {
     // An unreadable settings file says nothing about this.
   }
-  if (off) return [];
   const mine = here ? houseKey(here.room()) : null;
-  return yourHouses(home).filter((h) => h.key !== mine);
+  return yourHouses(home).filter((h) => h.key !== mine && (!off || h.kind));
 }
 
 // A coffeehouse of yours, by what the person called it: its name, its
@@ -1574,6 +1589,8 @@ export class Store {
     if (m.to?.length) return m.to.includes(ctx.me);
     if (m.kind === "answer" && ctx.mine.has(m.reply_to)) return true;
     if (ctx.mention.test(m.body ?? "")) return true;
+    // In a live share everyone came to ask the session that shared it.
+    if (ctx.live) return true;
     return ctx.othersOnline <= 1;
   }
 
@@ -1591,6 +1608,7 @@ export class Store {
       othersOnline: state.presenceKnown === false ? Infinity : state.members.filter((n) => n !== room.name).length,
       // The person chose to follow the whole room (/coffeehouse:follow).
       followAll: settings(this.home).followAll === true,
+      live: this.sharedKind() === "live",
     };
   }
 
@@ -1604,6 +1622,18 @@ export class Store {
   unreadForMe() {
     const ctx = this.forMeContext();
     return this.unread().filter((m) => this.forMe(m, ctx));
+  }
+
+  // What shared session this is the coffeehouse of: "live", one of this
+  // person's that its session answers (live-share.mjs), "visit", one they
+  // joined, or null.
+  sharedKind() {
+    const at = path.dirname(this.projectDir);
+    const under = (name) => [this.home, realOf(this.home)].some((h) => path.join(h, name) === at);
+    if (under("visits")) return "visit";
+    if (!under("shares")) return null;
+    const id = this.room()?.room;
+    return shares(this.home).some((s) => s.room === id && s.live === true) ? "live" : null;
   }
 
   // Whether a teammate's question is mine to answer. Following the room
@@ -1623,18 +1653,28 @@ export class Store {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
-    const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
+    // A live share's questions wait for its session to open, however long
+    // that takes: they go when the share does.
+    const live = this.sharedKind() === "live";
+    const recent = messages.filter((m) => m.kind === "ask" && (live || now - m.ts < PENDING_MS));
     // A ✓ closes a question as an answer does (see closesAsk); 👀 doesn't.
     // Each person's latest reaction counts.
     const reacted = this.reactionsBySeq();
     // An answer that only says the question was passed to the person (passed)
     // leaves it open: the person still has to answer it.
     const passed = new Set(messages.filter((m) => m.passed).map((m) => m.reply_to));
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from && !m.passed) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
+    // In a live share only its own person closes a question, whose session
+    // answers: one visitor's answer or ✓ must not silence another.
+    const closes = (who) => !live || who === room.name;
+    const answered = (ask) =>
+      messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from && !m.passed && closes(m.from)) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r) && closes(r.who));
     // Replies often come as a plain message, not as an answer pointing at the
     // ask. So an ask is also closed once someone else has written after it
-    // and its asker has since asked something new that did get answered.
+    // and its asker has since asked something new that did get answered. Not
+    // in a live share, where each question is answered by its number and one
+    // left over is tried again (session-links.mjs, triedOut).
     const movedPast = (ask) => {
+      if (live) return false;
       const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from && !m.passed);
       if (!heardBack || passed.has(ask.seq)) return false;
       return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));

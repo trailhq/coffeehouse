@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { findOnPath, lastLine, run as defaultRun } from "./run.mjs";
+import { atLeast } from "./versions.mjs";
 import { ORG_LIBRARY, orgLibraryCopy, sourceWords } from "./existing.mjs";
 
 export const PLUGIN = "coffeehouse";
@@ -38,26 +39,33 @@ export function coffeehouseHome(env, home = os.homedir()) {
 
 const ROOM_OPENS = "The room opens beside the chat in the desktop app; in a terminal, type /house.";
 
-function claudeIds(run) {
+// What Claude Code has installed: [{ id, version, scope, enabled }], one for
+// each place it is installed for (the person, or a project).
+function claudePlugins(run) {
   const listed = run("claude", ["plugin", "list", "--json"]);
   if (listed.ok) {
     try {
-      return JSON.parse(listed.stdout).map((p) => p.id).filter((id) => typeof id === "string");
+      return JSON.parse(listed.stdout).filter((p) => typeof p?.id === "string");
     } catch {
       // older Claude Code: read the text list below
     }
   }
   const text = run("claude", ["plugin", "list"]);
-  return [...`${text.stdout}`.matchAll(/\b(coffeehouse@[\w.-]+)/g)].map((m) => m[1]);
+  return [...`${text.stdout}`.matchAll(/\b(coffeehouse@[\w.-]+)/g)].map((m) => ({ id: m[1] }));
 }
 
 export const claudeCode = {
   id: "claude",
   name: "Claude Code",
   cmd: "claude",
-  async setup({ run = defaultRun, source, force, home, appData }) {
-    const ids = claudeIds(run);
-    if (ids.includes(PLUGIN_ID)) {
+  // `wanted`: the version to have. One at it or past it, on for this person
+  // in every folder, is left as it is.
+  async setup({ run = defaultRun, source, force, home, appData, wanted }) {
+    const plugins = claudePlugins(run);
+    const own = plugins.filter((p) => p.id === PLUGIN_ID);
+    if (own.length) {
+      const current = own.find((p) => (p.scope ?? "user") === "user" && p.enabled !== false && atLeast(p.version, wanted));
+      if (current) return { status: "current", detail: `already up to date (${current.version})`, version: current.version, next: [`Open Claude Code in this folder. ${ROOM_OPENS}`] };
       const steps = [
         ["plugin", "marketplace", "update", MARKETPLACE],
         ["plugin", "update", PLUGIN_ID],
@@ -68,13 +76,17 @@ export const claudeCode = {
       }
       return { status: "updated", detail: "updated to the latest release", next: [`Open Claude Code in this folder (if it's already open, type /reload-plugins there). ${ROOM_OPENS}`] };
     }
-    const other = ids.find((id) => id.startsWith(`${PLUGIN}@`));
+    const found = plugins.find((p) => p.id.startsWith(`${PLUGIN}@`));
+    const other = found?.id;
     const library = other ? null : orgLibraryCopy({ home, appData });
     if (!force && (other || library)) {
       const from = sourceWords(other ? other.split("@")[1] : ORG_LIBRARY);
+      const has = library?.version ?? found?.version ?? null;
       const version = library?.version ? ` (${library.version})` : "";
       return {
         status: "skipped",
+        version: has,
+        organization: Boolean(library) || other?.split("@")[1] === ORG_LIBRARY,
         detail: `already installed from ${from}${version}, and a second copy would clash`,
         next: [`Open Claude Code in this folder. ${ROOM_OPENS}`],
       };

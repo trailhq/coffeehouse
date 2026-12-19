@@ -14,7 +14,7 @@ import { houseReady, houseTarget, requireRoom, roomsLine, hereLine, roomSettled 
 function yourHousesLine() {
   let houses;
   try {
-    houses = otherHouses(home, store.room() ? store : null);
+    houses = otherHouses(home, store.room() ? store : null).filter((h) => !h.kind);
   } catch {
     return "";
   }

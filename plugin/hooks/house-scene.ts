@@ -59,6 +59,8 @@ export function titleOf(s: Screen): string {
       return 'New room'
     case 'houses':
       return 'Your coffeehouses'
+    case 'sessions':
+      return 'Shared sessions'
     case 'howto':
       return 'How to use'
   }

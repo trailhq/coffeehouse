@@ -84,8 +84,15 @@ export type Fresh = Badge & { seq: number; from: string; kind: string; to: strin
 // there, and the newest open question to them, if any. `home`: this
 // folder's own, listed while the pane shows another.
 export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean }
+// Sessions shared through Coffeehouse, apart from the person's coffeehouses:
+// the ones they shared, with how many questions wait there and the link, and
+// the ones of others they joined, and whether that session can answer now.
+// `left`: "Closes in 23h"; null for one with no end.
+export type SharedHere = { house: string; topic: string; left: string | null; open: number; link: string | null }
+export type VisitHere = { house: string; host: string; topic: string; left: string | null; hostOpen: boolean }
+export type SharedSessions = { shared: SharedHere[]; visiting: VisitHere[] }
 export type RoomView =
-  | { kind: 'outside' }
+  | { kind: 'outside'; sessions?: SharedSessions }
   | { kind: 'error'; why: string }
   | {
       kind: 'room'
@@ -112,6 +119,11 @@ export type RoomView =
       // The coffeehouse shown is one made for a session the person shared
       // (share_session): the pane offers to close it.
       shared?: boolean
+      // Every one of those, and every one of others' the person visits;
+      // and, with one of them on screen, which it is.
+      sessions?: SharedSessions
+      share?: SharedHere
+      visit?: VisitHere
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]
@@ -300,6 +312,8 @@ export type HouseScreen =
   | { kind: 'howto' }
   // The person's coffeehouses, from the name in the top row.
   | { kind: 'houses' }
+  // The sessions they shared, and the ones they visit.
+  | { kind: 'sessions' }
 // How faces are drawn in the room pane: initials on a colour, or the
 // café's pixel characters. Kept across sessions in the plugin's store.
 export type FaceStyle = 'initials' | 'characters'

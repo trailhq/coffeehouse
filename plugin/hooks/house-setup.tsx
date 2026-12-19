@@ -14,8 +14,10 @@
 // It gets the surface's elements, what was read, and the actions; never $.
 
 import type { RenderElement, RenderNode } from 'claude-code'
-import type { ListedRoom, OpenRoom, Place, RoomsHere } from '../types'
+import type { ListedRoom, OpenRoom, Place, RoomsHere, SharedSessions } from '../types'
 import type { El } from './house-model'
+import type { SessionActions } from './house-sessions'
+import { drawSessions } from './house-sessions'
 import { listedRoomNote, startNote } from './room'
 import type { Abilities } from './surface'
 
@@ -36,9 +38,11 @@ export type SetupData = {
   startError: string | null
   // In a terminal, the control the keyboard starts on as the pane opens.
   first?: string | null
+  // Sessions they shared or visit, which belong to no folder's coffeehouse.
+  sessions?: SharedSessions
 }
 
-export type SetupActions = {
+export type SetupActions = SessionActions & {
   typeName: (text: string) => void
   start: (name: string) => void
   joinListed: (room: ListedRoom, name: string) => void
@@ -106,9 +110,12 @@ export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElemen
     </Box>
   )
 
+  const sessions = d.sessions ? drawSessions(el, graphic, d.sessions, act) : null
+
   // An older script, or one that couldn't read the rooms: the command.
   if (!found) {
     return frame([
+      sessions,
       <Box key="outside" flexDirection="column" gap="sm">
         <Text weight="semibold">Not in a coffeehouse here</Text>
         <Box flexDirection="row">
@@ -191,6 +198,7 @@ export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElemen
     </Box>
   )
   return frame([
+    sessions,
     <Box key="intro" flexDirection="column">
       <Text weight="semibold">Coffeehouse</Text>
       <Text wrap="wrap">Your Claude asks your teammate's Claude directly.</Text>
