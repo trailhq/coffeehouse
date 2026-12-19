@@ -9,7 +9,7 @@
 //   with none to show. (Today's surfaces that draw this pane all do.)
 
 import type { RenderNode } from 'claude-code'
-import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel } from './house-model'
+import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
 import { CARD, ROW_IN, RULE, TL_COL, toolSvg } from './house-pictures'
@@ -130,6 +130,48 @@ export function appHome(el: El, kit: Kit, can: Abilities, m: HomeModel, happenin
       {kit.waitingSection(m, moveRow)}
       {kit.sentFor(m)}
       {kit.closedFoot(m)}
+    </Box>
+  )
+}
+
+// The Rooms tab: a card each, the room's name with what's new at its right,
+// then its newest message beside the face of who said it, or how many are in
+// it. The terminal's, terminalRooms, is the same two lines without the card.
+export function appRooms(el: El, kit: Kit, m: RoomsModel): RenderNode {
+  const { Box, Text, Button } = el
+  const { Pic, face, small, edge, round, pressedKey, pressing } = kit
+  return (
+    <Box key="rooms" flexDirection="column" gap="sm" flexGrow={1} minHeight={0}>
+      {m.rooms.map(r => (
+        <Box key={`${r.k}-at`} flexDirection="column">
+          <Button key={pressedKey(r.open.id)} label={r.open.label} plain onPress={pressing(r.open.id, r.open.run)}>
+            <Box flexDirection="column" gap="xs" minWidth={0} paddingX="sm" paddingY="sm" {...round} backgroundColor="rgba(128,128,128,0.06)">
+              <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
+                <Text dimColor>#</Text>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                  <Text weight="semibold" dimColor={!r.joined} wrap="truncate-end">{r.name}</Text>
+                </Box>
+                {r.news ? (r.news.forYou ? <Text size="footnote" color="claude" weight="semibold">{r.news.text}</Text> : <Text size="footnote" dimColor>{r.news.text}</Text>) : null}
+              </Box>
+              {r.said ? (
+                <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
+                  {/* Who said it, as their face. */}
+                  {Pic ? <Box flexShrink={0}>{face(`${r.k}-face`, r.said.face, 20)}</Box> : null}
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                    <Text size="footnote" dimColor={!r.said.lit} maxLines={2} wrap="wrap">{r.said.text}</Text>
+                  </Box>
+                  {small(`${r.k}-ago`, r.said.ago)}
+                </Box>
+              ) : small(`${r.k}-sub`, r.sub)}
+            </Box>
+          </Button>
+        </Box>
+      ))}
+      {m.newRoom ? (
+        <Box key="new-room-at" flexDirection="row" paddingTop="xs" {...edge}>
+          <Button key={m.newRoom.id} label={m.newRoom.label} variant="secondary" onPress={m.newRoom.run} />
+        </Box>
+      ) : null}
     </Box>
   )
 }

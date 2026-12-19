@@ -251,7 +251,7 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Button>
     </Box>
   )
-  const sectionHead = (key: string, title: string, n: number, lit: boolean) => (
+  const sectionHead = (key: string, title: string, n: number | string, lit: boolean) => (
     <Box key={key} flexDirection="row" alignItems="center" gap="xs" {...edge}>
       <Text size="footnote" weight="semibold">{title}</Text>
       {n ? <Text size="footnote" weight="semibold" {...(lit ? { color: 'claude' } : { dimColor: true })}>{String(n)}</Text> : null}
@@ -284,15 +284,25 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   const sentFor = (m: HomeModel) =>
     m.sent.length ? (
       <Box key="mv-sent" flexDirection="column" gap="xs">
-        {sectionHead('mv-sent-h', 'Sent for you', m.sent.length, false)}
-        {m.sent.map(x =>
-          press(x.open.id, x.open.label, x.open.run, (
-            <Box flexDirection="column" {...edge}>
-              <Text size="footnote" wrap="truncate-end">{x.line}</Text>
-              {small(`mv-s-${x.seq}-ago`, x.ago)}
+        {/* Clear and Clear all are words in sight on every surface, not on
+            a hover bar: a list that can't be cleared is how it read. */}
+        <Box key="mv-sent-top" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+          {sectionHead('mv-sent-h', 'Sent for you', m.sentCount, false)}
+          {toolWords('mv-sent-tools', [m.clearSent])}
+        </Box>
+        {m.sent.map(x => (
+          <Box key={`mv-s-${x.seq}-row`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+            <Box key={`mv-s-${x.seq}-open`} flexGrow={1} flexShrink={1} minWidth={0}>
+              {rowPress(x.open.id, x.open.label, x.open.run, (
+                <Box flexDirection="column" minWidth={0} {...edge}>
+                  <Text size="footnote" wrap="truncate-end">{x.line}</Text>
+                  {small(`mv-s-${x.seq}-ago`, x.ago)}
+                </Box>
+              ))}
             </Box>
-          )),
-        )}
+            {toolWords(`mv-s-${x.seq}-tools`, [x.clear])}
+          </Box>
+        ))}
       </Box>
     ) : null
   const closedFoot = (m: HomeModel) => (

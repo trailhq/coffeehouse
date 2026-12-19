@@ -16,19 +16,34 @@
 //   Settings        faces, initials or characters, and your character
 //   New room, Add people  sheets at the foot, over the room
 // Every screen goes back with its ‹ and with Esc; nothing has a ✕.
+//
+// Which code draws the app, and which the terminal:
+//   house-app.tsx       the app (the desktop app, VS Code): appHome, appRooms,
+//                       appRoom, appMessage
+//   house-terminal.tsx  the terminal: terminalHome, terminalRooms,
+//                       terminalRoom, terminalMessage
+//   house-model.ts      what is on those screens and which actions, for both
+//   house-kit.tsx       the pieces both are made of, and the sections that
+//                       are the same on both (Sent for you, what closed)
+//   this file           the frame, and the screens not split yet (Who's
+//                       here, a person, Looking in, Settings, the guide, your
+//                       coffeehouses, the sheets). In them `graphic` is the
+//                       app's look and the other side is the terminal's.
+// `main`, near the end, is where a screen is handed to one or the other. A
+// screen that looks different on the two belongs in the first three files:
+// split it there rather than add another `graphic`.
 
 import type { RenderElement, RenderNode } from 'claude-code'
 import type { CharacterLook, FaceStyle } from '../types'
 import { LOOK_CHOICES, lookOf } from './face-art'
-import { shortAgo } from './room-scene'
 import { pressing } from './pressed'
 import { inviteCode } from './room'
 import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
-import { contextOf, homeModel, keyOf, openedModel, roomModel, timelineRow } from './house-model'
-import { terminalHome, terminalMessage, terminalRoom, terminalRow } from './house-terminal'
-import { appHome, appMessage, appRoom, appRow } from './house-app'
+import { contextOf, homeModel, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
+import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
+import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
 
@@ -735,79 +750,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
 
-  // ------------------------------------------------------------ rooms
-
-  // Every room as a card, the one you're in darker: its name, what's new
-  // or how many are in it, and a press to open it (or look in, if not
-  // joined).
-  // The Rooms tab: every room as a card, with its newest message as a
-  // glimpse, the ones you're in first. A press opens the room (Back comes
-  // here); one you're not in is looked into before joining.
-  const roomsScreen = () => {
-    const people_ = people
-    const order = (r: { joined: boolean; here: boolean }) => (r.here || r.joined ? 0 : 1)
-    const rooms = view.list.map((r, i) => ({ r, i })).sort((a, b) => order(a.r) - order(b.r) || a.i - b.i).map(x => x.r)
-    return (
-      <Box key="rooms" flexDirection="column" gap={graphic ? 'sm' : 'xs'} flexGrow={1} minHeight={0} {...(graphic ? {} : { overflowY: 'scroll' as const })}>
-        {rooms.map(r => {
-          const k = `room-${keyOf(r.name)}`
-          const n = r.needsYou + r.unread
-          const extra = view.joinable.find(j => j.name === r.name)
-          const people = extra?.people ?? r.people ?? 0
-          const count_ = r.needsYou ? <Text size="footnote" color="claude" weight="semibold">{`${r.needsYou} for you`}</Text> : n ? <Text size="footnote" dimColor>{`${n} new`}</Text> : null
-          const said = r.last ? `${r.last.from === me ? 'You' : r.last.from}: “${r.last.quote}”` : null
-          const label = r.here ? `Open #${r.name}, the room you're in` : r.joined ? `Open #${r.name}` : `Look in #${r.name}`
-          const open = () => (r.here ? act.tab('room') : r.joined ? act.openRoom(r.name, true) : act.go({ kind: 'peek', name: r.name }))
-          if (!graphic) {
-            // A line each in a terminal: name, count, the glimpse cut short.
-            return (
-              <Box key={`${k}-at`} flexShrink={0}>
-                {press(k, label, open, (
-                  <Text wrap="truncate-end">
-                    <Text dimColor>#</Text>
-                    <Text weight={r.here ? 'semibold' : 'regular'} dimColor={!r.joined && !r.here}>{r.name}</Text>
-                    {r.needsYou ? <Text color="claude" weight="semibold">{` ${r.needsYou}`}</Text> : n ? <Text dimColor>{` ${n}`}</Text> : null}
-                    {said ? <Text dimColor>{`  ${said}`}</Text> : !r.joined && !r.here ? <Text dimColor>{'  '}<Text dimColor>{`${people} ${people === 1 ? 'person' : 'people'} · not joined`}</Text></Text> : null}
-                  </Text>
-                ))}
-              </Box>
-            )
-          }
-          return (
-            <Box key={`${k}-at`} flexDirection="column">
-              <Button key={pressedKey(k)} label={label} plain onPress={pressing(k, open)}>
-                <Box flexDirection="column" gap="xs" minWidth={0} paddingX="sm" paddingY="sm" {...round} backgroundColor="rgba(128,128,128,0.06)">
-                  <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
-                    <Text dimColor>#</Text>
-                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                      <Text weight="semibold" dimColor={!r.here && !r.joined} wrap="truncate-end">{r.name}</Text>
-                    </Box>
-                    {r.joined || r.here ? count_ : <Text size="footnote" dimColor>Join ›</Text>}
-                  </Box>
-                  {said ? (
-                    <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
-                      {/* Who said it, as their face. */}
-                      {Pic ? <Box flexShrink={0}>{face(`${k}-face`, seatOf(people_, r.last!.from) ?? { name: r.last!.from }, 20)}</Box> : null}
-                      <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                        <Text size="footnote" dimColor={!r.unread && !r.needsYou} maxLines={2} wrap="wrap">{said}</Text>
-                      </Box>
-                      {small(`${k}-ago`, shortAgo(r.last!.ago))}
-                    </Box>
-                  ) : small(`${k}-sub`, r.joined || r.here ? 'Nothing said yet' : `${people} ${people === 1 ? 'person' : 'people'} · not joined`)}
-                </Box>
-              </Button>
-            </Box>
-          )
-        })}
-        {looking ? null : (
-          <Box key="new-room-at" flexDirection="row" paddingTop="xs" {...edge}>
-            <Button key="new-room" label="+ New room" variant="secondary" onPress={() => (screen.kind === 'newroom' ? act.back() : act.go({ kind: 'newroom' }))} />
-          </Box>
-        )}
-      </Box>
-    )
-  }
-
   // ------------------------------------------------------------ coffeehouses
 
   // Your coffeehouses on this computer, from the name in the top row: the
@@ -1245,8 +1187,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       }
       case 'person':
         return personScreen(s.name)
-      case 'rooms':
-        return roomsScreen()
+      case 'rooms': {
+        const m = roomsModel(c, act)
+        return graphic ? appRooms(el, kit, m) : terminalRooms(el, kit, can, m)
+      }
       case 'peek':
         return peekScreen(s.name)
       case 'settings':

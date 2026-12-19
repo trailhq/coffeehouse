@@ -303,41 +303,6 @@ export function noteSessionStarted(home, key, now = Date.now()) {
   fs.renameSync(tmp, file);
 }
 
-// Folders whose agent was told, at a session's start, that Coffeehouse is
-// installed and the folder is in no room: said once per folder, so it never
-// repeats in every session. Kept in the home folder, since a folder with no
-// room has no store of its own. The oldest are dropped past a few hundred.
-const TOLD_NO_ROOM_FILE = "told-no-room.json";
-const TOLD_NO_ROOM_MAX = 500;
-
-function toldNoRoomAll(home) {
-  try {
-    const all = JSON.parse(fs.readFileSync(path.join(home, TOLD_NO_ROOM_FILE), "utf8"));
-    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
-  } catch {
-    return {};
-  }
-}
-
-export function toldNoRoom(home, dir) {
-  return Number.isFinite(toldNoRoomAll(home)[folderKey(dir)]);
-}
-
-export function noteToldNoRoom(home, dir, now = Date.now()) {
-  const all = { ...toldNoRoomAll(home), [folderKey(dir)]: now };
-  const kept = Object.fromEntries(
-    Object.entries(all)
-      .filter(([, at]) => Number.isFinite(at))
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, TOLD_NO_ROOM_MAX),
-  );
-  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
-  const file = path.join(home, TOLD_NO_ROOM_FILE);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(kept, null, 2), { mode: FILE_MODE });
-  fs.renameSync(tmp, file);
-}
-
 // A value that starts with "${...}" is a placeholder the agent didn't fill in
 // (Grok Build passes ${CLAUDE_PROJECT_DIR} through as text), not a folder. A
 // real folder may still hold "${" further in.
@@ -475,15 +440,28 @@ function sessionFile(home, pid) {
 // pluginVersion: the version of the plugin's files these hooks run from, for
 // the session's local server to tell the relay which code made each event. A
 // reload can change it while the folder stays, so either change rewrites it.
-export function bindSession(home, pid, projectDir, pluginVersion = null) {
+// pluginRoot: the folder those files are in, for the session's server to move
+// to that version when it is newer than its own (swap.mjs).
+export function bindSession(home, pid, projectDir, pluginVersion = null, pluginRoot = null) {
   if (!/^\d+$/.test(String(pid))) throw new Error(`coffeehouse: CLAUDE_PID is not a process id: ${pid}`);
   const version = isVersion(pluginVersion) ? pluginVersion : null;
-  if (boundProjectDir(home, pid) === projectDir && boundPluginVersion(home, pid) === version) return;
+  const root = typeof pluginRoot === "string" && path.isAbsolute(pluginRoot) ? pluginRoot : null;
+  if (boundProjectDir(home, pid) === projectDir && boundPluginVersion(home, pid) === version && boundPluginRoot(home, pid) === root) return;
   const file = sessionFile(home, pid);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(version && { pluginVersion: version }) }), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(version && { pluginVersion: version }), ...(root && { pluginRoot: root }) }), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
+}
+
+// The plugin folder this session's hooks last ran from, or null. Never throws.
+export function boundPluginRoot(home, pid) {
+  try {
+    const root = JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8")).pluginRoot;
+    return typeof root === "string" && path.isAbsolute(root) ? root : null;
+  } catch {
+    return null;
+  }
 }
 
 // The plugin version this session's hooks last recorded, or null. Never

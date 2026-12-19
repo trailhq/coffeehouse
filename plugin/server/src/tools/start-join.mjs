@@ -63,7 +63,7 @@ function repoRoomsAnswer(found) {
 
 // Private invites redeemed in this session whose join hasn't finished, by
 // code: { parts, member }.
-const pendingJoins = new Map();
+export const pendingJoins = new Map();
 
 // The room this folder's repo names beside `code`, when that's the code it
 // publishes on that relay; else null.

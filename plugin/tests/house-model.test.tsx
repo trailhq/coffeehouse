@@ -2,10 +2,10 @@ import { expect, test } from 'claude-code/testing'
 import type { RenderNode } from 'claude-code'
 
 import type { Actions, El, HouseData } from '../hooks/house-model'
-import { contextOf, homeModel, openedModel, roomModel } from '../hooks/house-model'
+import { contextOf, homeModel, openedModel, roomModel, roomsModel } from '../hooks/house-model'
 import { kitOf } from '../hooks/house-kit'
-import { terminalHome, terminalMessage, terminalRoom } from '../hooks/house-terminal'
-import { appHome, appMessage, appRoom } from '../hooks/house-app'
+import { terminalHome, terminalMessage, terminalRoom, terminalRooms } from '../hooks/house-terminal'
+import { appHome, appMessage, appRoom, appRooms } from '../hooks/house-app'
 import { peopleOf } from '../hooks/house-scene'
 import type { InRoom, Screen } from '../hooks/house-scene'
 import { roomView } from '../hooks/room-scene'
@@ -178,6 +178,13 @@ const SCREENS: Screen_[] = [
     terminal: (d: HouseData, m: never) => terminalMessage(EL, kitOf(EL, contextOf(d), ACT), m),
     app: (d: HouseData, m: never) => appMessage(APP_EL, kitOf(APP_EL, contextOf(d), ACT), m),
   })),
+  {
+    name: 'rooms',
+    over: { nav: [{ kind: 'room' }, { kind: 'rooms' }] as Screen[] },
+    model: d => roomsModel(contextOf(d), ACT),
+    terminal: (d, m) => terminalRooms(EL, kitOf(EL, contextOf(d), ACT), d.can, m),
+    app: (d, m) => appRooms(APP_EL, kitOf(APP_EL, contextOf(d), ACT), m),
+  },
   {
     name: 'room timeline',
     over: { roomOpen: true, shown: 3 },
