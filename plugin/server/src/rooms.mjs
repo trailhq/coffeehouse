@@ -371,7 +371,7 @@ function joinedRooms(home, userHome) {
 }
 
 // The name this person last joined or started a room with.
-function lastName(home) {
+export function lastName(home) {
   const named = roomFiles(home).filter(({ room }) => isPlainName(room.name));
   named.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return named[0]?.room.name ?? null;

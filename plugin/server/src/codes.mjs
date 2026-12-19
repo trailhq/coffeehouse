@@ -149,3 +149,19 @@ export async function resolveInvite(text, { fetchCode, defaultRelay }) {
   if (!sameRelay(invite.relayUrl, relay)) throw new Error("that code's room is on another relay, so it wasn't used");
   return invite;
 }
+
+// The same for a join that may be of a shared session. Its code is joined from
+// any folder, so where the folder's repo names a relay of its own (repoRelay)
+// a code that relay doesn't have is also looked for on the built-in one, the
+// one a code with no relay in front means on the page. Only a shared session
+// found there is taken: an ordinary invite is looked for where it always was.
+export async function resolveShare(text, { fetchCode, relay, builtIn, repoRelay = false }) {
+  try {
+    return await resolveInvite(text, { fetchCode, defaultRelay: relay });
+  } catch (err) {
+    if (!repoRelay || relay === builtIn || parseCode(String(text ?? "").trim())?.relayUrl || !/^no invite with that code/.test(err.message)) throw err;
+    const found = await resolveInvite(text, { fetchCode, defaultRelay: builtIn }).catch(() => null);
+    if (!found?.snapshotKey) throw err;
+    return found;
+  }
+}

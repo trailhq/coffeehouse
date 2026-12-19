@@ -26,6 +26,9 @@ const PAGE_FILE = "page.json";
 // What the relay says to a connection it ends (relay/src/index.js).
 const ENDED = { "this shared session expired": "expired", "this coffeehouse was closed": "closed" };
 
+// Whether these are the relay's words for a shared session that is over.
+export const isOverLine = (why) => Object.hasOwn(ENDED, why);
+
 export function savePage(folder, snapshot) {
   fs.writeFileSync(path.join(folder, PAGE_FILE), JSON.stringify(snapshot), { mode: 0o600 });
 }
