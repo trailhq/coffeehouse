@@ -328,10 +328,6 @@ export function threadOf(seq: number, heard: readonly Heard[]): Thread {
   return { message, parent: null, replies }
 }
 
-export function replyCount(seq: number, heard: readonly Heard[]): number {
-  return threadOf(seq, heard).replies.length
-}
-
 // A message's reactions said plainly: "✓ Done by Prats · 👀 Anay is on it".
 export function reactionLine(m: { reactions?: { who: string; what: 'done' | 'seen' }[] }, me: string | null): string {
   const rs = m.reactions ?? []
@@ -346,12 +342,6 @@ export function reactionLine(m: { reactions?: { who: string; what: 'done' | 'see
     parts.push(`👀 ${names === 'you' ? 'You’re' : `${names[0]!.toUpperCase()}${names.slice(1)} ${seen.length === 1 ? 'is' : 'are'}`} on it`)
   }
   return parts.join(' · ')
-}
-
-// What sits under a message in a list: its replies and reactions, or nothing.
-export function metaLine(m: Heard, heard: readonly Heard[], me: string | null): string {
-  const n = replyCount(m.seq, heard)
-  return [n ? `${n} ${n === 1 ? 'reply' : 'replies'}` : '', reactionLine(m, me)].filter(Boolean).join(' · ')
 }
 
 // The room's messages for the timeline: replies sit inside their message,
@@ -390,8 +380,3 @@ export function stopAgentPrompt(s: Seat): string {
   return `Stop my coffeehouse agent "${s.name}"`
 }
 
-// Ask, on a person: their agent by its word when known; an agent by name.
-export function askPromptFor(s: Seat, agentWord: string | null): string {
-  if (s.isAgent) return `Ask ${s.name} `
-  return `Ask ${s.name}'s ${agentWord ?? 'agent'} `
-}

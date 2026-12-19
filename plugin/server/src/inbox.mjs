@@ -3,7 +3,7 @@
 // here, so the bar and the inbox never disagree. Only Node built-ins and the
 // local store, so the hooks can import it without the bundled server.
 
-import { heldReviews } from "./review.mjs";
+import { markPostedSeen } from "./review-runs.mjs";
 import { PENDING_MS, isPlainName, oneLine } from "./store.mjs";
 
 // Who else is in the room, split by whether they are really there. `active`
@@ -27,6 +27,78 @@ export function presenceLine(state, me, { show = (n) => n, full = false } = {}) 
   if (!active) return `Online: ${others.map(show).join(", ")}.`;
   const idleWords = full || idle.length <= IDLE_NAMED ? idle.map(show).join(", ") : `${idle.length} ${active.length ? "others" : "teammates"}`;
   return [active.length ? `Active: ${active.map(show).join(", ")}.` : "Nobody else is active.", idle.length ? `Idle: ${idleWords}.` : null].filter(Boolean).join(" ");
+}
+
+// The @names a message's text addresses: at the start, after a space or in
+// brackets, and not running on into a / or another @, so not an email
+// address, a pinned version (lodash@4) or a package name (@types/node).
+// Code, in fences or `spans`, is skipped (@Override, @media), and so are
+// @here, @everyone and @channel. A trailing 's goes: "@Riley's agent" names
+// Riley. Any letter counts, so "@María" is read whole, not as "@Mar".
+const EVERYONE = new Set(["here", "everyone", "channel"]);
+export function mentionsIn(body) {
+  const text = String(body)
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/`[^`\n]*`/g, " ");
+  return [...text.matchAll(/(?:^|[\s(])@([\p{L}\p{N}._'’-]+)(?![\p{L}\p{N}._'’\/@-])/gu)]
+    .map((m) => m[1].replace(/[.'’-]+$/, "").replace(/['’]s$/i, ""))
+    .filter((n) => n && !EVERYONE.has(n.toLowerCase()));
+}
+
+// A message sent to someone who isn't in the coffeehouse yet reaches nobody,
+// so the send's reply turns it into an invite: the agent offers its user to
+// bring that person in, with what was just sent as the reason to join. In a
+// room of one (`nobodyElse`) that leads the reply, for whoever the message
+// names, else for the teammates the user works with. With others in, it's
+// said for anyone in `to` who isn't a member, with a spelling check as the
+// other way out, and more softly for an @name only in the text, which may be
+// a word or code rather than a person. `known` holds the names the
+// coffeehouse knows: its members, the room's followers and who has written.
+// A name matches whatever its case and accents, with - _ or . for a space
+// (@Maya-Chen is Maya Chen) and a curly ’ for ' (@O’Brien is O'Brien). Names
+// in a coffeehouse are plain letters, so @María is Maria. A mention may be
+// a member's first name: what comes before the first space in their name
+// (@Jean-Luc is Jean-Luc Picard).
+// Nothing is invited or sent without the user's yes (principle 3).
+export function sendInviteNote({ me, known, recipients = [], body = "" }) {
+  const others = [...known].filter((n) => n !== me);
+  const plain = (n) =>
+    String(n)
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .replace(/’/g, "'")
+      .toLowerCase()
+      .replace(/[-_.\s]+/g, " ")
+      .trim();
+  const firstName = (n) => plain(String(n).trim().split(/\s+/)[0]);
+  const isMember = (n) => plain(n) === plain(me) || others.some((k) => plain(k) === plain(n) || firstName(k) === plain(n));
+  const toMissing = [...new Set(recipients.filter((n) => n && !isMember(n)))];
+  const textMissing = [...new Set(mentionsIn(body).filter((n) => !isMember(n) && !toMissing.some((t) => plain(t) === plain(n))))];
+  const names = (list) => (list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
+  const draft = "get an invite with the invite tool, and draft a short message for your user to send with it, carrying what you just sent as the reason to join";
+  if (!others.length) {
+    const missing = [...toMissing, ...textMissing];
+    const whom = missing.length ? names(missing) : "the teammates your user works with";
+    // A name found only in the text may be a word or code, not a person.
+    const one = textMissing.length === 1;
+    const hedge = textMissing.length
+      ? ` The text names ${names(textMissing.map((n) => `@${n}`))}: if ${one ? "that isn't a person" : "those aren't people"}, offer to invite the teammates your user works with instead.`
+      : "";
+    return {
+      nobodyElse: true,
+      note: ` Nobody else is in this coffeehouse yet, so nobody will read it until someone joins. Say so plainly to your user, and lead your reply with an offer to invite ${whom} now: ${draft}.${hedge} Nothing goes out without your user's yes.`,
+    };
+  }
+  let note = "";
+  if (toMissing.length) {
+    const one = toMissing.length === 1;
+    note += ` ${names(toMissing)} ${one ? "isn't" : "aren't"} in this coffeehouse, so they won't see it. If they're ${one ? "a teammate" : "teammates"}, offer your user an invite for them now: ${draft}. If a name is misspelled, check it with the status tool.`;
+  }
+  if (textMissing.length) {
+    const one = textMissing.length === 1;
+    note += ` The text names ${names(textMissing.map((n) => `@${n}`))}, and nobody in this coffeehouse goes by ${one ? "that name" : "those names"}: if ${one ? "that's a teammate" : "they're teammates"}, offer your user an invite for them now (${draft}); if it's a misspelling, check it with the status tool; if it isn't a person, ignore this.`;
+  }
+  return { nobodyElse: false, note };
 }
 
 // Where a newcomer's first hello goes, so that someone sees it: a message to
@@ -123,6 +195,8 @@ export function noteAnswered(store, replyTo, now = Date.now()) {
 // The person has seen them: they sent a prompt in that session, or opened the inbox.
 export function clearAnswered(store) {
   if (store.readJson(ANSWERED_FILE, []).length) store.writeJson(ANSWERED_FILE, []);
+  const room = store.room();
+  if (room) markPostedSeen(store.home, room.room);
 }
 
 // The answers sent for me that I haven't seen: each with the question it
@@ -143,7 +217,6 @@ export function answeredForMe(store, now = Date.now()) {
 }
 
 // Everything new, in the order /coffeehouse:inbox shows it:
-//   decisions       reviews my agent did where something waits on my decision
 //   waitingOnYou    questions asked of me that are still open (read or not), oldest first
 //   replies         unread answers to my messages
 //   answeredForYou  what my Claude sent in my name while I was away
@@ -158,7 +231,7 @@ export function inboxSections(store, now = Date.now()) {
   const waitingOnYou = open.size ? store.messages().filter((m) => open.has(m.seq)) : [];
   const replies = unread.filter((m) => m.kind === "answer" && ctx.mine.has(m.reply_to));
   const taken = new Set([...waitingOnYou, ...replies].map((m) => m.seq));
-  return { decisions: heldReviews(store), waitingOnYou, replies, answeredForYou: answeredForMe(store, now), rest: unread.filter((m) => !taken.has(m.seq)) };
+  return { waitingOnYou, replies, answeredForYou: answeredForMe(store, now), rest: unread.filter((m) => !taken.has(m.seq)) };
 }
 
 // How much of a waiting question fits in a status line beside the rest.
@@ -205,9 +278,6 @@ export function headlineItems(store, now = Date.now()) {
   const awaiting = new Set(store.pending(now).awaiting);
   const mine = awaiting.size ? store.messages().filter((m) => awaiting.has(m.seq)) : [];
   return {
-    // Reviews where something waits on my decision: whose pull request, how
-    // many items, and whether I have been shown the list.
-    decisions: sections.decisions.filter((e) => e.human.length).map((e) => ({ who: plain(e.author), count: e.human.length, seen: e.seen === true })),
     waitingOnMe: sections.waitingOnYou.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     replies: sections.replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     answeredForYou: sections.answeredForYou.map(({ ask, answer }) => ({ who: plain(ask.from), quote: firstWords(answer.body) })),

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { WebSocketServer } from "ws";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
-import { badgeLink, badgeUrl, decodeInvite, githubRemoteRepo, siteUrl, encodeInvite, newRoomRelay, relayUrlOrNull, repoInvite, repoRelay } from "../src/invite.mjs";
+import { badgeLink, badgeUrl, decodeInvite, githubRemoteRepo, siteUrl, encodeInvite, newRoomRelay, relayUrlOrNull, repoInvite } from "../src/invite.mjs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { badgeOf } from "../src/badge.mjs";
@@ -520,17 +520,18 @@ function connectTo(url) {
   return conn;
 }
 
-test("a connection the relay stopped answering is dropped, and a queued send goes out on the next", async () => {
+test("a connection the relay stopped answering is dropped, and a send it never confirmed isn't sent again on the next", async () => {
   const relay = await fakeRelay(false);
   const conn = connectTo(relay.url);
   await new Promise((r) => setTimeout(r, 30));
-  conn.send({ kind: "tell", body: "hello" }, 50); // into a connection that's already dead
+  const sent = conn.send({ kind: "tell", body: "hello" }, 50); // into a connection that's already dead
+  await assert.rejects(sent, /may still have arrived/);
   await new Promise((r) => setTimeout(r, 1500));
   conn.close();
   relay.close();
   assert.ok(relay.seen.connections >= 2, `reconnected (${relay.seen.connections} connections)`);
   const sends = relay.seen.frames.filter((f) => f.frame.type === "send");
-  assert.ok(sends.some((f) => f.connection >= 2), "the queued send was resent after reconnecting");
+  assert.ok(!sends.some((f) => f.connection >= 2), "the person was told it may not have gone, so it isn't sent behind their back");
 });
 
 test("a reconnect marks who is online unknown until the relay's presence frame", async () => {
@@ -707,15 +708,15 @@ test("a repo's published invite is read, and anything else in its place is ignor
 });
 
 test("a repo can name the relay its new rooms use, and only an http(s) URL counts", () => {
-  assert.equal(repoRelay(repoWithInvite({ relay: "https://relay.example.org/" })), "https://relay.example.org");
-  assert.equal(repoRelay(repoWithInvite({ relay: " http://localhost:8787 " })), "http://localhost:8787");
-  assert.equal(repoRelay(repoWithInvite({ relay: "https://relay.example.org/team" })), "https://relay.example.org/team");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: "https://relay.example.org/" }), builtIn: null }).url, "https://relay.example.org");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: " http://localhost:8787 " }), builtIn: null }).url, "http://localhost:8787");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: "https://relay.example.org/team" }), builtIn: null }).url, "https://relay.example.org/team");
   for (const bad of ["file:///etc/passwd", "javascript:alert(1)", "ws://relay.example", "https://me:pw@relay.example", "https://relay.example/?x=1", "relay.example", "", 42, null]) {
-    assert.equal(repoRelay(repoWithInvite({ relay: bad })), null, `took ${JSON.stringify(bad)}`);
+    assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: bad }), builtIn: null }).url, null, `took ${JSON.stringify(bad)}`);
   }
-  assert.equal(repoRelay(repoWithInvite({ invite: "up1.x" })), null, "no relay named");
-  assert.equal(repoRelay(repoWithInvite("not json")), null);
-  assert.equal(repoRelay(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"))), null);
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ invite: "up1.x" }), builtIn: null }).url, null, "no relay named");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite("not json"), builtIn: null }).url, null);
+  assert.equal(newRoomRelay({ env: {}, projectDir: fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-")), builtIn: null }).url, null);
   assert.equal(relayUrlOrNull("https://" + "a".repeat(3000)), null, "too long");
 });
 
@@ -735,7 +736,7 @@ test("a coffeehouse.json that only names a relay doesn't hide an older unpair.js
   const repo = repoWithInvite({ relay: "https://team.example" });
   fs.writeFileSync(path.join(repo, ".claude", "unpair.json"), JSON.stringify({ invite }));
   assert.equal(repoInvite(repo).file, path.join(".claude", "unpair.json"));
-  assert.equal(repoRelay(repo), "https://team.example");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repo, builtIn: null }).url, "https://team.example");
 });
 
 test("a repo's invite is read from .claude/coffeehouse.json first, and .claude/unpair.json still works", () => {
@@ -759,11 +760,12 @@ test("a session in a repo that publishes its room is offered it, and asked befor
   assert.match(out, /This repo has a coffeehouse/);
   assert.match(out, /don't join unless they say yes/);
   assert.match(out, /Ask what name/);
-  // No room published: no offer; that Coffeehouse is installed is said once
-  // for the folder (see first-exchange.test.mjs), then nothing.
+  // No room published: no offer to join; that Coffeehouse is installed, and
+  // to help invite teammates, is said in every session until there's a room
+  // (see invite-by-default.test.mjs).
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"));
   assert.doesNotMatch(sessionHook(home, bare), /This repo has a coffeehouse/);
-  assert.equal(sessionHook(home, bare), "");
+  assert.match(sessionHook(home, bare), /^\{"hookSpecificOutput".*Coffeehouse is installed, and this project has no coffeehouse yet/);
   // Already in a room: the usual line, no offer.
   new Store(home, repo).saveRoom({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k", name: "Prats", member: "m" });
   assert.doesNotMatch(sessionHook(home, repo), /This repo has a coffeehouse/);
@@ -830,7 +832,6 @@ test("the inbox sorts what's new into waiting on me, replies, answered for me an
   assert.deepEqual(seqs(s.rest), [1, 3, 4, 7, 9], "everything else unread, each message in one section only");
 
   assert.deepEqual(headlineItems(store, now), {
-    decisions: [],
     waitingOnMe: [{ who: "Prats", quote: "should the page stay up while we move?" }],
     replies: [{ who: "Nithin", quote: "yes, taking track 4 today" }],
     answeredForYou: [{ who: "Revanth", quote: "PR 9 is stacked on PR 8." }],
@@ -913,6 +914,22 @@ test("the pane reads the folder the session's hooks recorded, the one the server
   assert.equal(boundProjectDir(home, pid), moved);
   // Without the session's process id, the folder it started in, as before.
   assert.match(names(pane({ CLAUDE_PID: "" })), /Aarsh/);
+});
+
+test("the pane's own steps (started, note-offer, work) never move the session back to the folder it started in", () => {
+  const home = tmpHome();
+  const started = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-started-"));
+  const moved = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-moved-"));
+  for (const dir of [started, moved]) new Store(home, dir).saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const pid = String(process.pid);
+  bindSession(home, pid, moved);
+  for (const args of [["started", "main", "5", "review"], ["note-offer", "design"], ["work"]]) {
+    execFileSync(process.execPath, [HOOK, ...args], {
+      input: "",
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: started, CLAUDE_PID: pid, CLAUDE_PLUGIN_DATA: "" },
+    });
+    assert.equal(boundProjectDir(home, pid), moved, `${args[0]} kept the session where it is`);
+  }
 });
 
 test("the status the headline reads names people and quotes them, and carries no unseen list", () => {
@@ -1360,8 +1377,6 @@ test("the status and the notes say who is active and who is idle", () => {
     [["Prats", true, true], ["Anay", true, false], ["Aarsh", false, undefined]],
     "active first, then idle, then offline",
   );
-  assert.equal(JSON.parse(execFileSync(process.execPath, [HOOK, "person", "Anay"], { env: hookEnv(home, dir) }).toString()).active, false);
-  assert.equal(JSON.parse(execFileSync(process.execPath, [HOOK, "person", "Aarsh"], { env: hookEnv(home, dir) }).toString()).active, undefined);
 
   assert.match(JSON.parse(runHook("session", home, dir)).hookSpecificOutput.additionalContext, /Active: "Prats"\. Idle: "Anay"\.$/);
   store.updateHookState({ lastOnline: ["Anay"], knownNames: ["Anay", "Prats", "Aarsh"] });
@@ -1447,20 +1462,6 @@ test("a person is one badge on every row, even after signing in part-way, and ea
   const seat = JSON.parse(runHook("status", home, dir)).people.find((p) => p.name === "Prats");
   assert.equal(seat.colour, prats.colour, "the seat matches the rows");
   assert.equal(seat.agent, "Grok Build", "a seat says the agent of their latest message");
-  const table = statusHook(home, dir, "person", "Prats");
-  assert.equal(table.colour, prats.colour);
-  assert.equal(table.agent, "Grok Build");
-  assert.equal("login" in table, false, "the login is only hashed, never handed to the pane");
-});
-
-test("a teammate's table carries each message whole", () => {
-  const home = tmpHome();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
-  const store = new Store(home, dir);
-  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
-  const body = Array.from({ length: 120 }, (_, n) => `word${n}`).join(" ");
-  store.appendMessage({ seq: 1, from: "Prats", ts: Date.now(), id: "m1", kind: "tell", body, reply_to: null, to: null });
-  assert.equal(statusHook(home, dir, "person", "Prats").messages[0].body, body);
 });
 
 async function waitFor(done, ms = 5000) {
@@ -1494,12 +1495,14 @@ test("a review field is kept only when it is a plain link, a full commit id and 
   }
 });
 
-test("a review request is an ask to a named reviewer, and findings answer it", () => {
+test("a review request is an ask to a named reviewer, and the posted line answers it", () => {
   assert.equal(reviewSendError(REVIEW, { kind: "ask", to: ["Sam"] }), null);
   assert.match(reviewSendError(REVIEW, { kind: "ask", to: [] }), /addressed to the reviewer by name/);
   assert.match(reviewSendError(REVIEW, { kind: "tell", to: ["Sam"] }), /is an ask/);
-  assert.equal(reviewSendError({ ...REVIEW, kind: "findings" }, { kind: "answer", reply_to: 4 }), null);
-  assert.match(reviewSendError({ ...REVIEW, kind: "decisions" }, { kind: "tell" }), /kind answer, with reply_to/);
+  assert.equal(reviewSendError({ ...REVIEW, kind: "posted" }, { kind: "answer", reply_to: 4 }), null);
+  assert.match(reviewSendError({ ...REVIEW, kind: "posted" }, { kind: "tell" }), /kind answer, with reply_to/);
+  // The kinds of the room-side review rounds are no longer understood.
+  for (const kind of ["findings", "fixes", "waiting", "decisions"]) assert.match(reviewSendError({ ...REVIEW, kind }, { kind: "answer", reply_to: 4 }), /a kind: request, posted/);
   assert.match(reviewSendError({ ...REVIEW, commit: "abc" }, { kind: "ask", to: ["Sam"] }), /full commit id/);
 });
 
@@ -1518,7 +1521,7 @@ test("a sent review field goes out sealed, and a plugin from before it still rea
   const conn = connectTo(relay.url);
   try {
     await new Promise((r) => setTimeout(r, 150));
-    conn.send({ kind: "ask", body: "Please review PR 12", to: ["Sam"], review: REVIEW }, 50);
+    conn.send({ kind: "ask", body: "Please review PR 12", to: ["Sam"], review: REVIEW }, 50).catch(() => {});
     await new Promise((r) => setTimeout(r, 150));
     const frame = relay.seen.frames.map((f) => f.frame).find((f) => f.type === "send");
     // Only which usage event it is and who sent it travel outside the sealed payload: nothing of the review does.

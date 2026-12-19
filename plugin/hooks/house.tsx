@@ -1,30 +1,35 @@
 // The room pane: what /house and the line above the prompt open in a room,
-// and what opens by itself there. It reads the room as the earlier pane
-// (room.tsx, now /house-classic) does, from check-inbox status and history,
-// and acts through the same tools; what it changes is how the room is laid
-// out (house-screens.tsx, after the "first look" canvas): the room as a
+// and what opens by itself there. It reads the room from check-inbox status
+// and history, and acts through Coffeehouse's tools; the room is laid out
+// in house-screens.tsx (whose header says which file draws the app and
+// which the terminal; after the "first look" canvas): the room as a
 // timeline with a message box at its foot, the rooms as pills, agents under
 // the person who made them, and New agent, which hands making one to Claude
 // in the chat.
 //
 // The plugin directory refuses $ passed to another file's function, so the
-// reading and acting below are this file's own, as room.tsx has its own.
+// reading and acting below are this file's own.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, UiPressArgument } from 'claude-code'
+import type { EngineInterface, RenderSurface, UiPressArgument } from 'claude-code'
 
-import type { CharacterLook, FaceStyle, Heard, HouseReply, Move, RoomView } from '../types'
+import type { CharacterLook, FaceStyle, Heard, HouseReply, ListedRoom, Move, OpenRoom, Place, RoomView, RoomsHere } from '../types'
 import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
-import { inviteMessages, inviteToPaste, openInBrowser, replyStart, roomActions } from './room'
+import { NAME_FIRST, NAME_RULE, PASTE_A_CODE, inviteMessages, inviteToPaste, joinCommand, notSentYet, openInBrowser, plainName, replyStart, roomActions } from './room'
 import { notePress } from './one-yes'
+import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import type { RoomFollow, Screen, Seat } from './house-scene'
 import { HOME, back, followRoom, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
-import type { SendBox, Target } from './house-screens'
+import type { SendBox, Target } from './house-model'
 import { drawHouse } from './house-screens'
+import { forgetWindow, noteWindow, paneRows } from './pane-rows'
+import { drawSetup, firstField } from './house-setup'
+import type { Abilities } from './surface'
+import { abilitiesOf, docksPanes, hasTerminal, pressedOn } from './surface'
 
 const PANE = 'house-next'
 const TITLE = 'Coffeehouse'
@@ -75,6 +80,33 @@ const addName = atom({ plugin: 'coffeehouse', key: 'houseAddName' } as const, ''
 // this folder, and Claude in it, stay in their own.
 type Viewing = { house: string; room: string | null }
 const viewing = atom({ plugin: 'coffeehouse', key: 'houseViewing' } as const, null as Viewing | null, { shape: 'house-viewing-1' })
+// Outside a coffeehouse, the ways in (check-inbox's `rooms`, read from this
+// computer, no relay asked); in one, whether its repo could be offered it.
+// Read as the pane opens, as the folder moves, and as this folder goes in or
+// out of a coffeehouse.
+const setup = atom({ plugin: 'coffeehouse', key: 'houseSetup' } as const, null as RoomsHere | null, { shape: 'house-setup-1' })
+// The repo's coffeehouse being joined from the setup, the name typed for
+// start or join (null: none typed, the last one used), and what was wrong
+// with the name. The name field is drawn holding the last name used, which
+// doesn't change while the person types (the steady fields below say why).
+const joining = atom({ plugin: 'coffeehouse', key: 'houseJoining' } as const, null as OpenRoom | null, { shape: 'house-joining-1' })
+const setupName = atom({ plugin: 'coffeehouse', key: 'houseSetupName' } as const, null as string | null)
+const startError = atom({ plugin: 'coffeehouse', key: 'houseStartError' } as const, null as string | null)
+// Folders whose coffeehouse the person keeps invite-only: not offered to its
+// repo again. The key the earlier pane kept, so a choice made there holds.
+const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [] as string[])
+const KEPT_PRIVATE = 'keptPrivate'
+// The message last marked ✓ done here, for its Undo line, until undone, the
+// person moves on, or the pane closes. An item you had replied to is drawn
+// from `kept` (below), so ✓ Done takes that copy too and Undo puts it back.
+type Done = { seq: number; from: string; room?: string; kept?: { move: Move; at: number } }
+const lastDone = atom({ plugin: 'coffeehouse', key: 'houseLastDone' } as const, null as Done | null, { shape: 'house-last-done-1' })
+// Replies whose original is opened whole.
+const originals = atom({ plugin: 'coffeehouse', key: 'houseOriginals' } as const, [] as number[])
+// The hand-over the line above the prompt said (statusline.ts: a toast and a
+// line in the transcript, once, then marked seen for this folder), shared by
+// key: this pane draws it as a line, and it goes when the pane closes.
+const handedOverSaid = atom({ plugin: 'coffeehouse', key: 'handedOverSaid' } as const, null)
 // A For you item you replied to from the pane leaves the list as soon as
 // it counts as answered. It stays where it was, marked replied, until you
 // leave home (open a screen or a room, or show another coffeehouse), so
@@ -88,7 +120,9 @@ async function keepReplied($: EngineInterface, v: RoomView | null, seq: number, 
   const move = v.moves.yours[at]
   if (!move) return
   const replied = { kind: 'replied' as const, by: me ?? 'You', ago: 'just now' }
-  const marked = { ...move, acted: [...(move.acted ?? []).filter(a => a.kind !== 'replied' || a.by !== replied.by), replied] }
+  // Its held draft, if it had one, went or was overtaken: not offered again.
+  const { draft: _sent, ...rest } = move
+  const marked = { ...rest, acted: [...(move.acted ?? []).filter(a => a.kind !== 'replied' || a.by !== replied.by), replied] }
   await update($, kept, k => [...k.filter(x => !sameMove(x.move, move)), { move: marked, at }])
 }
 // Done on a Waiting on item: Waiting on is the person's alone, so it is
@@ -105,6 +139,36 @@ async function stopWaiting($: EngineInterface, x: Move): Promise<void> {
   await $.store.set(STOPPED_KEY, next).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
   $.ui.toast(`Not waiting on ${x.who} any more`, { timeoutMs: 4000 })
 }
+// Done on a For you item that opens your own message: check-inbox keeps it
+// cleared for the coffeehouse on screen, so the counts and the line above the
+// prompt leave it out too. Nothing goes to the room.
+async function clearMove($: EngineInterface, x: Move, after: string): Promise<void> {
+  if (!x.clear) return
+  const failed = (why = '') => $.ui.toast(`Couldn’t clear that from For you${why ? `: ${why}` : '.'}`, { timeoutMs: 8000 })
+  try {
+    const got = (await checkInbox($, ['clear-move', x.clear, ...lookFlags(await read($, viewing))])) as { ok?: boolean }
+    if (!got.ok) return void failed()
+    // One you had added to is drawn from `kept` as well.
+    await update($, kept, k => k.filter(y => !sameMove(y.move, x)))
+    await poll($)
+    await focusIn($, after)
+  } catch (err) {
+    failed(oneLine(err instanceof Error ? err.message : String(err)))
+  }
+}
+// Clear on a message Sent for you, or Clear all: check-inbox takes it off the
+// list it keeps in this folder's state (the coffeehouse on screen's), so it
+// is gone in every session here. Nothing goes to the room.
+async function clearSent($: EngineInterface, seq: number, older: boolean, after: string): Promise<void> {
+  try {
+    const got = (await checkInbox($, ['clear-sent', String(seq), ...(older ? ['older'] : []), ...lookFlags(await read($, viewing))])) as { ok?: boolean }
+    if (!got.ok) return void $.ui.toast('Couldn’t clear that from Sent for you.', { timeoutMs: 8000 })
+    await poll($)
+    await focusIn($, after)
+  } catch (err) {
+    $.ui.toast(`Couldn’t clear that from Sent for you: ${oneLine(err instanceof Error ? err.message : String(err))}`, { timeoutMs: 8000 })
+  }
+}
 // What home shows: For you with each kept item back where it was, and
 // Waiting on less what the person said they're done waiting on.
 function withKept<V extends RoomView>(v: V, k: Kept[], gone: string[] = [], house: string | null = null): V {
@@ -117,6 +181,9 @@ function withKept<V extends RoomView>(v: V, k: Kept[], gone: string[] = [], hous
 async function forgetKept($: EngineInterface): Promise<void> {
   if ((await read($, kept)).length) await update($, kept, () => [])
 }
+async function forgetDone($: EngineInterface): Promise<void> {
+  if (await read($, lastDone)) await update($, lastDone, () => null)
+}
 // The face style and your own character are the person's, kept in the
 // plugin's store across sessions.
 const FACES_KEY = 'houseFaces'
@@ -126,6 +193,8 @@ async function loadFaces($: EngineInterface): Promise<void> {
   if (kept === 'initials' || kept === 'characters') await update($, faces, () => kept)
   const gone = await $.store.get(STOPPED_KEY).catch(() => undefined)
   if (Array.isArray(gone)) await update($, stopped, () => gone.filter((s): s is string => typeof s === 'string'))
+  const privateHere = await $.store.get(KEPT_PRIVATE).catch(() => undefined)
+  if (Array.isArray(privateHere)) await update($, keptPrivate, () => privateHere.filter((s): s is string => typeof s === 'string'))
   const mine = (await $.store.get(LOOK_KEY).catch(() => undefined)) as CharacterLook | undefined
   if (mine && typeof mine === 'object') {
     await update($, look, () => mine)
@@ -147,17 +216,108 @@ async function setFaces($: EngineInterface, style: FaceStyle): Promise<void> {
   await update($, faces, () => style)
   await $.store.set(FACES_KEY, style).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
 }
-// A room's name, as the server takes it (room.tsx's ROOM_NAME).
+// A room's name, as the server takes it.
 const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 
 // Reset as the module registers: a reload starts a new timer.
 let ticking = false
 let open = false
 
+// ---------------------------------------------------------------- the keyboard
+//
+// In a terminal the focus ring is the person's only pointer, so the pane
+// keeps it, and every move of it below is the terminal's alone (the app has
+// a pointer, and its focus is left as it was):
+// - /house opens the pane with the keyboard in it, on the first For you item.
+// - A screen that opens puts the ring on its ‹ Back; Back, by press or Esc,
+//   puts it on what opened the screen it left, so the place isn't lost.
+// - Esc puts away one thing a press: an open reply box, then who the box
+//   asks, then the screen (Back). On the pane's first screen it hands the
+//   keyboard to the prompt and the pane stays open: Esc never closes the
+//   pane, and never acts at the prompt (where Claude Code's own Esc is).
+// - ctrl+x tab moves between the pane and the prompt; the pane's foot says so.
+// The surface the pane was last drawn on, and the key of the control last
+// pressed in it (stable in a terminal: house-screens' pressedKey).
+let drawnOn: Abilities | null = null
+let lastPressed: string | null = null
+// What opened each screen down the way, by its place in nav.
+const openers: (string | null)[] = []
+// The rows the pane last asked for above the prompt (pane-rows.ts).
+let askedRows = 0
+
+// What opened the reply box, for the ring to go back to once it closes.
+let replyOpener: string | null = null
+// Where the ring is, by key. The terminal keeps the ring at its place in
+// the pane's order, not on its control, so a row drawn above it (a message
+// that came in, one just sent) or taken away (an item marked done) moves it
+// onto another control under the person's hands. After each such change the
+// ring is put back on the control it was on (keepRing).
+let ringAt: string | null = null
+
+// Puts the ring on the control drawn under `key`. A control that vanished
+// under the ring (a screen left, a box closed) takes the pane's keys with it,
+// so when the move is refused the pane asks for them again first (granted
+// while the prompt box is empty).
+async function focusIn($: EngineInterface, key: string | null): Promise<void> {
+  if (!drawnOn?.ring || !key) return
+  const moved = async () => {
+    const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
+    const ok = !(got && typeof got === 'object' && 'deny' in got && got.deny)
+    // A move made inside a press isn't heard by this module's own ui.focus
+    // hook (a hook doesn't hear what is raised while it runs), so it is noted
+    // here too.
+    if (ok) ringAt = key
+    return ok
+  }
+  if (await moved()) return
+  if (!open) return
+  // Each open sets the pane's height anew, so this one asks for what
+  // openHouse asked for.
+  await $.ui.open({ id: PANE, title: TITLE, rows: askedRows || paneRows(), focus: true }).catch(() => undefined)
+  await moved()
+}
+
+// Puts the ring back on its control after the pane changed under it. Only
+// while the pane holds the keys (a pane without them refuses the move), and
+// never to take them back.
+// Once the new drawing is up (a long one may still be laying out at the
+// first try), as scrollSoon waits.
+async function keepRing($: EngineInterface): Promise<void> {
+  if (!drawnOn?.ring || !ringAt) return
+  const key = ringAt
+  for (const ms of [120, 400]) {
+    await $.clock.sleep(ms).catch(() => undefined)
+    if (ringAt !== key) return
+    const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
+    if (got && typeof got === 'object' && 'deny' in got && got.deny) {
+      if (ringAt === key) ringAt = null
+      return
+    }
+  }
+}
+
+// Where the ring goes on a screen with no control of its own to go back to.
+async function firstStop($: EngineInterface, s: Screen): Promise<string | null> {
+  if ((await read($, view))?.kind === 'outside') return firstField(await read($, setup), await read($, joining))
+  if (s.kind === 'room') {
+    const v = await read($, view)
+    if (v?.kind === 'room' && v.moves) return (await read($, roomOpen)) ? 'to-house' : 'tab-activity'
+    return 'to-people'
+  }
+  if (s.kind === 'newroom') return 'room-name'
+  if (s.kind === 'invite') {
+    const v = await read($, view)
+    return v?.kind === 'room' && (v.room ?? 'main') !== 'main' ? 'add-name' : 'make-invite'
+  }
+  if (s.kind === 'peek') return 'peek-join'
+  if (s.kind === 'rooms' || s.kind === 'houses') return null
+  return 'back'
+}
+
 // ---------------------------------------------------------------- reading
 
 // The session's project folder, the one Coffeehouse keeps its room for
-// (room.tsx's sessionRoot says why in that order).
+// (room.tsx's projectDir says why in that order).
 async function projectDir($: EngineInterface): Promise<string> {
   try {
     const dir = (await $.process.hookEnv()).CLAUDE_PROJECT_DIR
@@ -226,14 +386,52 @@ async function readHeard($: EngineInterface): Promise<Heard[]> {
   return got.messages ?? []
 }
 
-// Writes only what changed, so a quiet room draws nothing new.
+async function readRooms($: EngineInterface): Promise<RoomsHere | null> {
+  try {
+    const found = (await checkInbox($, ['rooms', '--pane'])) as Partial<RoomsHere>
+    // An older script answers `rooms` with its status: nothing to list.
+    return found.here && Array.isArray(found.joined) && Array.isArray(found.open) ? (found as RoomsHere) : null
+  } catch {
+    return null
+  }
+}
+
+// The folder whose rooms were last read, so the pane follows the session.
+let setupFor: string | null = null
+async function refreshSetup($: EngineInterface): Promise<void> {
+  setupFor = await projectDir($)
+  const found = await readRooms($)
+  if (JSON.stringify(await read($, setup)) !== JSON.stringify(found)) await update($, setup, () => found)
+}
+
+// Writes only what changed, so a quiet room draws nothing new. Going in or
+// out of a coffeehouse (started, joined or left, here or by Claude) reads
+// the ways in again, and starts the pane over at its first screen.
 async function poll($: EngineInterface): Promise<void> {
   const next = await readView($)
-  if (JSON.stringify(await read($, view)) !== JSON.stringify(next)) await update($, view, () => next)
-  if (next.kind !== 'room') return
-  const was = await read($, heard)
-  const now = await readHeard($).catch(() => was)
-  if (now && JSON.stringify(now) !== JSON.stringify(was)) await update($, heard, () => now)
+  let moved = false
+  const was = await read($, view)
+  if (was && was.kind !== next.kind && (was.kind === 'outside' || next.kind === 'outside') && !(await read($, viewing))) {
+    await update($, nav, () => [HOME])
+    await update($, joining, () => null)
+    // A hand-over's line and an Undo were about the coffeehouse just left.
+    await update($, handedOverSaid, () => null)
+    await update($, lastDone, () => null)
+    await refreshSetup($)
+  }
+  if (JSON.stringify(await read($, view)) !== JSON.stringify(next)) {
+    await update($, view, () => next)
+    moved = true
+  }
+  if (next.kind === 'room') {
+    const was = await read($, heard)
+    const now = await readHeard($).catch(() => was)
+    if (now && JSON.stringify(now) !== JSON.stringify(was)) {
+      await update($, heard, () => now)
+      moved = true
+    }
+  }
+  if (moved) void keepRing($)
 }
 
 // ---------------------------------------------------------------- acting
@@ -249,8 +447,8 @@ async function findTool($: EngineInterface, name: string): Promise<McpTool | nul
   return toolNames.get(name) ?? null
 }
 
-// Straight to Coffeehouse's own server, as room.tsx's callServer: before
-// Claude Code 2.1.335 as a tool call instead.
+// Straight to Coffeehouse's own server: before Claude Code 2.1.335 as a
+// tool call instead.
 async function callServer($: EngineInterface, name: string, args: Record<string, unknown>, consent: string, beforeToolCall?: () => void): Promise<{ said: string; isError: boolean }> {
   const tool = await findTool($, name)
   if (!tool) return { said: `${name} isn't available in this session`, isError: true }
@@ -273,8 +471,13 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 160)
 
 async function goTo($: EngineInterface, to: Screen): Promise<void> {
   await forgetKept($)
+  await forgetDone($)
   await closeReply($)
   await update($, nav, n => go(n, to))
+  const depth = (await read($, nav)).length
+  openers.length = depth
+  openers[depth - 1] = lastPressed
+  void focusIn($, await firstStop($, to))
   if (to.kind === 'room') {
     await update($, shown, () => PAGE)
     toFoot($)
@@ -284,11 +487,21 @@ async function goTo($: EngineInterface, to: Screen): Promise<void> {
   if (to.kind === 'invite' || to.kind === 'newroom') toFoot($)
 }
 
+// A field drawn with a value is set to it whenever the value it is drawn
+// with changes, and a change to no value at all empties it. So in a terminal
+// the value a field is drawn with never changes while the person types:
+// letting it go at the first key (as the app does, below) emptied the field
+// under that key, and "hello" went as "ello". It changes only to put text in
+// or empty the box, between '' and none when it is to be emptied again
+// (steadyEmpty).
+const steady = () => Boolean(drawnOn?.steadyFields)
+const steadyEmpty = (drawn: string | null): string | null => (drawn === '' ? null : '')
+
 // The person typed in the box at the foot: the app keeps their words, so
 // the pane is redrawn only when the send icon or the box's height changes.
 async function typeFoot($: EngineInterface, text: string): Promise<void> {
   await update($, draft, () => text)
-  if ((await read($, drawnDraft)) !== null) await update($, drawnDraft, () => null)
+  if (!steady() && (await read($, drawnDraft)) !== null) await update($, drawnDraft, () => null)
   const has = text.trim() !== ''
   const long = text.length > 40 || text.includes('\n')
   if ((await read($, hasDraft)) !== has) await update($, hasDraft, () => has)
@@ -300,21 +513,23 @@ async function typeFoot($: EngineInterface, text: string): Promise<void> {
 // drops what was typed.
 async function setFoot($: EngineInterface, text: string): Promise<void> {
   await update($, draft, () => text)
-  await update($, drawnDraft, () => text)
+  const drawn = steady() && text === '' ? steadyEmpty(await read($, drawnDraft)) : text
+  await update($, drawnDraft, () => drawn)
   await update($, hasDraft, () => text.trim() !== '')
   await update($, longDraft, () => text.length > 40 || text.includes('\n'))
 }
 
 async function typeReply($: EngineInterface, text: string): Promise<void> {
   await update($, replyText, () => text)
-  if ((await read($, drawnReply)) !== null) await update($, drawnReply, () => null)
+  if (!steady() && (await read($, drawnReply)) !== null) await update($, drawnReply, () => null)
   const has = text.trim() !== ''
   if ((await read($, hasReply)) !== has) await update($, hasReply, () => has)
 }
 
 async function setReply($: EngineInterface, text: string): Promise<void> {
   await update($, replyText, () => text)
-  await update($, drawnReply, () => text)
+  const drawn = steady() && text === '' ? steadyEmpty(await read($, drawnReply)) : text
+  await update($, drawnReply, () => drawn)
   await update($, hasReply, () => text.trim() !== '')
 }
 
@@ -339,7 +554,9 @@ async function clearTarget($: EngineInterface): Promise<void> {
 // the room. `box` is the field the words were typed in, the one emptied once
 // they go: the box at the foot replies too while a message is open, so who
 // gets the words doesn't say which box held them.
-async function sendFromPane($: EngineInterface, typed: string, target: Target, box: SendBox = 'foot'): Promise<void> {
+// `consent`: what the press was, where it wasn't typing (Send on a reply
+// Claude drafted).
+async function sendFromPane($: EngineInterface, typed: string, target: Target, box: SendBox = 'foot', consent?: string): Promise<void> {
   const body = typed.trim()
   if (!body || (await read($, sending))) return
   const v = await read($, view)
@@ -357,18 +574,29 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target, b
   if (house) args.house = house
   const there = house ? ` in ${house}` : ''
   const who = `${r ? r.from : target.to ? target.to : room ? `#${room}` : 'the room'}${there}`
-  const failed = (why: string) => $.ui.toast(`Couldn't send to ${who}: ${why}`, { timeoutMs: 8000 })
+  // What happened is said in a toast, and in the transcript too: a toast is
+  // gone in seconds, and a terminal keeps no list of them.
+  const say = (line: string, toast = line, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(toast, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Couldn't send to ${who}: ${why}`)
   await update($, sending, () => true)
   try {
-    const { said, isError } = await callServer($, 'send', args, `The user typed this message in the Coffeehouse pane${house ? `, showing their coffeehouse "${house}",` : ''} and pressed Send.`)
+    const { said, isError } = await callServer($, 'send', args, consent ?? `The user typed this message in the Coffeehouse pane${house ? `, showing their coffeehouse "${house}",` : ''} and pressed Send.`)
     if (isError) return void failed(oneLine(said) || 'the server refused it')
+    // Not sent: the words stay in the box.
+    const notYet = notSentYet(said, `Your ${r ? 'reply' : 'message'} to ${who}`)
+    if (notYet) return void say(notYet)
     if (r) await keepReplied($, v, r.seq, v?.kind === 'room' ? (v.members.find(m => m.me)?.name ?? v.me?.who ?? null) : null)
-    const queued = said.startsWith('Queued')
-    $.ui.toast(queued ? `Queued for ${who}: it goes when Coffeehouse reconnects` : `Sent to ${who}`, { timeoutMs: 4000 })
+    say(`Sent to ${who}: ${body}`, `Sent to ${who}`, 4000)
     // Only the box it went from is emptied.
     if (box === 'reply') await setReply($, '')
     else await setFoot($, '')
     await clearTarget($)
+    // The reply box is gone: the ring goes back to what opened it.
+    if (box === 'reply') void focusIn($, replyOpener)
+    else void keepRing($)
     await poll($)
     if (!r) toFoot($)
   } catch (err) {
@@ -434,12 +662,75 @@ async function addPeople($: EngineInterface, room: string, typed: string): Promi
 
 async function goBack($: EngineInterface): Promise<void> {
   await closeReply($)
+  const was = (await read($, nav)).length
+  const opener = openers[was - 1] ?? null
   await update($, nav, n => back(n))
+  const now = await read($, nav)
+  openers.length = now.length
+  void focusIn($, opener ?? (await firstStop($, now[now.length - 1] ?? HOME)))
+}
+
+// A hand-over of this coffeehouse, answered or taken back from the pane:
+// the press is the person's yes to exactly that, so it goes straight to the
+// server. Where Claude Code refuses that
+// (before 2.1.335) it goes as a tool call, and the press is armed for
+// hand-over.ts's check just before, there alone, so a direct call leaves
+// nothing the agent could use. What happened goes in the transcript too.
+// The strip it was pressed on is gone after, so the ring goes where the
+// screen starts.
+async function handOverDone($: EngineInterface): Promise<void> {
+  await poll($)
+  const n = await read($, nav)
+  void focusIn($, await firstStop($, n[n.length - 1] ?? HOME))
+}
+async function answerHandOver($: EngineInterface, from: string, accept: boolean): Promise<void> {
+  const say = (line: string, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Coffeehouse couldn't ${accept ? 'accept' : 'decline'} ${from}'s offer: ${why}`)
+  try {
+    const { said, isError } = await callServer(
+      $,
+      'hand_over_answer',
+      { accept },
+      `The user pressed ${accept ? 'Accept' : 'Decline'} on ${from}'s offer of this coffeehouse in the Coffeehouse pane.`,
+      () => noteHandOverPress(accept),
+    )
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    // The pane says it in its own words; the server's are for Claude.
+    say(accept ? 'You now run this coffeehouse.' : `Declined ${from}'s offer.`, 6000)
+    await handOverDone($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+// Cancel on your own offer, waiting on `to`. Never armed: a tool call to
+// take an offer back always gets Claude Code's own prompt (hand-over.ts).
+async function cancelHandOver($: EngineInterface, to: string): Promise<void> {
+  const say = (line: string, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Coffeehouse couldn't take back the offer to ${to}: ${why}`)
+  try {
+    const { said, isError } = await callServer($, 'hand_over', { to, action: 'cancel' }, `The user pressed Cancel on their offer of this coffeehouse to ${to} in the Coffeehouse pane.`)
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    say(`Took back the offer to ${to}.`, 4000)
+    await handOverDone($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
 }
 
 // ✓ Done or 👀 On it: the press is the person's yes to that reaction.
 async function react($: EngineInterface, m: { seq: number; from: string; room?: string }, what: 'done' | 'seen'): Promise<void> {
-  const failed = (why: string) => $.ui.toast(`Couldn't react to ${m.from}'s message: ${why}`, { timeoutMs: 8000 })
+  // In the transcript too, as a send is.
+  const say = (line: string, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Couldn't react to ${m.from}'s message: ${why}`)
   try {
     const v = await read($, view)
     const room = m.room ?? (v?.kind === 'room' ? (v.room ?? undefined) : undefined)
@@ -452,8 +743,47 @@ async function react($: EngineInterface, m: { seq: number; from: string; room?: 
       () => notePress({ seq: m.seq, what, ...(room ? { room } : {}), ...(house ? { house } : {}) }),
     )
     if (isError) return void failed(oneLine(said) || 'the server refused it')
-    $.ui.toast(what === 'done' ? `Marked ✓ done for ${m.from}` : `Marked 👀 on it for ${m.from}`, { timeoutMs: 4000 })
+    const notYet = notSentYet(said, `Your reaction to ${m.from}'s message`)
+    if (notYet) return void say(notYet)
+    say(what === 'done' ? `Marked ✓ done for ${m.from}` : `Marked 👀 on it for ${m.from}`, 4000)
+    // ✓ takes the item off For you: a line with Undo stays in its place.
+    // This folder's coffeehouse only, as Undo answers for it.
+    // An item you replied to is drawn from `kept` once the server leaves it
+    // out, so ✓ Done has to let that copy go too, or it stays in For you
+    // (as #257 does on main). Undo puts it back where it was.
+    const mine = (x: Kept) => x.move.seq === m.seq && !(room && x.move.room && x.move.room !== room)
+    const was = what === 'done' ? (await read($, kept)).find(mine) : undefined
+    if (was) await update($, kept, k => k.filter(x => !mine(x)))
+    await update($, lastDone, () => (what === 'done' && !house ? { seq: m.seq, from: m.from, ...(room ? { room } : {}), ...(was ? { kept: was } : {}) } : null))
     await poll($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Undo on the ✓ Done line: the press is the person's yes to taking that
+// reaction back. The server takes it back only from a message by that
+// person, so a number that now means another message is refused.
+async function undoDone($: EngineInterface): Promise<void> {
+  const m = await read($, lastDone)
+  if (!m) return
+  const say = (line: string, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Couldn't take back your reaction on ${m.from}'s message: ${why}`)
+  try {
+    const args = { seq: m.seq, what: 'none' as const, from: m.from, ...(m.room ? { room: m.room } : {}) }
+    const { said, isError } = await callServer($, 'react', args, `The user pressed Undo on ✓ Done for ${m.from}'s message #${m.seq} in the Coffeehouse pane.`, () =>
+      notePress({ seq: m.seq, what: 'none', ...(m.room ? { room: m.room } : {}) }),
+    )
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    await update($, lastDone, () => null)
+    const back = m.kept
+    if (back) await update($, kept, k => [...k.filter(x => !sameMove(x.move, back.move)), back])
+    say(`Took back your reaction on ${m.from}'s message`, 4000)
+    await poll($)
+    void keepRing($)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
   }
@@ -485,6 +815,7 @@ async function makeAgent($: EngineInterface): Promise<void> {
 // opened from Rooms: Back there goes to Rooms.
 async function showTab($: EngineInterface, to: 'activity' | 'rooms' | 'room'): Promise<void> {
   await closeReply($)
+  await forgetDone($)
   await update($, roomOpen, () => to === 'room')
   await update($, nav, () => (to === 'rooms' ? [HOME, { kind: 'rooms' }] : [HOME]))
   // A room opens at its newest message, as a chat does; a tab at its top.
@@ -508,6 +839,7 @@ function scrollSoon($: EngineInterface, to: 'start' | 'end'): void {
 // opens.
 async function openRoom($: EngineInterface, name: string, joined: boolean, seq?: number): Promise<void> {
   await forgetKept($)
+  await forgetDone($)
   const v = await read($, viewing)
   if (v) return openRoomThere($, v.house, name, joined)
   try {
@@ -552,6 +884,7 @@ async function openRoomThere($: EngineInterface, house: string, name: string, jo
 // one named. Nothing is sent and no folder moves.
 async function showHouse($: EngineInterface, house: string | null, room?: string): Promise<void> {
   await forgetKept($)
+  await forgetDone($)
   await update($, viewing, () => (house ? { house, room: room && room !== 'main' ? room : null } : null))
   await update($, nav, () => [HOME])
   await update($, invite, () => null)
@@ -562,9 +895,11 @@ async function showHouse($: EngineInterface, house: string | null, room?: string
   toFoot($)
 }
 
-async function makeInvite($: EngineInterface): Promise<void> {
-  if (await elsewhereNow($, 'An invite')) return
-  const failed = (why: string) => $.ui.toast(`Couldn't make an invite: ${why}`, { timeoutMs: 8000 })
+// `quiet`: made as the pane opens in a coffeehouse of one, so the code is
+// there to send; a failure then says nothing (Invite still makes one).
+async function makeInvite($: EngineInterface, quiet = false): Promise<void> {
+  if (!quiet && (await elsewhereNow($, 'An invite'))) return
+  const failed = (why: string) => (quiet ? undefined : $.ui.toast(`Couldn't make an invite: ${why}`, { timeoutMs: 8000 }))
   try {
     const { said, isError } = await callServer($, 'invite', {}, 'The user pressed Make an invite in the Coffeehouse pane.')
     if (isError) return void failed(oneLine(said) || 'the server refused it')
@@ -578,16 +913,229 @@ async function makeInvite($: EngineInterface): Promise<void> {
   }
 }
 
+// Close shared session, on a shared session's coffeehouse: the server closes
+// it (close_share), and the pane goes back to this folder's coffeehouse.
+async function closeShare($: EngineInterface): Promise<void> {
+  const v = await read($, view)
+  const house = v?.kind === 'room' ? v.lookingAt : undefined
+  if (!house) return
+  try {
+    const { said, isError } = await callServer($, 'close_share', { share: house }, `The user pressed Close shared session for "${house}" in the Coffeehouse pane.`)
+    $.ui.toast(oneLine(said) || (isError ? "Couldn't close it" : 'Closed.'), { timeoutMs: 8000 })
+    if (!isError) await showHouse($, null)
+  } catch (err) {
+    $.ui.toast(`Couldn't close it: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
+  }
+}
+
 async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<void> {
   const made = await read($, invite)
   if (!made) return
   try {
-    const done = await $.ui.copy({ text: inviteToPaste(made), surface: press.surface })
+    const done = await $.ui.copy({ text: inviteToPaste(made), surface: pressedOn(press) })
     if (done.isCopied) return void (await update($, copied, () => true))
   } catch {
     // Said below.
   }
   $.ui.toast("Couldn't copy: select the code in the pane instead", { timeoutMs: 4000 })
+}
+
+// ---------------------------------------------------------------- the ways in
+//
+// Outside a coffeehouse the pane is its setup (house-setup.tsx), with the
+// ways in. Each press is the person's yes to exactly that:
+// a start or a join goes straight to the server; anything that moves the
+// session or joins by a code starts in the prompt box for them to send.
+
+// The name, as typed: drawn on the buttons; the field keeps the person's own
+// typing (steady), so the drawn value doesn't change under the keys.
+async function typeName($: EngineInterface, text: string): Promise<void> {
+  await update($, setupName, () => text)
+  if (await read($, startError)) await update($, startError, () => null)
+}
+
+// A name start and join take; said beside the field, with the keyboard back
+// in it, when it isn't one.
+async function nameOk($: EngineInterface, name: string): Promise<boolean> {
+  if (plainName(name)) {
+    await update($, startError, () => null)
+    return true
+  }
+  await update($, startError, () => (name ? NAME_RULE : NAME_FIRST))
+  void focusIn($, 'start-name')
+  return false
+}
+
+// In a coffeehouse now: the pane starts at its first screen, with the
+// keyboard there, and the setup's name and choices go.
+async function inNow($: EngineInterface): Promise<void> {
+  await update($, joining, () => null)
+  await update($, setupName, () => null)
+  await update($, nav, () => [HOME])
+  await poll($)
+  void focusIn($, await firstStop($, HOME))
+}
+
+// Start, pressed: made here and now, open to whoever is invited (invite-only
+// is a command away). Started, the pane shows the coffeehouse of one with
+// its invite to send.
+async function startCoffeehouse($: EngineInterface, typed: string): Promise<void> {
+  const name = typed.trim()
+  if (!(await nameOk($, name))) return
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't start: ${why}`, { timeoutMs: 8000 })
+  try {
+    if (!(await findTool($, 'start'))) return void failed("start isn't available in this session yet; try again in a moment, or /coffeehouse:start")
+    const { said, isError } = await callServer($, 'start', { name, visibility: 'public' }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
+    // The server's own plain sentence, with the pane's way to try again.
+    if (isError && /^Coffeehouse couldn't reach its server/.test(said)) return void $.ui.toast(said.trim().replace(/try again\.$/, 'press Start again.'), { timeoutMs: 8000 })
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    if (/^No coffeehouse was started/.test(said)) {
+      await refreshSetup($)
+      return void $.ui.toast('This repo already has a coffeehouse. Join it from the list.', { timeoutMs: 8000 })
+    }
+    $.ui.log(`Started a coffeehouse here as ${name}. Its first room is main. Next: invite a teammate (its code is in the pane).`)
+    const made = inviteMessages(said)
+    if (made) {
+      await update($, invite, () => ({ ...made, oneTime: false }))
+      await update($, copied, () => false)
+    }
+    await inNow($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// What join answers is a brief for Claude; the person gets their own line,
+// and the sign-in code whole when the coffeehouse asks for one.
+function sayJoined($: EngineInterface, label: string, name: string, said: string): void {
+  if (/sign in with GitHub/i.test(said)) {
+    $.ui.log(said)
+    $.ui.toast(`Joined ${label} as ${name}. Sign in with GitHub to read and send: the code is in the chat.`, { timeoutMs: 10000 })
+  } else if (/couldn't reach the relay/i.test(said)) {
+    $.ui.log(`Joined ${label} as ${name}. The relay can't be reached yet; Coffeehouse keeps trying.`)
+    $.ui.toast(`Joined ${label} as ${name}. Connecting when the relay can be reached.`, { timeoutMs: 8000 })
+  } else {
+    $.ui.log(`Joined ${label} as ${name}.`)
+    $.ui.toast(`Joined ${label} as ${name}`, { timeoutMs: 4000 })
+  }
+}
+
+// Join, pressed on a coffeehouse the relay lists for this repo: the server
+// joins with the invite it keeps for it.
+async function joinListed($: EngineInterface, room: ListedRoom, typed: string): Promise<void> {
+  const name = typed.trim()
+  if (!(await nameOk($, name))) return
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't join ${room.label}: ${why}`, { timeoutMs: 8000 })
+  try {
+    const { said, isError } = await callServer($, 'join', { repo_room: room.index, name }, `The user pressed Join as ${name} on ${room.label}, the coffeehouse this repo already has, in the Coffeehouse pane.`)
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    sayJoined($, room.label, name, said)
+    await inNow($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function startJoin($: EngineInterface, entry: OpenRoom): Promise<void> {
+  await update($, setupName, () => null)
+  await update($, joining, () => entry)
+  replyOpener = lastPressed
+  void focusIn($, 'join-name')
+}
+
+async function cancelJoin($: EngineInterface): Promise<void> {
+  await update($, joining, () => null)
+  await update($, setupName, () => null)
+  void focusIn($, replyOpener ?? firstField(await read($, setup), null))
+}
+
+// A move the session makes to another folder: in an app Claude moves it, so
+// it starts in the prompt box; in a terminal only /cd moves a session.
+async function moveWithCd($: EngineInterface, place: Place, then: string): Promise<void> {
+  await fill($, `/cd ${place.path}`)
+  $.ui.toast(then, { timeoutMs: 8000 })
+}
+
+// Join as <name>, pressed: a coffeehouse this folder publishes is joined
+// here and now; one in another folder needs the session there first.
+async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string): Promise<void> {
+  const name = typed.trim()
+  if (!plainName(name)) return void $.ui.toast("A name is 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -", { timeoutMs: 6000 })
+  if (!entry.here || !entry.invite) {
+    await update($, joining, () => null)
+    if (drawnOn?.cdOnly) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its coffeehouse from /house.`))
+    return void (await fill($, `Move this session to ${entry.path}, then join the coffeehouse it publishes in ${entry.file}, as ${name}.`))
+  }
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't join ${entry.label}: ${why}`, { timeoutMs: 8000 })
+  try {
+    const { said, isError } = await callServer($, 'join', { invite: entry.invite, name }, `The user pressed Join as ${name} on the room ${entry.label} publishes, in the Coffeehouse pane.`)
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    sayJoined($, entry.label, name, said)
+    await inNow($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// An invite pasted: the join command in the prompt box, with the name last
+// used, for the person to send. Only its shape is checked here.
+async function joinInvite($: EngineInterface, value: string): Promise<void> {
+  const text = joinCommand(value, (await read($, setup))?.name ?? null)
+  if (!text) return void $.ui.toast(PASTE_A_CODE, { timeoutMs: 6000 })
+  await fill($, text)
+}
+
+// Open, on a coffeehouse this person is in from another folder.
+async function openElsewhere($: EngineInterface, place: Place): Promise<void> {
+  if (drawnOn?.cdOnly) return void (await moveWithCd($, place, `Send it to move this session to ${place.label}, where its coffeehouse is.`))
+  await fill($, `Move this session to ${place.path} and open its coffeehouse.`)
+}
+
+// The session settled in another folder (a turn moved it, or /cd): outside a
+// coffeehouse the pane reads that folder's ways in, or its coffeehouse.
+async function followFolder($: EngineInterface): Promise<void> {
+  if (!open || (await read($, view))?.kind === 'room' || (await projectDir($)) === setupFor) return
+  await refreshSetup($)
+  await poll($)
+}
+
+// Share with the repo, pressed: the coffeehouse's invite goes into the
+// repo's .coffeehouse.json, for the person to commit.
+async function shareWithRepo($: EngineInterface): Promise<void> {
+  const label = (await read($, setup))?.here.label ?? 'the repo'
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't share the coffeehouse: ${why}`, { timeoutMs: 8000 })
+  try {
+    const got = (await checkInbox($, ['publish', '--pane'])) as { ok: boolean; file?: string; why?: string }
+    if (!got.ok) return void failed(got.why ?? 'unknown reason')
+    $.ui.toast(`Added ${got.file} to ${label}. Commit it, and the coffeehouse is offered to whoever works there.`, { timeoutMs: 8000 })
+    await refreshSetup($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Take it off the list, pressed: teammates who start Coffeehouse in a clone
+// aren't told to ask this person. The server takes the listing off the relay.
+async function unlistFromRepo($: EngineInterface): Promise<void> {
+  const label = (await read($, setup))?.here.label ?? 'the repo'
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't take it off the list: ${why}`, { timeoutMs: 8000 })
+  try {
+    const got = (await checkInbox($, ['unlist'])) as { ok: boolean; why?: string }
+    if (!got.ok) return void failed(got.why ?? 'unknown reason')
+    $.ui.toast(`Taken off ${label}'s list. Teammates who start Coffeehouse there won't be told to ask you.`, { timeoutMs: 8000 })
+    await refreshSetup($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Not now, pressed: this folder's coffeehouse isn't offered to its repo again.
+async function keepPrivate($: EngineInterface): Promise<void> {
+  const folder = (await read($, setup))?.here.path
+  if (!folder) return
+  const next = [...new Set([...(await read($, keptPrivate)), folder])]
+  await update($, keptPrivate, () => next)
+  await $.store.set(KEPT_PRIVATE, next).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
 }
 
 // Desktop scrolls the whole pane, so it opens at its foot: the newest
@@ -601,10 +1149,14 @@ function toFoot($: EngineInterface): void {
 // sight. Set as the pane opens; its first drawing with home does it, so a
 // coffeehouse not read yet when it opens still opens at the top.
 let topPending = false
-// In a terminal's room the messages scroll in a box of their own (who is
-// here and For you stay above it), which opens at its top, the oldest. The
-// newest is brought into view when the room is drawn anew, and when a new
-// message comes while the person is at the newest (followRoom). Scrolling to
+function toTop($: EngineInterface): void {
+  void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
+}
+// A room's newest message is brought into view when the room is drawn anew,
+// and when a new message comes while the person is at the newest
+// (followRoom). In a terminal's room the messages scroll in a box of their
+// own (who is here and For you stay above it), which would otherwise open
+// at its top, the oldest. Scrolling to
 // the end, not to a message's row, also reaches a reply, which has no row of
 // its own in the timeline.
 let following: RoomFollow | null = null
@@ -614,11 +1166,10 @@ function toNewest($: EngineInterface): void {
     await $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
   })()
 }
-function toTop($: EngineInterface): void {
-  void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
-}
 
-async function openHouse($: EngineInterface): Promise<void> {
+// `asked`: by the person (/house, the line above the prompt), who then gets
+// the keyboard in it in a terminal.
+async function openHouse($: EngineInterface, asked = false): Promise<void> {
   await $.store.delete(CLOSED)
   // The pane opens on this folder's own coffeehouse.
   await update($, viewing, () => null)
@@ -628,32 +1179,85 @@ async function openHouse($: EngineInterface): Promise<void> {
   // A reopened pane draws the box with what was typed before.
   await setFoot($, await read($, draft))
   await closeReply($)
+  // The setup starts over, and what was marked and opened goes.
+  await update($, joining, () => null)
+  await update($, setupName, () => null)
+  await update($, startError, () => null)
+  await update($, lastDone, () => null)
+  await update($, originals, () => [])
   await poll($)
+  await refreshSetup($)
   open = true
   if (!ticking) {
     ticking = true
     $.clock.every(POLL_MS, () => void (open ? poll($).catch(() => undefined) : undefined))
   }
-  // Above the prompt the pane gets a third of the window unless it asks:
-  // in a terminal that is about ten rows, and For you is out of sight. A
-  // size the person dragged to still wins, and a pane docked beside the
-  // transcript ignores it.
+  // Above the prompt the pane asks for as many rows as leave the line above
+  // the prompt in sight (pane-rows.ts). A size the person dragged to still
+  // wins, and a pane docked beside the transcript ignores it.
   topPending = true
-  await $.ui.open({ id: PANE, title: TITLE, rows: 24 })
+  openers.length = 0
+  const keys = asked && hasTerminal(await $.session.surfaces().catch(() => [] as readonly RenderSurface[]))
+  askedRows = paneRows()
+  // The earlier pane (id `room`, whose drawing is gone) may still be up
+  // from before an update: it goes, so one Coffeehouse pane shows.
+  await closeEarlierPane($).catch(() => undefined)
+  await $.ui.open({ id: PANE, title: TITLE, rows: askedRows, ...(keys ? { focus: true as const } : {}) })
   toFoot($)
+  // Alone in a coffeehouse anyone invited can join: its standing code is
+  // made as the pane opens, so the invite is there to copy, not a press
+  // away. A private one's codes are single-use, so each is asked for.
+  const v = await read($, view)
+  if (v?.kind === 'room' && v.memberCount !== null && v.memberCount <= 1 && v.visibility !== 'private' && !(await read($, invite))) await makeInvite($, true)
+}
+
+// Claude started, joined or left a coffeehouse here (room.tsx hears the
+// tool call): the pane shows where things stand now, and one just started
+// leads with its invite.
+async function changed($: EngineInterface, said: string): Promise<void> {
+  const made = inviteMessages(said)
+  await update($, invite, () => (made ? { ...made, oneTime: /works once/.test(said) } : null))
+  await update($, copied, () => false)
+  if (!open) return
+  await refreshSetup($)
+  await poll($)
+}
+
+// This folder's repo, for the offer to share its coffeehouse with it: a
+// coffeehouse of one, anyone invited can join, in a repo that lists none
+// yet, and not kept invite-only; or listed with whom to ask.
+async function repoOffer($: EngineInterface, v: RoomView): Promise<{ label: string; asked: boolean; shareable: boolean } | null> {
+  const found = await read($, setup)
+  if (v.kind !== 'room' || !found || (await read($, viewing))) return null
+  const here = found.here
+  const shareable = v.memberCount !== null && v.memberCount <= 1 && v.visibility !== 'private' && here.repo && !here.published && !here.noFolder && !(await read($, keptPrivate)).includes(here.path)
+  return shareable || here.asked ? { label: here.label, asked: here.asked === true, shareable } : null
+}
+
+// The earlier pane, /house-classic's, is gone, and nothing draws its id any
+// more. One left up across an update closes as this pane opens: the
+// engine's record, so one left up across a reload is found too.
+const EARLIER_PANE = 'room'
+async function closeEarlierPane($: EngineInterface): Promise<void> {
+  if (!(await $.ui.panes()).some(p => p.id === EARLIER_PANE)) return
+  await $.ui.close({ id: EARLIER_PANE })
 }
 
 // ---------------------------------------------------------------- hooks
 
 // The session's start: in a room, /house and the line above the prompt open
-// this pane (room.tsx's roomActions.house), and it opens unasked only in a
+// this pane (room.tsx's roomActions.open), and it opens unasked only in a
 // room, only where a pane docks beside the chat (an app), and not once the
 // person has closed it.
 async function startHouse($: EngineInterface): Promise<void> {
-  roomActions.house = () => openHouse($)
+  roomActions.open = () => openHouse($, true)
+  roomActions.follow = () => followFolder($)
+  roomActions.houseChanged = (said: string) => changed($, said)
   await update($, viewing, () => null)
   await closeReply($)
-  const inApp = (await $.session.surfaces()).some(s => s !== 'terminal')
+  // A phone (Remote Control) draws no pane: a terminal with one attached is
+  // still a terminal here (surface.ts's docksPanes).
+  const inApp = docksPanes(await $.session.surfaces())
   if (!inApp || (await $.store.get(CLOSED)) === true) return
   await poll($)
   if ((await read($, view))?.kind !== 'room') return
@@ -663,6 +1267,9 @@ async function startHouse($: EngineInterface): Promise<void> {
 export const houseHooks: Hooks = on => {
   ticking = false
   open = false
+  askedRows = 0
+  forgetWindow()
+  setupFor = null
   toolNames.clear()
 
   // Its own matcher: the headline hooks session.start with none and the
@@ -681,8 +1288,14 @@ export const houseHooks: Hooks = on => {
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
     // Esc puts away what's open, one thing a press: a reply box, then who
     // the box asks, then a screen or sheet. Nothing has a ✕ for this.
+    // Outside a coffeehouse, a join being made.
+    if ((await read($, view))?.kind === 'outside' && (await read($, joining))) {
+      await cancelJoin($)
+      return {}
+    }
     if (await read($, replyTo)) {
       await closeReply($)
+      void focusIn($, replyOpener)
       return {}
     }
     if (await read($, askTo)) {
@@ -695,10 +1308,26 @@ export const houseHooks: Hooks = on => {
     return {}
   })
 
+  // Which control was pressed, for the ring to go back to it (the keyboard,
+  // above). Only noted: the press goes on.
+  on('ui.press', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    lastPressed = e.element
+    return next(e)
+  })
+  on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const moved = await next(e)
+    if (!moved.deny && e.element) ringAt = e.element
+    return moved
+  })
+
   on('ui.close', { id: PANE }, async ($, e, next) => {
     if (e.origin.kind === 'person') await $.store.set(CLOSED, true)
     open = false
+    ringAt = null
     await update($, nav, () => [HOME])
+    // Said and seen: the hand-over's line goes with the pane, as Undo does.
+    await update($, handedOverSaid, () => null)
+    await update($, lastDone, () => null)
     return next(e)
   })
 
@@ -711,11 +1340,29 @@ export const houseHooks: Hooks = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
+    const can = abilitiesOf(e, rest)
+    drawnOn = can
+    // Above the prompt in a terminal: once the window's height is known,
+    // or it changed, the pane asks again for the rows that leave the line
+    // above the prompt in sight. The keyboard stays where it is.
+    if (can.inline && open) {
+      noteWindow(e.viewport?.rows)
+      const want = paneRows()
+      if (want !== askedRows) {
+        askedRows = want
+        void $.ui.open({ id: PANE, title: TITLE, rows: want }).catch(() => undefined)
+      }
+    }
     const v = await read($, view)
     if (!v) return <Text dimColor>Reading the coffeehouse…</Text>
+    // Home opens at its top, For you first; the room, opened before, at its
+    // newest message, as it does from Rooms.
     if (topPending && v.kind === 'room' && v.moves) {
       topPending = false
-      if (e.surface === 'terminal') toTop($)
+      if (!can.pageScroll) {
+        if ((await read($, roomOpen)) && (await read($, nav)).length <= 1) toFoot($)
+        else toTop($)
+      }
     }
     if (v.kind === 'error') {
       return (
@@ -731,19 +1378,38 @@ export const houseHooks: Hooks = on => {
       )
     }
     if (v.kind === 'outside') {
-      return (
-        <Box flexDirection="column" gap="sm">
-          <Text weight="semibold">Not in a coffeehouse here</Text>
-          <Box flexDirection="row">
-            <Button key="start" label="Start or join one" variant="primary" onPress={() => void fill($, '/coffeehouse:start')} />
-          </Box>
-        </Box>
+      const found = await read($, setup)
+      const entry = await read($, joining)
+      return drawSetup(
+        { Box, Text, Button, Markdown, Input },
+        {
+          can,
+          found,
+          joining: entry,
+          typed: await read($, setupName),
+          drawnName: found?.name ?? '',
+          startError: await read($, startError),
+          first: can.ring ? firstField(found, entry) : null,
+        },
+        {
+          typeName: text => void typeName($, text),
+          start: name => void startCoffeehouse($, name),
+          joinListed: (room, name) => void joinListed($, room, name),
+          startJoin: entry => void startJoin($, entry),
+          cancelJoin: () => void cancelJoin($),
+          confirmJoin: (entry, name) => void confirmJoin($, entry, name),
+          joinInvite: code => void joinInvite($, code),
+          openElsewhere: place => void openElsewhere($, place),
+          fill: text => void fill($, text),
+        },
       )
     }
     const msgs = (await read($, heard)) ?? []
     // The room is drawn when it is on top of what the pane shows, not a
-    // message or a person opened from it.
-    const drawn = e.surface === 'terminal' && (await read($, nav)).at(-1)?.kind === 'room' && (await read($, roomOpen))
+    // message or a person opened from it. On every surface: the app's pane
+    // scrolls as a whole and a terminal's room box on its own, and either
+    // way the end is the newest message.
+    const drawn = (await read($, nav)).at(-1)?.kind === 'room' && (await read($, roomOpen))
     const where = drawn ? `${(await read($, viewing))?.house ?? ''}#${v.room ?? 'main'}` : null
     const followed = followRoom(following, where, msgs.reduce((n, m) => Math.max(n, m.seq), 0))
     following = followed.next
@@ -755,7 +1421,7 @@ export const houseHooks: Hooks = on => {
     return drawHouse(
       { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
       {
-        graphic: e.surface !== 'terminal',
+        can,
         nav: await read($, nav),
         view: withKept(v, await read($, kept), await read($, stopped), showing?.house ?? null),
         heard: msgs,
@@ -783,7 +1449,14 @@ export const houseHooks: Hooks = on => {
         lookOpen: await read($, lookOpen),
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
-        cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
+        cafe: can.onThisMachine && (await roomActions.cafeHere().catch(() => false)),
+        // Said once, as a toast and in the transcript, by the line above the
+        // prompt (statusline.ts, which marks it seen); until then, from the
+        // room as read here.
+        handedOver: (await read($, handedOverSaid)) ?? (v.handedOver ? `${v.handedOver.from} handed this coffeehouse to ${v.handedOver.to}.` : null),
+        repo: await repoOffer($, v),
+        undo: await read($, lastDone),
+        originals: await read($, originals),
       },
       {
         go: s => void goTo($, s),
@@ -796,12 +1469,16 @@ export const houseHooks: Hooks = on => {
         // on Send. Picking one drops the other.
         replyTo: m =>
           void (async () => {
+            replyOpener = lastPressed
             await update($, replyTo, () => m)
             await setReply($, '')
             if (m) await update($, askTo, () => null)
+            if (m) await focusIn($, `reply-${m.seq}`)
           })(),
         react: (m, what) => void react($, m, what),
         stopWaiting: x => void stopWaiting($, x),
+        clearMove: (x, after) => void clearMove($, x, after),
+        clearSent: (seq, older, after) => void clearSent($, seq, older, after),
         // In another coffeehouse, the words for Claude say which.
         chat: m => void fill($, replyStart(m.from, m.kind, m.seq, m.from === me).replace(/ with: $/, `${there} with: `)),
         draft: m =>
@@ -810,14 +1487,31 @@ export const houseHooks: Hooks = on => {
             // For you's note is this folder's: not for another coffeehouse.
             if (!there) await noteStarted($, v.room ?? 'main', m.seq, 'draft')
           })(),
-        sendDraft: (m, text) => void sendFromPane($, text, { reply: m }, 'reply'),
-        editDraft: (m, text) =>
+        // Send on a reply Claude drafted: the press is the person's yes to the
+        // words the card shows whole. The ring goes to `after` once it's
+        // gone (the Send goes with the draft).
+        sendDraft: (m, text, after) => {
+          replyOpener = after ?? lastPressed
+          void sendFromPane($, text, { reply: m }, 'reply', `The user pressed Send on the suggested reply to ${m.from}'s ${m.kind === 'ask' ? 'question' : 'message'} in the Coffeehouse pane${showing ? `, showing their coffeehouse "${showing.house}"` : ''}.`)
+        },
+        editDraft: (m, text, after, foot) =>
           void (async () => {
-            // The draft opens in the reply box under the message.
-            await update($, replyTo, () => m)
+            // The draft opens in the reply box under the message, or on an
+            // opened message in the box at the foot, which replies to it.
+            // Sent or put away, the ring goes to `after`: Edit goes with it.
+            replyOpener = after ?? lastPressed
             await update($, askTo, () => null)
+            if (foot) {
+              await update($, replyTo, () => null)
+              await setFoot($, text)
+              return void (await focusIn($, 'say'))
+            }
+            await update($, replyTo, () => m)
             await setReply($, text)
+            await focusIn($, `reply-${m.seq}`)
           })(),
+        answerHandOver: (from, accept) => void answerHandOver($, from, accept),
+        cancelHandOver: to => void cancelHandOver($, to),
         ask: (s: Seat | null) =>
           void (async () => {
             await update($, askTo, () => s?.name ?? null)
@@ -831,6 +1525,7 @@ export const houseHooks: Hooks = on => {
         openRoom: (name, joined) => void openRoom($, name, joined),
         createRoom: name => void createRoom($, name),
         makeInvite: () => void makeInvite($),
+        closeShare: () => void closeShare($),
         copyInvite: press => void copyInvite($, press),
         more: () => void update($, shown, n => n + PAGE),
         toggleOffline: () => void update($, offlineOpen, o => !o),
@@ -870,6 +1565,11 @@ export const houseHooks: Hooks = on => {
         // The send icon sends what the box holds now, read when it is pressed.
         sendTyped: (target, box) =>
           void (async () => sendFromPane($, box === 'reply' ? await read($, replyText) : await read($, draft), target, box))(),
+        shareWithRepo: () => void shareWithRepo($),
+        unlistFromRepo: () => void unlistFromRepo($),
+        keepPrivate: () => void keepPrivate($),
+        undoDone: () => void undoDone($),
+        toggleOriginal: seq => void update($, originals, o => (o.includes(seq) ? o.filter(x => x !== seq) : [...o, seq])),
       },
     )
   })

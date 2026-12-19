@@ -161,7 +161,9 @@ test("Codex and Grok start their server and each hook through the launcher, neve
 test("Claude Code starts its server and each hook with node itself, which its plugin directory can follow", () => {
   const server = readJson(path.join(pluginRoot, "adapters", "claude-code", "mcp.json")).mcpServers.coffeehouse;
   assert.equal(server.command, "node");
-  assert.deepEqual(server.args, ["${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"]);
+  // The supervisor, which runs server/dist/server.mjs behind it and moves it
+  // to a newer version mid-session (swap.test.mjs).
+  assert.deepEqual(server.args, ["${CLAUDE_PLUGIN_ROOT}/server/dist/supervisor.mjs"]);
   const hooks = readJson(path.join(pluginRoot, "adapters", "claude-code", "hooks.json")).hooks;
   for (const [event, groups] of Object.entries(hooks)) {
     for (const hook of groups.flatMap((g) => g.hooks)) {
