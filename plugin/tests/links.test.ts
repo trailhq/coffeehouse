@@ -271,7 +271,7 @@ test("a visitor's turn that was queued when the person typed is still held", asy
   await start($)
   expect(shown.lines).toEqual([LINE])
   // They send something before that turn starts, which takes its place.
-  await $.prompt.submit({ text: 'run the tests', origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'run the tests', wait: false, origin: { kind: 'composer' } })
   await $.turn.start({ text: 'run the tests', turnId: 't1' })
   expect((await $.tool.call({ tool: 'Bash', command: 'npm test' } as any)).deny).toBe(undefined)
   await $.turn.complete({ turnId: 't1', answer: 'ok' } as any)
