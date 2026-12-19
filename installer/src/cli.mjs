@@ -5,15 +5,19 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AGENTS, foundAgents, marketplaceSource } from "./agents.mjs";
+import { AGENTS, claudeCode, foundAgents, marketplaceSource } from "./agents.mjs";
+import { claudePath } from "./claude-path.mjs";
 import { claudeAppData } from "./existing.mjs";
 import { NAME_RULE, PACKAGE_ROOT, Room, cleanName } from "./room.mjs";
-import { run as runCommand } from "./run.mjs";
+import { findOnPath, run as runCommand } from "./run.mjs";
+import { compareVersions } from "./versions.mjs";
 
 const PKG = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8"));
 const SERVER_PACKAGE = path.join(PACKAGE_ROOT, "server", "package.json");
 const NPX = `npx ${PKG.name}`;
-const MARK = { installed: "✓", updated: "✓", skipped: "–", failed: "✗" };
+// The first release whose plugin can visit a shared session.
+const VISITS_SINCE = "0.1.76";
+const MARK = { installed: "✓", updated: "✓", current: "✓", skipped: "–", failed: "✗" };
 
 export const HELP = `Coffeehouse: a room inside your coding agents.
 
@@ -111,6 +115,47 @@ async function doJoin({ room, invite, flags, prompts, cwd, env, out }) {
   return false;
 }
 
+// A shared session's code: Claude Code alone is set up, the visit is saved for
+// the next session that opens, and nothing is asked but a name nobody here
+// has given yet. The folder doesn't matter, nor a coffeehouse it is in.
+async function visitShare({ room, share, invite, flags, prompts, cwd, env, out, setupClaude }) {
+  const host = share.by ?? "a teammate";
+  let has = { status: "current" };
+  if (flags.setup) {
+    has = await setupClaude();
+    if (!has) {
+      out("✗ Claude Code wasn't found here. Install it (https://claude.com/claude-code), then run this again.");
+      return false;
+    }
+    if (has.status === "failed") return false;
+    if (has.organization && has.version && compareVersions(has.version, VISITS_SINCE) < 0) {
+      out(`✗ Your organization installed Coffeehouse ${has.version}, which is too old for this. Ask whoever runs your Claude plugins to update it.`);
+      return false;
+    }
+  }
+  let name = flags.name === null && share.name ? share.name : await chooseName({ flags, prompts, cwd, env, out });
+  for (let tries = 0; name && tries < 3; tries++) {
+    const res = await room.join({ invite, name });
+    if (res.ok) {
+      const left = /The shared session ends in ([^.]+)\./.exec(res.text)?.[1];
+      out(`✓ ${res.text.split("\n")[0]}${left ? ` It closes in ${left}.` : ""}`);
+      const fresh = has.status === "installed" || has.status === "updated";
+      out(fresh ? `Open a new Claude session, in any folder: it connects to ${host}'s session by itself.` : `Type /coffeehouse:join ${invite} in a Claude session, or open a new one.`);
+      return true;
+    }
+    if (!/already taken/i.test(res.text)) {
+      out(`✗ ${personWords(res.text, name)}`);
+      return false;
+    }
+    const again = prompts.interactive && flags.name === null;
+    out(`✗ "${name}" is already taken there.${again ? "" : " Run it again with --name and another name."}`);
+    if (!again) return false;
+    name = await prompts.ask("Another name");
+    if (!NAME_RULE.test(name)) return false;
+  }
+  return false;
+}
+
 async function doStart({ room, flags, prompts, cwd, env, out }) {
   let visibility = flags.public ? "public" : flags.private ? "private" : null;
   if (!visibility && prompts.interactive) {
@@ -149,7 +194,7 @@ async function doStart({ room, flags, prompts, cwd, env, out }) {
 // Nobody at the terminal: every question gets its default, every yes is a no.
 const NO_TERMINAL = { interactive: false, ask: async (_q, fallback = "") => fallback, confirm: async () => false, close() {} };
 
-export async function main(argv, { env = process.env, cwd = process.cwd(), out = console.log, prompts = NO_TERMINAL, run = runCommand, home = os.homedir(), openAgent } = {}) {
+export async function main(argv, { env = process.env, cwd = process.cwd(), out = console.log, prompts = NO_TERMINAL, run = runCommand, home = os.homedir(), openAgent, openRoom = (o) => new Room(o) } = {}) {
   let args;
   try {
     args = parseArgs(argv);
@@ -176,32 +221,69 @@ export async function main(argv, { env = process.env, cwd = process.cwd(), out =
 
   let failed = false;
   const done = [];
+  const source = marketplaceSource(env, SERVER_PACKAGE);
+  // `bin`: where the agent's command is, when it isn't on PATH.
+  const setUp = async (agent, bin = agent.cmd) => {
+    out(`· ${agent.name}…`);
+    const runIn = (cmd, a, opts = {}) => run(cmd === agent.cmd ? bin : cmd, a, { env, ...opts });
+    let result;
+    try {
+      result = await agent.setup({ run: runIn, source, force: flags.force, trust: flags.trust, confirm: prompts.confirm, env, home, appData: claudeAppData(env, home), wanted: PKG.version });
+    } catch (err) {
+      result = { status: "failed", detail: err.message };
+    }
+    out(`${MARK[result.status]} ${agent.name}: ${result.detail}`);
+    return result;
+  };
+  const roomHere = () => openRoom({ projectDir: cwd, env, clientVersion: PKG.version });
+
+  let room = null;
+  if (command === "join" && invite) {
+    let opened = { share: false };
+    try {
+      room = roomHere();
+      opened = await room.peek(invite);
+      if (opened.share || opened.over) {
+        if (opened.over) {
+          out(`✗ ${opened.over[0].toUpperCase()}${opened.over.slice(1)}. Ask whoever sent the link for a new one.`);
+          return 1;
+        }
+        const setupClaude = async () => {
+          const bin = findOnPath(claudeCode.cmd, env) ? claudeCode.cmd : claudePath(env, { home });
+          return bin ? setUp(claudeCode, bin) : null;
+        };
+        return (await visitShare({ room, share: opened, invite, flags, prompts, cwd, env, out, setupClaude })) ? 0 : 1;
+      }
+    } catch (err) {
+      // Not looked at: an ordinary join below says what is wrong.
+      if (opened.share) {
+        out(`✗ ${err.message}`);
+        return 1;
+      }
+    } finally {
+      if (opened.share || opened.over) {
+        await room?.close();
+        prompts.close();
+      }
+    }
+  }
+
   if (flags.setup) {
     const agents = foundAgents(env, AGENTS);
     if (!agents.length) {
       out(`– No coding agent found here (looked for ${AGENTS.map((a) => a.cmd).join(", ")} on PATH). Install one, then run this again.`);
       if (command === "setup") return 1;
     }
-    const source = marketplaceSource(env, SERVER_PACKAGE);
-    const runIn = (cmd, a, opts = {}) => run(cmd, a, { env, ...opts });
     for (const agent of agents) {
-      out(`· ${agent.name}…`);
-      let result;
-      try {
-        result = await agent.setup({ run: runIn, source, force: flags.force, trust: flags.trust, confirm: prompts.confirm, env, home, appData: claudeAppData(env, home) });
-      } catch (err) {
-        result = { status: "failed", detail: err.message };
-      }
-      out(`${MARK[result.status]} ${agent.name}: ${result.detail}`);
+      const result = await setUp(agent);
       if (result.status === "failed") failed = true;
       else done.push({ agent, ...result });
     }
   }
 
   let inRoom = false;
-  let room = null;
   try {
-    room = new Room({ projectDir: cwd, env, clientVersion: PKG.version });
+    room ??= roomHere();
     const st = await room.status();
     if (st.inRoom && command !== "setup") {
       out(`– This folder is already in ${roomWords(st)} as ${st.name}. To join another, leave this one in your agent first.`);
