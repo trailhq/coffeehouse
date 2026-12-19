@@ -563,7 +563,7 @@ const GRANT_MS = 60_000
 let grant: { key: string; at: number } | null = null
 const keyOf = (input: unknown) => {
   const i = (input ?? {}) as Record<string, unknown>
-  return JSON.stringify(['kind', 'body', 'reply_to', 'to', 'review', 'passed', 'room', 'house', 'about', 'cancel'].map(k => i[k] ?? null))
+  return JSON.stringify(['kind', 'body', 'reply_to', 'to', 'review', 'passed', 'room', 'house', 'about', 'cancel', 'message', 'share'].map(k => i[k] ?? null))
 }
 export function grantSend(input: unknown, now = Date.now()): void {
   grant = { key: keyOf(input), at: now }

@@ -4,15 +4,15 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson, askedToPost } from './one-yes'
+import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, NOBODY_TYPED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson, askedToPost } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import { noteWindow } from './pane-rows'
 import { handedOverIn } from './room-scene'
 import { hasDesktop } from './surface'
-import type { LinkTurn, Links } from './links'
-import { isPending, linkFlag, linkRefusal, linkToasts, notAnswerable } from './links'
+import type { LinkTurn, Links, VisitCheck } from './links'
+import { ALWAYS_SHARE, MESSAGE_TOOL, firstMessage, isPending, linkFlag, linkRefusal, linkToasts, messageInput, notAnswerable } from './links'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -1152,6 +1152,10 @@ function sentSeq(sent: ToolCallResult): number {
   return Number(/Sent as #(\d+)/.exec(said)?.[1] ?? 0)
 }
 
+// Whether a dialog failed because Claude Code can't draw one here, and not
+// because the person closed it.
+const cantAsk = (err: unknown) => /not a function|not supported|unavailable|-p run|no surface|nobody/i.test(err instanceof Error ? err.message : String(err))
+
 // The dialog of a first send: what they picked, or why nothing was. Where
 // Claude Code can't draw it, undefined: its own prompt asks instead.
 // `names`: the people it may offer to always allow, when the message goes to
@@ -1166,8 +1170,7 @@ async function firstChoice($: EngineInterface, question: string, names: string[]
   try {
     said = await $.ui.ask(question, { options: choicesFor(names), header: 'Coffeehouse' })
   } catch (err) {
-    const why = err instanceof Error ? err.message : String(err)
-    return /not a function|not supported|unavailable|-p run|no surface|nobody/i.test(why) ? undefined : { deny: DISMISSED }
+    return cantAsk(err) ? undefined : { deny: DISMISSED }
   }
   if (said === DONT) return { deny: DIDNT_SEND }
   if (said === ONCE) return { picked: 'once' }
@@ -1252,6 +1255,41 @@ async function sendFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallI
     } else $.ui.log(sentAsAsked(input))
   }
   return sent
+}
+
+// A message to a shared session the person visits (message_session): with no
+// question in auto or where they always allow that one, else by their choice
+// here. What looks like a key, and anything that can't be judged, is left to
+// the permission check that follows (register.ts), which asks.
+async function messageFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>): Promise<ToolCallResult> {
+  if (!sentByPerson((e as { agentId?: unknown }).agentId)) return { deny: NOBODY_TYPED }
+  const input = messageInput(e)
+  const check = (await inbox($, ['visit-check', JSON.stringify(input)]).catch(() => null)) as VisitCheck | null
+  if (!check || check.visit === undefined) return next(e)
+  if (check.visit === null) return { deny: `coffeehouse: ${check.why ?? "not sent. Your user isn't in a shared session."}` }
+  if (check.secret) return next(e)
+  if (check.mode !== 'auto' && !check.allow) {
+    let said: string
+    try {
+      said = await $.ui.ask(firstMessage(check.visit, input.message), { options: [ALWAYS_SHARE, ONCE, DONT], header: 'Coffeehouse' })
+    } catch (err) {
+      return cantAsk(err) ? next(e) : { deny: DISMISSED }
+    }
+    if (said === DONT) return { deny: DIDNT_SEND }
+    if (said !== ALWAYS_SHARE && said !== ONCE) return { deny: saidInstead(said) }
+    if (said === ALWAYS_SHARE) {
+      const kept = await inbox($, ['visit-allow', check.visit.room])
+        .then(r => (r as { ok?: unknown } | null)?.ok === true)
+        .catch(() => false)
+      if (!kept) $.ui.toast("Coffeehouse couldn't keep that choice, so it will ask again.", { timeoutMs: 8000 })
+    }
+  }
+  grantSend(input)
+  try {
+    return await next(e)
+  } finally {
+    dropGrant()
+  }
 }
 
 // What the transcript says of a message that went once it was ready.
@@ -1824,6 +1862,7 @@ export const headlineHooks: Hooks = on => {
       return next(e)
     }
     if (!unattended.now && (SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool))) return sendFor($, e, next)
+    if (!unattended.now && MESSAGE_TOOL.test(e.tool)) return messageFor($, e, next)
     if (!unattended.now) return next(e)
     if (unattended.link) return linkCall($, e, next, unattended.link, unattended, seen)
     // A woken turn runs on the one line alone unless the prompt hook gave the

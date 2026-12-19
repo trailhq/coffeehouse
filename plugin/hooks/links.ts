@@ -34,6 +34,24 @@ export function linkToasts(now: Links, said: Set<string>): string[] {
   return out
 }
 
+// --- A message to a shared session this person visits (message_session) ---
+
+export const MESSAGE_TOOL = coffeehouseTool('message_session')
+export const ALWAYS_SHARE = 'Always allow for this shared session'
+export const MESSAGE_DENIED = "coffeehouse: not sent. Your user's own settings refuse Coffeehouse's message_session tool."
+
+// What the hook script says about it (its visit-check).
+export type VisitCheck = { mode: 'auto' | 'manual' | null; allow: boolean; secret: boolean; visit: { room: string; host: string; topic: string } | null; why?: string }
+
+// The call's own arguments, as the checks read them.
+export function messageInput(e: unknown): { message?: unknown; share?: unknown } {
+  const { message, share } = (e ?? {}) as { message?: unknown; share?: unknown }
+  return { message, ...(share !== undefined && { share }) }
+}
+export function firstMessage(visit: { host: string; topic: string }, message: unknown): string {
+  return `Message to ${visit.host}'s session ("${visit.topic}"):\n\n"${String(message ?? '')}"\n\nAlways allow covers messages to this shared session only. Send it?`
+}
+
 const LINK_TOOLS = coffeehouseTool('inbox', 'history', 'send')
 const SEND_TOOL = coffeehouseTool('send')
 

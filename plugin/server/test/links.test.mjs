@@ -230,3 +230,19 @@ test("a session hears once that its share is over", () => {
   assert.deepEqual(links().ended, [{ role: "host", host: "Anay", topic: "the crash", why: "expired" }]);
   assert.deepEqual(links().ended, []);
 });
+
+test("before a message goes to a visit, the script says which one, and whether the person said always", () => {
+  const { home, at } = visiting();
+  const check = (more = {}) => run(at, ["visit-check", JSON.stringify({ message: "Which fix?", ...more })]);
+  assert.deepEqual(check(), { mode: null, allow: false, secret: false, visit: { room: ROOM, host: "Anay", topic: "the crash" } });
+  assert.equal(check({ message: "the password: hunter22222" }).secret, true);
+  assert.equal(check({ share: "something else" }).visit, null);
+  assert.deepEqual(run(at, ["visit-allow", "another-room"]), { ok: false });
+  assert.deepEqual(run(at, ["visit-allow", ROOM]), { ok: true });
+  assert.equal(check().allow, true);
+  updateSettings(home, { mode: "manual" });
+  assert.equal(check().mode, "manual");
+  assert.equal(run(at, ["sendcheck", JSON.stringify({ kind: "tell", body: "x", to: ["Anay"] })]).named ?? false, false, "the folder's coffeehouse is as it was");
+  saveVisit(home, { room: "other", relayUrl: "https://relay.example", folder: path.join(home, "visits", "o"), host: "Bea", topic: "the parser", name: "Maint", expiresAt: null, allow: false });
+  assert.equal(check({ share: "the parser" }).allow, false, "nor is another visit");
+});

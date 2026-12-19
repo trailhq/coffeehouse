@@ -44,6 +44,14 @@ export const CLOSED_LINE = (name) => `${name}'s session is closed right now. You
 export const LIMIT_LINE = "This shared session has answered as much as it can this hour. Your question waits.";
 export const isAutomaticLine = (body, name) => body === CLOSED_LINE(name) || body === LIMIT_LINE;
 
+// Which messages in a visit's room are for the visitor: what whoever shared it
+// says to them, or in answer to one of theirs.
+export function forVisitor(store, host) {
+  const me = store.room().name;
+  const mine = new Set(store.messages().filter((m) => m.from === me).map((m) => m.seq));
+  return (m) => m.from === host && !m.status && (m.to?.length ? m.to.includes(me) : mine.has(m.reply_to));
+}
+
 const lately = (share, now) => (Array.isArray(share?.answered) ? share.answered : []).filter((at) => now - at < HOUR_MS);
 
 export function overLimit(share, now = Date.now()) {

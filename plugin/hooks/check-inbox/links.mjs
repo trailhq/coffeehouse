@@ -3,12 +3,12 @@
 // it shows. Unlike a folder's coffeehouse, these belong to the session, in
 // whatever folder it is.
 
-import { liveShare, endedWhy, isAutomaticLine, overLimit } from "../../server/src/live-share.mjs";
+import { liveShare, endedWhy, forVisitor, isAutomaticLine, overLimit } from "../../server/src/live-share.mjs";
 import { nobodyThere } from "../../server/src/attended.mjs";
-import { passedOn } from "../../server/src/mode.mjs";
+import { looksSecret, modeOf, passedOn } from "../../server/src/mode.mjs";
 import { claimWaiting, linkTurnToldAt, linksFor, noteLinkTurn, replacedBy, startLinkTurn, takeEnded, touchLinks } from "../../server/src/session-links.mjs";
-import { claimMemberWake, homeDir, isPlainName, memberWakeFired, shares, wakeClaimRoom, yourHouses } from "../../server/src/store.mjs";
-import { visits } from "../../server/src/visits.mjs";
+import { claimMemberWake, homeDir, isPlainName, memberWakeFired, settings, shares, wakeClaimRoom, yourHouses } from "../../server/src/store.mjs";
+import { allowVisit, pickVisit, visits } from "../../server/src/visits.mjs";
 import { LINK_NO_RULES, linkLine, linkRules } from "../../server/src/wake.mjs";
 import { args, claudePid, emit, input } from "./setup.mjs";
 
@@ -33,10 +33,8 @@ function toWake(home, l) {
     const open = new Set(store.pending().toAnswer);
     return store.messages().find((m) => open.has(m.seq) && !passedOn(store, m.seq) && fresh(m)) ?? null;
   }
-  const me = store.room().name;
-  const mine = new Set(store.messages().filter((m) => m.from === me).map((m) => m.seq));
-  const forMe = (m) => m.from === l.host && !m.status && !isAutomaticLine(m.body, l.host) && (m.to?.length ? m.to.includes(me) : mine.has(m.reply_to));
-  const newest = store.unread().findLast(forMe);
+  const forMe = forVisitor(store, l.host);
+  const newest = store.unread().findLast((m) => forMe(m) && !isAutomaticLine(m.body, l.host));
   return fresh(newest) ? newest : null;
 }
 
@@ -60,8 +58,26 @@ function onLinks() {
   emit({ links, replaced, ended: takeEnded(home, sid) });
 }
 
+// `visit-check JSON`: a message about to go to a shared session this person
+// visits ({ message, share }): which one, and what they have said about
+// sending there. visit is null when it can't be told, and why says so.
+function onVisitCheck() {
+  const { message, share } = JSON.parse(args[1]);
+  const { visit, why } = pickVisit(homeDir(), share);
+  emit({
+    mode: modeOf(settings(homeDir())),
+    allow: visit?.allow === true,
+    secret: looksSecret(message),
+    visit: visit ? { room: visit.room, host: visit.host, topic: visit.topic } : null,
+    ...(why && { why }),
+  });
+}
+
+// `visit-allow ROOM`: their "Always allow for this shared session".
+const onVisitAllow = () => emit({ ok: allowVisit(homeDir(), args[1]) });
+
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { links: onLinks };
+export const events = { links: onLinks, "visit-check": onVisitCheck, "visit-allow": onVisitAllow };
 
 // `wake N` with --link: this session takes the message, and is given the
 // turn's line and its rules.

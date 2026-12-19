@@ -46,6 +46,9 @@
 //   welcomed -> the person pressed Welcome on the line above the prompt, or
 //               wrote a prompt (their agent offers the welcome then): the
 //               "joined the coffeehouse" notice leaves the line
+//   visit-check JSON, visit-allow ROOM -> before message_session sends: which
+//               shared session it is for and what the person said about
+//               sending there; and their "Always allow" for it
 //   links SESSION -> the shared sessions that session shared or joined: what
 //               each is, and the message it should have a turn for. wake,
 //               answerable, sendcheck, sent, answered and suggest take

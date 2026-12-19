@@ -177,6 +177,11 @@ export function takeEnded(home, sid) {
   return mine.map(({ role, host, topic, why }) => ({ role, host, topic, why }));
 }
 
+// Whether this process's session is the one a visit's replies go to.
+export function visitsFrom(home, room, pid) {
+  return read(home).links.some((l) => l.room === room && l.role === "visitor" && l.pid === pid);
+}
+
 export function leaveWaiting(home, { room, pid = null }, now = Date.now()) {
   update(home, (all) => {
     all.waiting = [...all.waiting.filter((w) => now - w.at < WAIT_MS && !(w.room === room && w.pid === pid)), { room, pid, at: now }];
@@ -184,7 +189,8 @@ export function leaveWaiting(home, { room, pid = null }, now = Date.now()) {
 }
 
 // The visits waiting for this session, linked to it from here on. Each goes
-// to one session, once.
+// to one session, once, and a visit's replies go to one session: the last
+// that joined it or wrote there.
 export function claimWaiting(home, sid, { pid = null } = {}, now = Date.now()) {
   const mine = (w) => now - w.at < WAIT_MS && (w.pid === null || w.pid === undefined || w.pid === pid);
   if (!sid || !read(home).waiting.some(mine)) return [];
@@ -192,6 +198,7 @@ export function claimWaiting(home, sid, { pid = null } = {}, now = Date.now()) {
   update(home, (all) => {
     claimed = [...new Set(all.waiting.filter(mine).map((w) => w.room))];
     all.waiting = all.waiting.filter((w) => !mine(w));
+    all.links = all.links.filter((l) => !(l.role === "visitor" && claimed.includes(l.room)));
     for (const room of claimed) put(all, { sid, room, role: "visitor", pid, seenAt: now });
   });
   return claimed;

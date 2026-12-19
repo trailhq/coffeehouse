@@ -10,10 +10,11 @@ import { test } from "node:test";
 import { WebSocketServer } from "ws";
 import { codeLookup, newCode, parseCode, resolveShare, sealInvite } from "../src/codes.mjs";
 import { shareLink } from "../src/share.mjs";
-import { encrypt, newKey } from "../src/crypto.mjs";
-import { claimWaiting } from "../src/session-links.mjs";
-import { Store } from "../src/store.mjs";
-import { visits } from "../src/visits.mjs";
+import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
+import { CLOSED_LINE } from "../src/live-share.mjs";
+import { claimWaiting, dropLinks, linkSession, linksFor } from "../src/session-links.mjs";
+import { Store, memberWakeFired } from "../src/store.mjs";
+import { saveVisit, visits } from "../src/visits.mjs";
 import { startServer } from "./session.mjs";
 
 const tmp = (p = "ch-visit-") => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -25,9 +26,9 @@ const CLI = { name: "coffeehouse-cli", version: "0.1.0" };
 const FIRST = "Anay invited you to collaborate on the crash.\n\nFound it.";
 
 // A relay holding one shared session by Anay and one ordinary coffeehouse.
-async function relay({ over = null } = {}) {
+async function relay({ over = null, answer: replies = null } = {}) {
   const key = newKey();
-  const seen = { http: [], members: [] };
+  const seen = { http: [], members: [], sent: [] };
   const codes = new Map();
   const server = http.createServer((req, res) => {
     seen.http.push(`${req.method} ${req.url}`);
@@ -46,7 +47,17 @@ async function relay({ over = null } = {}) {
     wss.handleUpgrade(req, socket, head, async (ws) => {
       const room = u.pathname.split("/")[2];
       seen.members.push({ room, name, member: u.searchParams.get("member") });
-      ws.on("message", (d) => String(d) === "ping" && ws.send("pong"));
+      const say = async (seq, body) => ws.send(JSON.stringify({ type: "msg", seq, ts: Date.now(), from: "Anay", id: `a${seq}`, payload: await encrypt(key, { v: 1, from: "Anay", id: `a${seq}`, reply_to: null, to: [name], ...body }, ROOM) }));
+      ws.on("message", async (d) => {
+        if (String(d) === "ping") return void ws.send("pong");
+        const frame = JSON.parse(String(d));
+        if (frame.type !== "send" || room !== ROOM) return;
+        const seq = (seen.seq = (seen.seq ?? 1) + 1);
+        ws.send(JSON.stringify({ type: "msg", seq, ts: Date.now(), from: name, id: frame.id, payload: frame.payload }));
+        const sent = await decrypt(key, frame.payload, ROOM);
+        seen.sent.push(sent);
+        for (const body of replies?.(sent, seq) ?? []) await say((seen.seq += 1), body);
+      });
       ws.send(JSON.stringify({ type: "presence", members: ["Anay", name] }));
       if (room !== ROOM) return;
       const payload = await encrypt(key, { v: 1, from: "Anay", id: "m1", kind: "tell", body: FIRST, reply_to: null }, ROOM);
@@ -82,7 +93,7 @@ function person({ url, used = "Maint" } = {}) {
   return { userHome, home, folder };
 }
 async function withServer(p, r, fn, client = CLAUDE, cwd = p.folder) {
-  const s = await startServer({ home: p.userHome, cwd, client, env: { COFFEEHOUSE_HOME: p.home, COFFEEHOUSE_PROJECT_DIR: cwd, COFFEEHOUSE_RELAY_URL: r.url } });
+  const s = await startServer({ home: p.userHome, cwd, client, env: { COFFEEHOUSE_HOME: p.home, COFFEEHOUSE_PROJECT_DIR: cwd, COFFEEHOUSE_RELAY_URL: r.url, COFFEEHOUSE_REPLY_WAIT_MS: "1500" } });
   try {
     return await fn(s.call);
   } finally {
@@ -242,4 +253,107 @@ test("the link to a share's page works as its code does", () => {
     assert.equal(parsed?.code, code);
     assert.equal(parsed.relayUrl ?? "https://built-in.example", relayUrl);
   }
+});
+
+// --- message_session ---
+
+// Joins as Maint, then gives fn the tools and the visit.
+async function visiting(answer, fn) {
+  const r = await relay({ answer });
+  const p = person({ url: r.url });
+  try {
+    await withServer(p, r, async (call) => {
+      assert.equal((await call("join", { invite: r.share })).isError, false);
+      await fn(call, { r, p, view: new Store(p.home, visits(p.home)[0].folder) });
+    });
+  } finally {
+    r.close();
+  }
+}
+
+test("a message goes to the session as it is, and its answer comes back once", async () => {
+  await visiting((m, seq) => [{ kind: "answer", reply_to: seq, body: "The guard in parse()." }], async (call, { r, p, view }) => {
+    const said = await call("message_session", { message: "Which fix did you pick?" });
+    assert.equal(said.isError, false, said.text);
+    assert.match(said.text, /^Anay's session says:/);
+    assert.match(said.text, /information/i, "framed as a teammate's content");
+    assert.match(said.text, /The guard in parse\(\)\./);
+    const [sent] = r.seen.sent;
+    assert.deepEqual([sent.kind, sent.body, sent.to], ["ask", "Which fix did you pick?", ["Anay"]]);
+    assert.equal(view.unread().length, 0);
+    assert.equal(memberWakeFired(p.home, ROOM, 3, view.messages().at(-1).ts), true, "it doesn't wake the session as well");
+  });
+});
+
+test("with no answer in time, it says the reply will show later", async () => {
+  await visiting(null, async (call, { r }) => {
+    const said = await call("message_session", { message: "Which fix?" });
+    assert.equal(said.text, "Sent. Anay's session hasn't answered yet; its reply will show here when it does.");
+    assert.equal(r.seen.sent.length, 1);
+  });
+});
+
+test("a session that is closed, or passes the question on, is said at once", async () => {
+  await visiting(() => [{ kind: "tell", body: CLOSED_LINE("Anay") }], async (call) => {
+    const said = await call("message_session", { message: "Which fix?" });
+    assert.ok(said.text.includes(CLOSED_LINE("Anay")), said.text);
+    assert.doesNotMatch(said.text, /session says/);
+  });
+  await visiting((m, seq) => [{ kind: "answer", reply_to: seq, passed: true, body: "I've passed it to Anay." }], async (call) => {
+    assert.match((await call("message_session", { message: "Can I have access?" })).text, /passed.*Anay/s);
+  });
+});
+
+test("an answer to someone else isn't taken for this one", async () => {
+  await visiting(() => [{ kind: "answer", reply_to: 99, to: ["Bea"], body: "for Bea" }], async (call) => {
+    assert.match((await call("message_session", { message: "Which fix?" })).text, /hasn't answered yet/);
+  });
+});
+
+test("with no visit it says how to join one, and with two it asks which", async () => {
+  const r = await relay({ answer: (m, seq) => [{ kind: "answer", reply_to: seq, body: "Yes." }] });
+  const p = person({ url: r.url });
+  try {
+    await withServer(p, r, async (call) => {
+      const none = await call("message_session", { message: "hi" });
+      assert.equal(none.isError, true);
+      assert.match(none.text, /join/);
+      await call("join", { invite: r.share });
+      const other = path.join(p.home, "visits", "share-other-ddd");
+      fs.mkdirSync(other, { recursive: true });
+      new Store(p.home, other).saveRoom({ relayUrl: r.url, room: "d".repeat(24), token: "t", key: newKey(), name: "Maint", member: "m2" });
+      saveVisit(p.home, { room: "d".repeat(24), relayUrl: r.url, folder: other, host: "Priya", topic: "the parser", name: "Maint", expiresAt: null, allow: false });
+      const which = await call("message_session", { message: "hi" });
+      assert.match(which.text, /the crash/);
+      assert.match(which.text, /the parser/);
+      assert.equal(r.seen.sent.length, 0);
+      assert.match((await call("message_session", { message: "hi", share: "the crash" })).text, /^Anay's session says:/);
+      assert.match((await call("message_session", { message: "hi", share: "anay" })).text, /^Anay's session says:/, "by whose it is");
+    });
+  } finally {
+    r.close();
+  }
+});
+
+test("a session that messages a visit another one joined gets its replies from then on", async () => {
+  await visiting(null, async (call, { p }) => {
+    assert.deepEqual(claimWaiting(p.home, "s-first", { pid: process.pid }), [ROOM]);
+    dropLinks(p.home, ROOM);
+    linkSession(p.home, "s-first", { room: ROOM, role: "visitor", pid: 1 });
+    await call("message_session", { message: "hi" });
+    claimWaiting(p.home, "s-second", { pid: process.pid });
+    assert.deepEqual(linksFor(p.home, "s-second").map((l) => l.room), [ROOM]);
+    assert.deepEqual(linksFor(p.home, "s-first"), [], "one session shows a reply, the last to write");
+    await call("message_session", { message: "hi again" });
+    assert.deepEqual(claimWaiting(p.home, "s-second", { pid: process.pid }), [], "linked already");
+  });
+});
+
+test("an answer that came too late for one message is shown with the next one's", async () => {
+  let first;
+  const answer = (m, seq) => (first ? [{ kind: "answer", reply_to: first, body: "Late one." }, { kind: "answer", reply_to: seq, body: "Second one." }] : ((first = seq), []));
+  await visiting(answer, async (call) => {
+    assert.match((await call("message_session", { message: "one?" })).text, /hasn't answered yet/);
+    assert.match((await call("message_session", { message: "two?" })).text, /Late one\.[\s\S]*Second one\./);
+  });
 });
