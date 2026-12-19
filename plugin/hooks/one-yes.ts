@@ -731,8 +731,9 @@ export const PEOPLE_REASON = 'Coffeehouse: always allow them? Answer their quest
 export const PEOPLE_AND_MODE_REASON = 'Coffeehouse: always allow them, and turn on auto? Answer questions and send what you ask without asking you.'
 // Letting people have tools run for them is asked on its own, so the question
 // says all the call does, in one line: the box shows nothing else that
-// explains it (server.mjs keeps the mode tool's description to one line).
-export const ACT_REASON = "Coffeehouse: while you're away, let their messages run what this session's own permission settings already allow?"
+// explains it (tools/mode.mjs keeps the mode tool's description to one
+// line). That includes that they become always allowed.
+export const ACT_REASON = "Coffeehouse: always allow them, and while you're away let their messages run what this session's own permission settings already allow?"
 export const ACT_ALONE = 'coffeehouse: not changed. Letting someone have tools run for them is asked on its own: call mode with act_for and nothing else.'
 export const LATER_REASON = "Coffeehouse: let this message go out later, when it's ready, without asking you again?"
 export const PERSON_ONLY = "coffeehouse: not changed. Only your user can ask for this, in a turn they typed. Tell them what you'd change and wait."

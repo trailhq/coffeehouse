@@ -664,8 +664,13 @@ test("letting a person have tools run for them is the person's to do: asked abou
   expect(asked.decision).toBe('ask')
   expect(asked.reason).toBe(ACT_REASON)
   expect(ACT_REASON).toContain("what this session's own permission settings already allow")
-  // The box shows this beside the call: one line, nothing to scroll.
-  for (const reason of [ACT_REASON, PEOPLE_REASON, PEOPLE_AND_MODE_REASON]) expect(reason.includes('\n') || reason.length > 120).toBe(false)
+  // It says all the call does: they also become always allowed, and it is
+  // only while the person is away.
+  expect(ACT_REASON).toContain('always allow them')
+  expect(ACT_REASON).toContain("while you're away")
+  // The box shows this beside the call: one line, nothing to scroll. 140
+  // fits the run-tools question, which has the most to say.
+  for (const reason of [ACT_REASON, PEOPLE_REASON, PEOPLE_AND_MODE_REASON]) expect(reason.includes('\n') || reason.length > 140).toBe(false)
   // With any other change that opens something up, it is refused: the
   // question couldn't say all the call does.
   for (const also of [{ mode: 'auto' }, { answer_for: ['Maya'] }, { answer_here: true }]) {
