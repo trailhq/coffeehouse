@@ -59928,8 +59928,10 @@ var Store = class _Store {
     const recent = messages.filter((m) => m.kind === "ask" && (live || now - m.ts < PENDING_MS));
     const reacted = this.reactionsBySeq();
     const passed = new Set(messages.filter((m) => m.passed).map((m) => m.reply_to));
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from && !m.passed) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
+    const closes = (who) => !live || who === room.name;
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from && !m.passed && closes(m.from)) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r) && closes(r.who));
     const movedPast = (ask) => {
+      if (live) return false;
       const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from && !m.passed);
       if (!heardBack || passed.has(ask.seq)) return false;
       return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));
@@ -65055,6 +65057,10 @@ function noteEnded(home2, room, { host, topic, why }, now = Date.now()) {
     all.ended = [...all.ended.filter((e) => now - e.at < ENDED_MS && e.room !== room), ...told];
   });
 }
+function lastEndedVisit(home2, now = Date.now()) {
+  const over = read(home2).ended.filter((e) => e.role === "visitor" && now - e.at < ENDED_MS);
+  return over.sort((a, b) => b.at - a.at)[0] ?? null;
+}
 function visitsFrom(home2, room, pid) {
   return read(home2).links.some((l) => l.room === room && l.role === "visitor" && l.pid === pid);
 }
@@ -65089,6 +65095,8 @@ function saveVisit(home2, visit2) {
 }
 function pickVisit(home2, share, now = Date.now()) {
   const open2 = visits(home2).filter((v) => !(Number.isFinite(v.expiresAt) && now >= v.expiresAt));
+  const over = open2.length ? null : lastEndedVisit(home2, now);
+  if (over) return { why: `Not sent: ${over.host}'s shared session "${over.topic}" ${over.why === "closed" ? "was closed" : "expired"}. To go on there, your user needs a new code from ${over.host}.` };
   if (!open2.length) return { why: "Not sent: your user isn't in a shared session. They join one with its code or link, from any folder (the join tool)." };
   const same = (a, b) => String(a ?? "").trim().toLowerCase() === String(b).trim().toLowerCase();
   const asked = String(share ?? "").trim();
@@ -65164,6 +65172,11 @@ function linesDue(home2, room, store2, now = Date.now()) {
     return lines2.length ? { ...s, ...found.mark } : s;
   });
   return lines2;
+}
+function lineUnsent(home2, room, store2, { to, body }) {
+  if (body === LIMIT_LINE) return updateShare(home2, room, (s) => ({ ...s, limitToldAt: 0 }));
+  const theirs = new Set(store2.messages().filter((m) => to.includes(m.from)).map((m) => m.seq));
+  updateShare(home2, room, (s) => ({ ...s, told: (s.told ?? []).filter((seq) => !theirs.has(seq)) }));
 }
 function outgoing(store2, body, sentBy) {
   return sentBy === "automatic" && store2.sharedKind() === "live" ? withoutEmails(body, store2.projectDir) : body;
@@ -65345,8 +65358,10 @@ function openHouse(h, counted) {
     // This relay's own install id, sent only once the connection counts.
     install: installFor(room.relayUrl),
     // This connection may be the first to store a message its folder's own
-    // sessions then read, so it decides this as theirs would.
-    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+    // sessions then read, so it decides this as theirs would. Not in a shared
+    // session's, theirs or one they visit: a stranger's words there never
+    // have the person's gh asked anything.
+    askedReview: h.kind ? null : (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
     // A review posted on GitHub gets its line in the room from whichever of
     // the person's servers is connected there (review-announce.mjs).
     onLive: (c) => announceRuns(c)
@@ -65479,7 +65494,10 @@ function answerShares() {
     if (!open2?.conn.open) continue;
     if (share.live === true) {
       for (const line of linesDue(home, share.room, open2.store)) {
-        open2.conn.send({ kind: "tell", ...line, sentBy: "automatic" }).catch((err) => log(`coffeehouse: couldn't say the shared session "${share.topic}" can't answer now: ${err.message}`));
+        open2.conn.send({ kind: "tell", ...line, sentBy: "automatic" }).catch((err) => {
+          lineUnsent(home, share.room, open2.store, line);
+          log(`coffeehouse: couldn't say the shared session "${share.topic}" can't answer now: ${err.message}`);
+        });
       }
       continue;
     }

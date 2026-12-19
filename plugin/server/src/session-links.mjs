@@ -12,8 +12,9 @@
 //     by a session's server (pid, its Claude Code process), or by the
 //     installer (no pid), whose visit goes to the first session the person
 //     starts or types in after that.
-//   ended: [{ sid, room, role, host, topic, why, at }], what a session that
-//     was linked to it is told once it is over.
+//   ended: [{ sid, room, role, host, topic, why, at, told }], what a session
+//     that was linked to it is told once it is over. Kept for a while after
+//     (told), so that a message to it can be answered with why it can't go.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -71,7 +72,7 @@ const put = (all, link) => {
 // so that the rest is asked only where a session shared or joined something.
 export function anyLinks(home) {
   const { links, waiting, ended } = read(home);
-  return links.length + waiting.length + ended.length > 0;
+  return links.length + waiting.length + ended.filter((e) => !e.told).length > 0;
 }
 
 export function linkSession(home, sid, { room, role, pid = null }, now = Date.now()) {
@@ -115,6 +116,11 @@ export function triedOut(home, sid, room, seq, now = Date.now()) {
   const wait = AGAIN_MS[tried.n - 1];
   if (wait !== undefined) return now - tried.at >= wait ? "again" : null;
   return now - tried.at >= AGAIN_MS[0] ? "stuck" : null;
+}
+
+// Whether a question in a share has had every try, whichever session's.
+export function isStuck(home, room, seq, now = Date.now()) {
+  return read(home).links.some((l) => l.role === "host" && l.room === room && triedOut(home, l.sid, room, seq, now) === "stuck");
 }
 
 // Its prompt is here: its rules, told now, or null when none are kept.
@@ -202,13 +208,21 @@ export function noteEnded(home, room, { host, topic, why }, now = Date.now()) {
 
 // What this session was in that is over now, told once.
 export function takeEnded(home, sid) {
-  if (!sid || !read(home).ended.some((e) => e.sid === sid)) return [];
+  const untold = (e) => e.sid === sid && !e.told;
+  if (!sid || !read(home).ended.some(untold)) return [];
   let mine = [];
   update(home, (all) => {
-    mine = all.ended.filter((e) => e.sid === sid);
-    all.ended = all.ended.filter((e) => e.sid !== sid);
+    mine = all.ended.filter(untold);
+    for (const e of mine) e.told = true;
   });
   return mine.map(({ role, host, topic, why }) => ({ role, host, topic, why }));
+}
+
+// The visit that ended last, for a message sent after it; null when none did
+// lately.
+export function lastEndedVisit(home, now = Date.now()) {
+  const over = read(home).ended.filter((e) => e.role === "visitor" && now - e.at < ENDED_MS);
+  return over.sort((a, b) => b.at - a.at)[0] ?? null;
 }
 
 // Whether this process's session is the one a visit's replies go to.

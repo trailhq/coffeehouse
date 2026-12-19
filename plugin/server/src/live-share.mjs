@@ -90,6 +90,13 @@ export function linesDue(home, room, store, now = Date.now()) {
   return lines;
 }
 
+// One of those lines couldn't be sent: due again for whoever it was for.
+export function lineUnsent(home, room, store, { to, body }) {
+  if (body === LIMIT_LINE) return updateShare(home, room, (s) => ({ ...s, limitToldAt: 0 }));
+  const theirs = new Set(store.messages().filter((m) => to.includes(m.from)).map((m) => m.seq));
+  updateShare(home, room, (s) => ({ ...s, told: (s.told ?? []).filter((seq) => !theirs.has(seq)) }));
+}
+
 // What goes out in a live share: an answer nobody read first loses the email
 // addresses its page doesn't show; the person's own words go as they are.
 export function outgoing(store, body, sentBy) {

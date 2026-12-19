@@ -9,6 +9,7 @@ import { cleanLabel } from "../../server/src/invite.mjs";
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../../server/src/pr-state.mjs";
 import { passedOn } from "../../server/src/mode.mjs";
+import { isStuck } from "../../server/src/session-links.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../../server/src/moves.mjs";
 import { WAKE_MARK, isShortWake } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
@@ -132,9 +133,9 @@ function otherHousesForYou() {
       try {
         yours = forYouIn(h.store, cache);
         // In a live share its own session answers; the person is told of
-        // what it passed to them. A visit is told of only where it is shown
+        // what it passed to them, and of what it couldn't answer. A visit is told of only where it is shown
         // (links.mjs).
-        if (h.store.sharedKind() === "live") yours = yours.filter((x) => !isAskMove(x) || passedOn(h.store, x.seq));
+        if (h.store.sharedKind() === "live") yours = yours.filter((x) => !isAskMove(x) || passedOn(h.store, x.seq) || isStuck(homeDir(), h.store.room()?.room, x.seq));
       } catch {
         // One coffeehouse's files are never worth failing the others'.
       }

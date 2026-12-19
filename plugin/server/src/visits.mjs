@@ -9,7 +9,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { dropLinks } from "./session-links.mjs";
+import { dropLinks, lastEndedVisit } from "./session-links.mjs";
 import { Store, withHomeLock } from "./store.mjs";
 
 const FILE = "visits.json";
@@ -40,6 +40,8 @@ export function saveVisit(home, visit) {
 // told. share is what it is about, whose it is, or its room.
 export function pickVisit(home, share, now = Date.now()) {
   const open = visits(home).filter((v) => !(Number.isFinite(v.expiresAt) && now >= v.expiresAt));
+  const over = open.length ? null : lastEndedVisit(home, now);
+  if (over) return { why: `Not sent: ${over.host}'s shared session "${over.topic}" ${over.why === "closed" ? "was closed" : "expired"}. To go on there, your user needs a new code from ${over.host}.` };
   if (!open.length) return { why: "Not sent: your user isn't in a shared session. They join one with its code or link, from any folder (the join tool)." };
   const same = (a, b) => String(a ?? "").trim().toLowerCase() === String(b).trim().toLowerCase();
   const asked = String(share ?? "").trim();

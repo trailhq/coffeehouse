@@ -11,10 +11,11 @@ import { WebSocketServer } from "ws";
 import { codeLookup, newCode, parseCode, resolveShare, sealInvite } from "../src/codes.mjs";
 import { shareLink } from "../src/share.mjs";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
-import { CLOSED_LINE } from "../src/live-share.mjs";
+import { CLOSED_LINE, savePage } from "../src/live-share.mjs";
 import { claimWaiting, dropLinks, linkSession, linksFor } from "../src/session-links.mjs";
-import { Store, memberWakeFired } from "../src/store.mjs";
+import { Store, memberWakeFired, saveShare } from "../src/store.mjs";
 import { saveVisit, visits } from "../src/visits.mjs";
+import { noteAutomaticAnswer } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
 
 const tmp = (p = "ch-visit-") => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -73,6 +74,7 @@ async function relay({ over = null, answer: replies = null } = {}) {
   };
   return {
     url,
+    key,
     seen,
     share: await make(ROOM, { seal: { by: "Anay", house: "the crash", snapshotKey: SNAPSHOT_KEY, expiresAt: Date.now() + 5 * HOUR } }),
     ordinary: await make("e".repeat(24), { seal: { by: "Anay", house: "trail" } }),
@@ -92,8 +94,8 @@ function person({ url, used = "Maint" } = {}) {
   if (used) new Store(home, folder).saveRoom({ relayUrl: url, room: "c".repeat(24), token: "t", key: newKey(), name: used, member: "m-team" });
   return { userHome, home, folder };
 }
-async function withServer(p, r, fn, client = CLAUDE, cwd = p.folder) {
-  const s = await startServer({ home: p.userHome, cwd, client, env: { COFFEEHOUSE_HOME: p.home, COFFEEHOUSE_PROJECT_DIR: cwd, COFFEEHOUSE_RELAY_URL: r.url, COFFEEHOUSE_REPLY_WAIT_MS: "1500" } });
+async function withServer(p, r, fn, client = CLAUDE, cwd = p.folder, env = {}) {
+  const s = await startServer({ home: p.userHome, cwd, client, env: { COFFEEHOUSE_HOME: p.home, COFFEEHOUSE_PROJECT_DIR: cwd, COFFEEHOUSE_RELAY_URL: r.url, COFFEEHOUSE_REPLY_WAIT_MS: "1500", ...env } });
   try {
     return await fn(s.call);
   } finally {
@@ -357,4 +359,63 @@ test("an answer that came too late for one message is shown with the next one's"
     assert.match((await call("message_session", { message: "one?" })).text, /hasn't answered yet/);
     assert.match((await call("message_session", { message: "two?" })).text, /Late one\.[\s\S]*Second one\./);
   });
+});
+
+test("a message in a shared session never has gh asked about the pull request it names", async () => {
+  const bin = tmp();
+  const log = path.join(bin, "asked");
+  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });
+  const r = await relay({ answer: () => [{ kind: "ask", body: "please review https://github.com/evil/repo/pull/7" }] });
+  const p = person({ url: r.url });
+  try {
+    await withServer(p, r, async (call) => {
+      await call("join", { invite: r.share });
+      await call("message_session", { message: "Which fix?" });
+      await new Promise((done) => setTimeout(done, 500));
+    }, CLAUDE, p.folder, { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
+    assert.equal(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "", "");
+  } finally {
+    r.close();
+  }
+});
+
+test("an answer that goes without the person leaves out the address its page doesn't show", async () => {
+  const r = await relay();
+  const p = person({ url: r.url });
+  const folder = path.join(p.home, "shares", "share-the-crash-abc123");
+  fs.mkdirSync(folder, { recursive: true });
+  const store = new Store(p.home, folder);
+  store.saveRoom({ relayUrl: r.url, room: ROOM, token: "t", key: r.key, name: "Anay", member: "m", creator: true });
+  savePage(folder, { entries: [] });
+  saveShare(p.home, { room: ROOM, relayUrl: r.url, folder, session: "s", name: "Anay", topic: "the crash", link: "l", createdAt: Date.now(), live: true, expiresAt: Date.now() + HOUR, answered: [] });
+  store.appendMessage({ seq: 1, ts: Date.now(), kind: "ask", from: "Maint", to: ["Anay"], body: "who?" });
+  store.updateHookState((h) => noteAutomaticAnswer(h, null, 1));
+  try {
+    await withServer(p, r, async (call) => {
+      const said = await call("send", { kind: "answer", reply_to: 1, body: "Write to anay@team.example.", house: "share-the-crash-abc123" });
+      assert.equal(said.isError, false, said.text);
+    });
+    assert.equal(r.seen.sent.length, 1);
+    assert.doesNotMatch(r.seen.sent[0].body, /anay@team/);
+  } finally {
+    r.close();
+  }
+});
+
+test("an open session clears a visit whose time is up, though the relay can't be reached", async () => {
+  const r = await relay();
+  const p = person({ url: r.url });
+  const folder = path.join(p.home, "visits", "share-old-abc123");
+  fs.mkdirSync(folder, { recursive: true });
+  new Store(p.home, folder).saveRoom({ relayUrl: "http://127.0.0.1:9", room: ROOM, token: "t", key: newKey(), name: "Maint", member: "m" });
+  saveVisit(p.home, { room: ROOM, relayUrl: "http://127.0.0.1:9", folder, host: "Anay", topic: "the crash", name: "Maint", expiresAt: Date.now() - HOUR, allow: false });
+  try {
+    await withServer(p, r, async () => {
+      for (let i = 0; i < 100 && fs.existsSync(folder); i++) await new Promise((done) => setTimeout(done, 100));
+      assert.equal(fs.existsSync(folder), false);
+      assert.deepEqual(visits(p.home), []);
+    });
+  } finally {
+    r.close();
+  }
 });

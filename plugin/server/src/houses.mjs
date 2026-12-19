@@ -10,7 +10,7 @@ import { plainClient } from "./agent.mjs";
 import { RelayConnection } from "./relay-client.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, settings, shares } from "./store.mjs";
 import { answerShare } from "./share-answer.mjs";
-import { dropEnded, linesDue } from "./live-share.mjs";
+import { dropEnded, lineUnsent, linesDue } from "./live-share.mjs";
 import { askedReviews, log, home, VERSION, FEATURES, START_OR_JOIN, store, connection, currentPluginVersion, countsOff, installFor, server } from "./context.mjs";
 import { tokenFor } from "./signin.mjs";
 
@@ -68,8 +68,10 @@ function openHouse(h, counted) {
     // This relay's own install id, sent only once the connection counts.
     install: installFor(room.relayUrl),
     // This connection may be the first to store a message its folder's own
-    // sessions then read, so it decides this as theirs would.
-    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+    // sessions then read, so it decides this as theirs would. Not in a shared
+    // session's, theirs or one they visit: a stranger's words there never
+    // have the person's gh asked anything.
+    askedReview: h.kind ? null : (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
     // A review posted on GitHub gets its line in the room from whichever of
     // the person's servers is connected there (review-announce.mjs).
     onLive: (c) => announceRuns(c),
@@ -250,7 +252,10 @@ export function answerShares() {
     if (share.live === true) {
       // A tell that answers nothing: the question stays open.
       for (const line of linesDue(home, share.room, open.store)) {
-        open.conn.send({ kind: "tell", ...line, sentBy: "automatic" }).catch((err) => log(`coffeehouse: couldn't say the shared session "${share.topic}" can't answer now: ${err.message}`));
+        open.conn.send({ kind: "tell", ...line, sentBy: "automatic" }).catch((err) => {
+          lineUnsent(home, share.room, open.store, line);
+          log(`coffeehouse: couldn't say the shared session "${share.topic}" can't answer now: ${err.message}`);
+        });
       }
       continue;
     }

@@ -375,3 +375,49 @@ test("the module knows a linked turn by the words its line carries", async () =>
   const source = fs.readFileSync(path.join(path.dirname(SCRIPT), "links.ts"), "utf8");
   assert.equal(/LINK_SHORT = '([^']+)'/.exec(source)[1], LINK_SHORT);
 });
+
+const answer = (seq, reply_to, from = "Anay") => ({ seq, from, kind: "answer", reply_to, to: ["Maint"], body: "The guard." });
+
+test("a question stays open though later ones of the same visitor were answered", () => {
+  const { store, links } = sharing({ messages: [Q1, { seq: 2, from: "Maint", body: "and?" }, answer(3, 2), { seq: 4, from: "Maint", body: "so?" }, answer(5, 4)] });
+  assert.deepEqual(store.pending().toAnswer, [1]);
+  assert.equal(links().links[0].wake, 1);
+});
+
+test("the line that the session is closed doesn't stand for an answer", () => {
+  const { link } = sharing({ messages: [Q1, { seq: 2, from: "Anay", kind: "tell", to: ["Maint"], body: CLOSED_LINE("Anay") }, { seq: 3, from: "Maint", body: "still there?" }, answer(4, 3)] });
+  assert.equal(link(["answerable", "1", "[]"]).ok, true);
+});
+
+test("one visitor can't answer, or tick off, another's question in the session's place", () => {
+  const { store, links } = sharing({ messages: [Q1, answer(2, 1, "Bea"), { seq: 3, from: "Bea", kind: "react", reply_to: 1, body: "done" }] });
+  assert.deepEqual(store.pending().toAnswer, [1]);
+  assert.equal(links().links[0].wake, 1);
+  store.appendMessage({ ts: Date.now(), ...answer(4, 1) });
+  assert.deepEqual(store.pending().toAnswer, []);
+});
+
+test("a question no turn could answer is in For you", () => {
+  const { home, link, at } = sharing({ messages: [Q1] });
+  for (const ago of [61_000, 11 * 60_000, 61_000]) {
+    assert.equal(link(["wake", "1", ""]).claimed, true);
+    assert.equal(run(at, ["status"]).otherHouses, undefined, "not while there are tries left");
+    age(home, ago);
+  }
+  assert.deepEqual(run(at, ["status"]).otherHouses.map((n) => [n.house, n.forMe]), [[HOUSE, 1]]);
+});
+
+test("a session stopped in the middle of a visitor's turn has its own coffeehouse again when resumed, not when it compacts", () => {
+  const { at, link } = sharing({ messages: [Q1] });
+  const { line } = link(["wake", "1", ""]);
+  run(at, ["prompt"], { session_id: "s-anay", prompt: line });
+  assert.equal(run(at, ["session"], { session_id: "s-anay", source: "compact", cwd: at.dir }), null, "the visitor's turn is still running");
+  assert.equal(run(at, ["tool"], { session_id: "s-anay", tool_name: "Read", cwd: at.dir }), null);
+  assert.match(context(run(at, ["session"], { session_id: "s-anay", source: "resume", cwd: at.dir })), /coffeehouse/);
+});
+
+test("a link opens only the steps a shared session's turn needs", () => {
+  const { home, link } = sharing({ messages: [Q1] });
+  assert.equal(link(["mode", "auto"]).why, "this session isn't in that shared session");
+  assert.equal(fs.existsSync(path.join(home, "settings.json")), false);
+});

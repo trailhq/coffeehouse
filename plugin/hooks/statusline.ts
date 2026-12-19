@@ -1158,7 +1158,10 @@ async function runNode($: EngineInterface, args: string[], init: Parameters<Engi
 // for the hook environment: 2.1.325 throws on that call, and 2.1.309 refuses
 // to load a module that names it at all, which drops the whole headline.
 async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
-  const env = { CLAUDE_PROJECT_DIR: await $.session.cwd() }
+  // A visit waits for the Claude that joined it, by its process
+  // (session-links.mjs), which only the hooks' environment names.
+  const pid = args[0] === 'links' ? await $.process.hookEnv().then(h => h.CLAUDE_PID, () => undefined) : undefined
+  const env = { CLAUDE_PROJECT_DIR: await $.session.cwd(), ...(pid && /^\d+$/.test(pid) ? { CLAUDE_PID: pid } : {}) }
   const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
     env,
     timeoutMs: 5000,

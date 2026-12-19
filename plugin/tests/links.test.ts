@@ -22,7 +22,7 @@ const OUTSIDE = { inRoom: false, dir: '/work/app', offer: null, hasLinks: true }
 type Options = { link?: object; asks?: { seq: number; from: string }[]; status?: object; draft?: string; ticks?: number; sendcheck?: object | 'fail'; answerable?: object; replaced?: object[]; ended?: object[]; told?: boolean; interactive?: boolean }
 
 function engine(on: any, o: Options = {}) {
-  const shown = { toasts: [] as string[], logs: [] as string[], lines: [] as string[], steps: [] as string[][], ran: [] as any[] }
+  const shown = { toasts: [] as string[], logs: [] as string[], lines: [] as string[], steps: [] as string[][], ran: [] as any[], pids: [] as unknown[] }
   const asks = [...(o.asks ?? [{ seq: 1, from: 'Maint' }])]
   const claimed = new Set<number>()
   let told = 0
@@ -49,7 +49,8 @@ function engine(on: any, o: Options = {}) {
     shown.ran.push(e)
     return { result: 'Sent as #9.' }
   })
-  on('process.run', (_: unknown, e: { argv: readonly string[] }) => {
+  on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: '/work/app', CLAUDE_PID: '4242' } }))
+  on('process.run', (_: unknown, e: { argv: readonly string[]; init?: { env?: Record<string, string> } }) => {
     const say = (out: unknown) => ({ value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } })
     const at = e.argv.findIndex(a => a.endsWith('check-inbox.mjs'))
     const args = e.argv.slice(at + 1).filter(a => !a.startsWith('--features'))
@@ -58,6 +59,7 @@ function engine(on: any, o: Options = {}) {
     if (step === 'status') return say(o.status ?? OUTSIDE)
     shown.steps.push([...args])
     if (step === 'links') {
+      shown.pids.push(e.init?.env?.CLAUDE_PID)
       const next = asks.find(a => !claimed.has(a.seq))
       const said = { links: [{ ...(o.link ?? HOST), wake: next?.seq ?? 0, ...(next && { from: next.from }), wakeRulesAt: told }], replaced: o.replaced ?? [], ended }
       ended = []
@@ -298,4 +300,11 @@ test('the session says since when someone has been at it', async ($, on) => {
   await start($)
   const since = Number(shown.steps.find(s => s[0] === 'links')![2])
   expect(since >= from - 1000 && since <= Date.now()).toBe(true)
+})
+
+test('the step that links a session says which Claude process this is', async ($, on) => {
+  const shown = engine(on, { asks: [] })
+  await start($)
+  expect(shown.pids.length > 0).toBe(true)
+  expect(shown.pids.every(pid => pid === '4242')).toBe(true)
 })

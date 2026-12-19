@@ -153,6 +153,10 @@ if (event === "prompt" && isLinkWake(input.prompt)) {
   links.linkPrompt();
   process.exit(0);
 }
+// A session that stopped in the middle of one and is open again isn't in it.
+// One that compacts still is: its own coffeehouse's news would reach a turn
+// that answers a stranger.
+if (event === "session" && input.source !== "compact") endLinkTurn(homeDir(), input.session_id);
 if (inLinkTurn(homeDir(), input.session_id)) {
   if (event === "prompt" || event === "stop") endLinkTurn(homeDir(), input.session_id);
   if (event !== "prompt") process.exit(0);

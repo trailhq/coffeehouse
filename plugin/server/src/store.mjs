@@ -1663,11 +1663,18 @@ export class Store {
     // An answer that only says the question was passed to the person (passed)
     // leaves it open: the person still has to answer it.
     const passed = new Set(messages.filter((m) => m.passed).map((m) => m.reply_to));
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from && !m.passed) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
+    // In a live share only its own person closes a question, whose session
+    // answers: one visitor's answer or ✓ must not silence another.
+    const closes = (who) => !live || who === room.name;
+    const answered = (ask) =>
+      messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from && !m.passed && closes(m.from)) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r) && closes(r.who));
     // Replies often come as a plain message, not as an answer pointing at the
     // ask. So an ask is also closed once someone else has written after it
-    // and its asker has since asked something new that did get answered.
+    // and its asker has since asked something new that did get answered. Not
+    // in a live share, where each question is answered by its number and one
+    // left over is tried again (session-links.mjs, triedOut).
     const movedPast = (ask) => {
+      if (live) return false;
       const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from && !m.passed);
       if (!heardBack || passed.has(ask.seq)) return false;
       return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));

@@ -12,12 +12,12 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { newKey } from "../src/crypto.mjs";
-import { CLOSED_LINE, LIMIT_LINE, dropEnded, linesDue, liveShare, noteAnswered, outgoing, overLimit, savePage, timeLeft, withoutEmails } from "../src/live-share.mjs";
+import { CLOSED_LINE, LIMIT_LINE, dropEnded, linesDue, lineUnsent, liveShare, noteAnswered, outgoing, overLimit, savePage, timeLeft, withoutEmails } from "../src/live-share.mjs";
 import { answerShare, readShareSnapshot, saveShareSnapshot } from "../src/share-answer.mjs";
 import { previewText, shareCallKey } from "../src/share.mjs";
-import { linkSession, linksFor, takeEnded } from "../src/session-links.mjs";
+import { anyLinks, dropLinks, linkSession, linksFor, noteEnded, takeEnded } from "../src/session-links.mjs";
 import { Store, noteShareCall, saveShare, shares } from "../src/store.mjs";
-import { saveVisit, visits } from "../src/visits.mjs";
+import { pickVisit, saveVisit, visits } from "../src/visits.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ch-live-")));
@@ -207,6 +207,14 @@ test("with the session closed, a question gets one line saying so, and stays ope
   assert.equal(linesDue(home, ROOM, store, LATER + 2000).length, 1, "the next question gets its own");
 });
 
+test("a line that couldn't be sent is due again", () => {
+  const { home, store } = shared();
+  asks(store, 1);
+  const [line] = linesDue(home, ROOM, store, LATER);
+  lineUnsent(home, ROOM, store, line);
+  assert.deepEqual(linesDue(home, ROOM, store, LATER + 1000), [line]);
+});
+
 test("several questions at once from one visitor get one line, and each visitor hears", () => {
   const { home, store } = shared();
   asks(store, 1), asks(store, 2), asks(store, 3, "Bea");
@@ -266,4 +274,17 @@ test("history reads a share by its name, from a folder in no coffeehouse", async
   } finally {
     await client.close();
   }
+});
+
+test("a message to a shared session that is over is told so, also after its notice was shown", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-over-"));
+  assert.match(pickVisit(home).why, /isn't in a shared session/);
+  linkSession(home, "s-me", { room: "r-over", role: "visitor" });
+  noteEnded(home, "r-over", { host: "Anay", topic: "the crash", why: "closed" });
+  takeEnded(home, "s-me");
+  assert.deepEqual(takeEnded(home, "s-me"), [], "told once");
+  assert.match(pickVisit(home).why, /Not sent: Anay's shared session "the crash" was closed\./);
+  assert.match(pickVisit(home).why, /new code/);
+  dropLinks(home, "r-over");
+  assert.equal(anyLinks(home), false, "what was told keeps nothing polling");
 });
