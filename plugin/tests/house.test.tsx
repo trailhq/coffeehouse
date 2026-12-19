@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
+import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, followRoom, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
@@ -524,6 +524,85 @@ test('in a terminal, who is here is one line on top, then For you', async ($, on
   expect(at('Rooms')).toBeLessThan(at('Here'))
   expect(t).not.toContain("Here's what's up")
   expect(t.some(x => x.includes('Prats'))).toBe(true)
+  await ui.unmount()
+})
+
+// The room's own items: the review and Anay's ask are in #general, the
+// question in #main (no room: the first room), which a room's For you leaves
+// to Activity.
+const ROOM_MOVES = {
+  ...MOVES,
+  yours: [{ ...MOVES.yours[0]!, room: 'general' }, MOVES.yours[1]!],
+  waiting: [{ ...MOVES.waiting[0]!, room: 'general' }],
+}
+
+test("in a terminal's room, who is here and this room's For you stay on top of its messages, and For you opens Activity", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: ROOM_MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'tab-rooms')
+  await pressKeyed(ui, 'room-general')
+  let t = await texts(ui)
+  const at = (s: string) => t.findIndex(x => x.includes(s))
+  expect(t).toContain(LAUNCH)
+  // Who is here as a line of names, then For you, then the messages.
+  expect(await ui.find({ type: 'Button', key: 'pl-all' })).toBeTruthy()
+  expect(at('Here')).toBeLessThan(at('For you'))
+  expect(at('For you')).toBeLessThan(at(LAUNCH))
+  expect(at('Review PR 37')).toBeGreaterThan(-1)
+  // Only this room's: the question from #main is on Activity, not here.
+  expect(t.some(x => x.includes('For you in #general'))).toBe(true)
+  expect(at('Which relay do we deploy first?')).toBe(-1)
+  // What you wait on is a count here; the list is on Activity.
+  expect(t).not.toContain('Waiting on')
+  expect(t.some(x => x.includes('waiting on'))).toBe(true)
+  await pressKeyed(ui, 'room-yours-open')
+  t = await texts(ui)
+  expect(t).toContain('Waiting on')
+  expect(t).not.toContain(LAUNCH)
+  expect(at('Which relay do we deploy first?')).toBeGreaterThan(-1)
+  await ui.unmount()
+})
+
+test("in a terminal's room with nothing for you there, no For you strip: the messages keep the rows", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'tab-rooms')
+  await pressKeyed(ui, 'room-general')
+  expect(await texts(ui)).toContain(LAUNCH)
+  expect(await ui.find({ type: 'Button', key: 'pl-all' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'room-yours-open' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test("a terminal's room follows new messages only while the person is at the newest", () => {
+  const open = followRoom(null, 'work#general', 10)
+  expect(open.scroll).toBe(true)
+  // Nothing new: nothing moves.
+  expect(followRoom(open.next, 'work#general', 10).scroll).toBe(false)
+  // A new message while at the newest: shown.
+  expect(followRoom(open.next, 'work#general', 11).scroll).toBe(true)
+  // A new message while reading older ones: left where they are.
+  const reading = { ...open.next!, atNewest: false }
+  const kept = followRoom(reading, 'work#general', 12)
+  expect(kept.scroll).toBe(false)
+  expect(kept.next).toEqual({ where: 'work#general', newest: 12, atNewest: false })
+  // Another room, or the same room name in another coffeehouse, is drawn anew.
+  expect(followRoom(reading, 'work#assign', 12).scroll).toBe(true)
+  expect(followRoom(reading, 'site#general', 12).scroll).toBe(true)
+  // A message or person opened on top: no room drawn, so coming back is anew.
+  const away = followRoom(reading, null, 12)
+  expect(away).toEqual({ next: null, scroll: false })
+  expect(followRoom(away.next, 'work#general', 12).scroll).toBe(true)
+})
+
+test("in an app the room keeps its faces row, with no For you on top: only the terminal's room changed", async ($, on) => {
+  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'tab-rooms')
+  await pressKeyed(ui, 'room-general')
+  expect(await texts(ui)).toContain(LAUNCH)
+  expect(await ui.find({ type: 'Button', key: 'pl-all' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'room-yours-open' })).toBeFalsy()
   await ui.unmount()
 })
 

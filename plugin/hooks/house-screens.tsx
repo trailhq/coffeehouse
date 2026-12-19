@@ -42,7 +42,7 @@ import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
 import { contextOf, homeModel, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
-import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
+import { terminalHome, terminalMessage, terminalMoveRow, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
 import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
@@ -567,7 +567,43 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     }
     // A room's timeline: a model, drawn for the surface's look.
     const m = roomModel(c, act)
-    return graphic ? appRoom(el, kit, m, facesRow, aloneBlock) : terminalRoom(el, kit, can, m, facesRow, aloneBlock)
+    if (graphic) return appRoom(el, kit, m, facesRow, aloneBlock)
+    // A terminal's room with Whose move has who is here as Activity's line
+    // of names and For you on top, so neither needs a trip back to
+    // Activity. A room of one keeps the faces row. The app keeps its faces
+    // row: the side panel shows For you a tab away, with pictures.
+    const head = Boolean(moves) && !alone
+    return terminalRoom(el, kit, can, m, head ? peopleLine : facesRow, aloneBlock, head ? yoursOnTop : undefined)
+  }
+
+  // In a terminal's room, what is for you in this room, on top: how many,
+  // the first (two in a tall pane), each on its two lines and no more, and
+  // what you wait on here as a count. The rest of an item (your Claude's
+  // chat, the message it answers, a draft) is on Activity, which the line
+  // opens; drawn here they took every row and left the messages none.
+  // Nothing for you in this room: no strip, so the messages have the rows.
+  const yoursOnTop = () => {
+    const home = homeModel(c, act)
+    // An item with no room is from the coffeehouse's first room (status.mjs).
+    const here = (it: { x: { room?: string } }) => (it.x.room ?? 'main') === room
+    const yours = home.yours.filter(here)
+    const waiting = home.waiting.filter(here)
+    if (!yours.length && !waiting.length) return null
+    const top = yours.slice(0, short ? 1 : 2).map(it => ({ ...it, first: false, quote: null, theirSide: null, chat: null, held: null, reply: null, original: null }))
+    const rest = [yours.length > top.length ? `${yours.length - top.length} more` : '', waiting.length ? `waiting on ${waiting.length}` : ''].filter(Boolean).join(' · ')
+    const row = terminalMoveRow(el, kit, can)
+    return (
+      <Box key="room-yours" flexDirection="column" gap="xs" flexShrink={0}>
+        {press('room-yours-open', `Open Activity, with everything for you`, () => act.tab('activity'), (
+          <Box flexDirection="row" alignItems="center" gap={1} {...edge}>
+            <Text size="footnote" weight="semibold">{`For you in #${room}`}</Text>
+            {yours.length ? <Text size="footnote" weight="semibold" color="claude">{String(yours.length)}</Text> : null}
+            <Text size="footnote" dimColor>{rest ? `· ${rest} ›` : '›'}</Text>
+          </Box>
+        ))}
+        {top.map(row)}
+      </Box>
+    )
   }
 
   // ------------------------------------------------------------ who's here

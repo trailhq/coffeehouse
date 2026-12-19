@@ -33,6 +33,9 @@ const SAME_ACTION: { desktop: RegExp; terminal: string[]; why: string }[] = [
   // as the rows of Who's here do. An Ask beside every name would be noise in
   // a line of names.
   { desktop: /^pc-(.+)-ping$/, terminal: ['pl-$1'], why: "Ask from a face: the terminal's name opens the person, and Ask is on their page" },
+  // A terminal's room has Activity's line of names in place of the faces
+  // row; the end of that line opens Who's here, as the faces do.
+  { desktop: /^to-people$/, terminal: ['pl-all'], why: "Who's here from a room's faces; a terminal's room draws the line of names, whose end opens it" },
 ]
 
 const PANE = {

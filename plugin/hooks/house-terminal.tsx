@@ -17,14 +17,14 @@ import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
 import type { Abilities } from './surface'
 
-// Activity: For you, then who's here (For you first in a short pane, so
-// its first item shows in the rows a hand-over leaves), what you wait on,
-// what went out for you, and what closed. `happening`: who's here, drawn by
-// house-screens.tsx.
-export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, happening: () => RenderNode): RenderNode {
+// An item of For you or Waiting on: its face, who and how long ago, its one
+// line, and its actions as words at the right of its first line, or under
+// it in a narrow pane. Activity draws its lists with it, and a room draws
+// the first of For you on top with it.
+export function terminalMoveRow(el: El, kit: Kit, can: Abilities) {
   const { Box, Text, Button } = el
   const { me, face, toolWords, rowPress, draftBlock, replyBox, moveHead } = kit
-  const { narrow, short } = can
+  const { narrow } = can
 
   // Your Claude's chat for an item: what it is on and what it is doing.
   // The terminal can't open that chat, so it is words, not a press.
@@ -43,7 +43,7 @@ export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, hap
   // An item: its face, who and how long ago, its one line, and its actions
   // as words at the right of its first line, or under it in a narrow pane.
   // The keyboard starts on For you's first item as the pane takes it.
-  const moveRow = (it: MoveItem) => {
+  return (it: MoveItem) => {
     const { k, id, x } = it
     const tools = toolWords(`${id}-tools`, it.tools)
     // A pull request's line is its number alone (Review assign PR 4339):
@@ -119,6 +119,16 @@ export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, hap
       </Box>
     )
   }
+}
+
+// Activity: For you, then who's here (For you first in a short pane, so
+// its first item shows in the rows a hand-over leaves), what you wait on,
+// what went out for you, and what closed. `happening`: who's here, drawn by
+// house-screens.tsx.
+export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, happening: () => RenderNode): RenderNode {
+  const { Box } = el
+  const { short } = can
+  const moveRow = terminalMoveRow(el, kit, can)
 
   const youFirst = short && !(m.alone && !m.yours.length)
   return (
@@ -253,10 +263,12 @@ export function terminalRow(el: El, kit: Kit, can: Abilities) {
 }
 
 // A room: ‹ Rooms and its name (with who's here beside them in a short
-// pane), who's here, then the timeline, which is what scrolls: the header
-// above and the box below stay in sight, so the newest message and the box
-// show at any height. `facesRow` and `aloneBlock`: house-screens.tsx's.
-export function terminalRoom(el: El, kit: Kit, can: Abilities, m: RoomModel, facesRow: () => RenderNode, aloneBlock: () => RenderNode): RenderNode {
+// pane), who's here, what is for you, then the timeline, which is what
+// scrolls: the header, who's here and For you above and the box below stay
+// in sight, so the newest message and the box show at any height.
+// `facesRow`, `aloneBlock` and `onTop` (For you, with Whose move):
+// house-screens.tsx's.
+export function terminalRoom(el: El, kit: Kit, can: Abilities, m: RoomModel, facesRow: () => RenderNode, aloneBlock: () => RenderNode, onTop?: () => RenderNode | null): RenderNode {
   const { Box, Text } = el
   const { press, small, edge } = kit
   const row = terminalRow(el, kit, can)
@@ -275,9 +287,12 @@ export function terminalRoom(el: El, kit: Kit, can: Abilities, m: RoomModel, fac
     </Box>
   ) : null
   return (
-    <Box key="room" flexDirection="column" gap="sm" flexGrow={1} minHeight={0}>
+    // A line between its parts, as Activity has, except in a short pane,
+    // where every row goes to the messages.
+    <Box key="room" flexDirection="column" gap={can.short ? 'sm' : 'md'} flexGrow={1} minHeight={0}>
       {roomHead}
       {roomHead && can.short ? null : facesRow()}
+      {onTop ? onTop() : null}
       {kit.reconnecting(m.reconnecting)}
       <Box key="timeline" flexDirection="column" flexGrow={1} gap="sm" minHeight={0} overflowY="scroll">
         {rows.length ? rows : m.alone && !m.onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', m.empty)}</Box>}

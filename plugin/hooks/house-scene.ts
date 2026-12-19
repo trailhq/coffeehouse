@@ -351,6 +351,23 @@ export function timelineOf(heard: readonly Heard[]): Heard[] {
   return heard.filter(h => h.replyTo === undefined || !seqs.has(h.replyTo))
 }
 
+// What a terminal's room keeps to hold its newest message in view
+// (house.tsx): which room is drawn (its coffeehouse and name), the newest
+// message there, and whether the person was at the newest when they last
+// scrolled.
+export type RoomFollow = { where: string; newest: number; atNewest: boolean }
+
+// Whether to bring the newest message into view. A room drawn anew (opened,
+// another room or coffeehouse, back from a message or a person) always is;
+// a new message only when the person was already at the newest, so reading
+// older ones isn't interrupted. `where` is null while no room is drawn.
+export function followRoom(prev: RoomFollow | null, where: string | null, newest: number): { next: RoomFollow | null; scroll: boolean } {
+  if (where === null) return { next: null, scroll: false }
+  if (!prev || prev.where !== where) return { next: { where, newest, atNewest: true }, scroll: true }
+  if (newest > prev.newest) return { next: { ...prev, newest }, scroll: prev.atNewest }
+  return { next: prev, scroll: false }
+}
+
 // ---------------------------------------------------------------- prompts
 
 // New agent: Claude makes it, from what the person says it does. The pane
