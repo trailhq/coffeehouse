@@ -147,7 +147,8 @@ const invite = link.split("#")[1];
 assert.ok(done.includes(`npx -y @trailhq/coffeehouse@latest join ${invite}`), "the person is given the join command too");
 const code = invite.split("/").at(-1);
 assert.match(code, /^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/, "a short code");
-assert.equal(invite, `${new URL(relay).origin}/${code}`);
+// An https relay is written without its scheme (relayPrefix in invite.mjs).
+assert.equal(invite, `${new URL(relay).origin.replace(/^https:\/\//, "")}/${code}`);
 const got = await fetch(new URL(`/codes/${await codeLookup(code)}`, relay));
 assert.equal(got.status, 200);
 const seat = await openInvite(code, (await got.json()).sealed);
