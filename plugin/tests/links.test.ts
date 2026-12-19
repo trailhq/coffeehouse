@@ -263,3 +263,39 @@ test('a session this one shared, or a visit from before, puts nothing there', as
   await start($)
   expect(await band($)).not.toContain('Connected to')
 })
+
+test("a visitor's turn that was queued when the person typed is still held", async ($, on) => {
+  const shown = engine(on)
+  await start($)
+  expect(shown.lines).toEqual([LINE])
+  // They send something before that turn starts, which takes its place.
+  await $.prompt.submit({ text: 'run the tests', origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'run the tests', turnId: 't1' })
+  expect((await $.tool.call({ tool: 'Bash', command: 'npm test' } as any)).deny).toBe(undefined)
+  await $.turn.complete({ turnId: 't1', answer: 'ok' } as any)
+  await $.turn.start({ text: LINE, turnId: 't2' })
+  expect((await $.tool.call({ tool: 'Bash', command: 'rm -rf build' } as any)).deny).toContain('only')
+  expect((await $.tool.call({ tool: SEND, ...ANSWER } as any)).deny).toBe(undefined)
+})
+
+test('a shared session\'s turn nothing here started runs no tool', async ($, on) => {
+  const shown = engine(on, { asks: [] })
+  await start($)
+  await $.turn.start({ text: LINE, turnId: 't1' })
+  for (const call of [{ tool: 'Bash', command: 'ls' }, { tool: SEND, ...ANSWER }, { tool: INBOX, house: HOUSE }]) expect((await $.tool.call(call as any)).deny).not.toBe(undefined)
+  expect(shown.ran).toEqual([])
+})
+
+test('a question that could not be answered is told to the person, once', async ($, on) => {
+  const shown = engine(on, { asks: [], link: { ...HOST, stuck: { seq: 4, from: 'Maint' } }, ticks: 2 })
+  await start($)
+  expect(shown.toasts).toEqual(['Maint\'s question in your shared session "the crash" has no answer yet. Open it with /house to answer it yourself.'])
+})
+
+test('the session says since when someone has been at it', async ($, on) => {
+  const from = Date.now()
+  const shown = engine(on, { asks: [] })
+  await start($)
+  const since = Number(shown.steps.find(s => s[0] === 'links')![2])
+  expect(since >= from - 1000 && since <= Date.now()).toBe(true)
+})

@@ -58,7 +58,10 @@ const MAX_FOLDERS = 400;
 const HEAD_BYTES = 64 * 1024;
 
 export function roomsHere({ home, here, env = process.env, userHome = os.homedir() }) {
-  const joined = joinedRooms(home, userHome);
+  // A shared session's room is in a folder of Coffeehouse's own, and the pane
+  // lists it apart.
+  const own = ["shares", "visits"].map((d) => path.join(home, d) + path.sep);
+  const joined = joinedRooms(home, userHome).filter((r) => !own.some((d) => r.path.startsWith(d)));
   const inRoom = new Set(joined.map((r) => r.key));
   const hereRoom = isSpareFolder(here) ? null : publishedNear(here, userHome);
   const open = new Map();

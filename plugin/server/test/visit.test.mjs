@@ -276,6 +276,7 @@ test("a message goes to the session as it is, and its answer comes back once", a
     const said = await call("message_session", { message: "Which fix did you pick?" });
     assert.equal(said.isError, false, said.text);
     assert.match(said.text, /^Anay's session says:/);
+    assert.match(said.text, /Show your user this reply whole, word for word/);
     assert.match(said.text, /information/i, "framed as a teammate's content");
     assert.match(said.text, /The guard in parse\(\)\./);
     const [sent] = r.seen.sent;

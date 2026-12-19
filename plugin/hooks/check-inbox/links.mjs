@@ -7,8 +7,8 @@ import { CLOSED_LINE, liveShare, endedWhy, forVisitor, isAutomaticLine, overLimi
 import { nobodyThere } from "../../server/src/attended.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
 import { looksSecret, modeOf, passedOn } from "../../server/src/mode.mjs";
-import { claimWaiting, linkTurnToldAt, linksFor, noteLinkTurn, replacedBy, startLinkTurn, takeEnded, touchLinks } from "../../server/src/session-links.mjs";
-import { claimMemberWake, homeDir, isPlainName, memberWakeFired, settings, shares, wakeClaimRoom, yourHouses } from "../../server/src/store.mjs";
+import { claimWaiting, linkTurnToldAt, linksFor, moveVisits, noteLinkTurn, replacedBy, startLinkTurn, takeEnded, touchLinks, triedOut } from "../../server/src/session-links.mjs";
+import { claimMemberWake, homeDir, isPlainName, memberWakeFired, releaseMemberWake, settings, shares, wakeClaimRoom, yourHouses } from "../../server/src/store.mjs";
 import { allowVisit, pickVisit, visits } from "../../server/src/visits.mjs";
 import { LINK_NO_RULES, linkLine, linkRules } from "../../server/src/wake.mjs";
 import { args, claudePid, emit, input } from "./setup.mjs";
@@ -49,21 +49,33 @@ function hostOpen(store, host) {
   return store.messages().findLast((m) => m.from === host && !m.status)?.body !== CLOSED_LINE(host);
 }
 
+// The questions waiting for this session's answer, oldest first.
+function waitingFor({ store }) {
+  const open = new Set(store.pending().toAnswer);
+  return store.messages().filter((m) => open.has(m.seq) && !passedOn(store, m.seq));
+}
+
 // The message this session should have a turn for, or null.
-function toWake(home, l) {
+function toWake(home, l, sid) {
   const { store, record } = l;
   if (endedWhy(record, { open: store.state().connected === true })) return null;
-  const fresh = (m) => m && !memberWakeFired(home, wakeClaimRoom(store), m.seq, m.ts);
+  const fired = (m) => memberWakeFired(home, wakeClaimRoom(store), m.seq, m.ts);
+  const fresh = (m) => m && !fired(m);
   if (l.role === "host") {
     // Each question gets its turn, the one that waited longest first: a
     // later one's never takes an earlier one's place.
     if (overLimit(record)) return null;
-    const open = new Set(store.pending().toAnswer);
-    return store.messages().find((m) => open.has(m.seq) && !passedOn(store, m.seq) && fresh(m)) ?? null;
+    return waitingFor(l).find((m) => !fired(m) || triedOut(home, sid, l.room, m.seq) === "again") ?? null;
   }
   const forMe = forVisitor(store, l.host);
   const newest = store.unread().findLast((m) => forMe(m) && !isAutomaticLine(m.body, l.host));
   return fresh(newest) ? newest : null;
+}
+
+// The question no turn here could answer, which is the person's now.
+function stuckOn(home, l, sid) {
+  const m = l.role === "host" && waitingFor(l).find((x) => triedOut(home, sid, l.room, x.seq) === "stuck");
+  return m ? { seq: m.seq, from: nameOf(m) } : null;
 }
 
 const nameOf = (m) => (isPlainName(m.from) ? m.from : "a visitor");
@@ -72,15 +84,18 @@ function onLinks() {
   const home = homeDir();
   const sid = args[1];
   const pid = claudePid ? Number(claudePid) : null;
-  touchLinks(home, sid, { pid });
-  const isNew = new Set(claimWaiting(home, sid, { pid }));
   const quiet = nobodyThere(home, sid);
+  moveVisits(home, sid, pid);
+  touchLinks(home, sid, { pid });
+  // `links SESSION SINCE`: since when the person has been at this session.
+  const isNew = new Set(quiet ? [] : claimWaiting(home, sid, { pid, since: Number(args[2]) || 0 }));
   const links = linksFor(home, sid)
     .map((link) => linked(home, link))
     .filter(Boolean)
     .map((l) => {
-      const m = quiet ? null : toWake(home, l);
-      return { room: l.room, house: l.house, role: l.role, host: l.host, topic: l.topic, expiresAt: l.expiresAt, ...(isNew.has(l.room) && { isNew: true }), wake: m?.seq ?? 0, ...(m && { from: nameOf(m) }), wakeRulesAt: linkTurnToldAt(home, sid, l.room) };
+      const m = quiet ? null : toWake(home, l, sid);
+      const stuck = stuckOn(home, l, sid);
+      return { room: l.room, house: l.house, role: l.role, host: l.host, topic: l.topic, expiresAt: l.expiresAt, ...(isNew.has(l.room) && { isNew: true }), wake: m?.seq ?? 0, ...(m && { from: nameOf(m) }), ...(stuck && { stuck }), wakeRulesAt: linkTurnToldAt(home, sid, l.room) };
     });
   const replaced = replacedBy(home, sid, pid).flatMap(({ room }) => shares(home).filter((s) => s.room === room && s.live === true).map((s) => ({ room, topic: s.topic })));
   emit({ links, replaced, ended: takeEnded(home, sid) });
@@ -111,11 +126,12 @@ export const events = { links: onLinks, "visit-check": onVisitCheck, "visit-allo
 // turn's line and its rules.
 export function claimLinkWake(l, sid, seq) {
   const home = homeDir();
-  const m = nobodyThere(home, sid) ? null : toWake(home, l);
+  const m = nobodyThere(home, sid) ? null : toWake(home, l, sid);
+  if (m?.seq === seq && triedOut(home, sid, l.room, seq) === "again") releaseMemberWake(home, wakeClaimRoom(l.store), seq);
   if (!m || m.seq !== seq || !claimMemberWake(home, wakeClaimRoom(l.store), seq, Date.now(), m.ts)) return emit({ claimed: false });
   const about = { role: l.role, topic: l.topic, house: l.house, host: l.host, seq, from: nameOf(m) };
   const rules = linkRules(about);
-  noteLinkTurn(home, sid, l.room, rules);
+  noteLinkTurn(home, sid, l.room, rules, l.role === "host" ? seq : null);
   emit({ claimed: true, line: linkLine(about), rules });
 }
 

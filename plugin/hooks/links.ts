@@ -6,7 +6,7 @@ import { coffeehouseTool } from './tool-names'
 // starts the turn and holds it to what is decided here. Nothing in this file
 // touches the engine.
 
-export type Link = { room: string; house: string; role: 'host' | 'visitor'; host: string; topic: string; expiresAt: number | null; isNew?: boolean; wake: number; from?: string; wakeRulesAt: number }
+export type Link = { room: string; house: string; role: 'host' | 'visitor'; host: string; topic: string; expiresAt: number | null; isNew?: boolean; wake: number; from?: string; stuck?: { seq: number; from: string }; wakeRulesAt: number }
 type Ended = { role: 'host' | 'visitor'; host: string; topic: string; why: 'expired' | 'closed' }
 export type Links = { links: Link[]; replaced: { room: string; topic: string }[]; ended: Ended[] }
 
@@ -15,9 +15,17 @@ export type Links = { links: Link[]; replaced: { room: string; topic: string }[]
 export type LinkTurn = { room: string; house: string; role: 'host' | 'visitor'; flag: string; at: number }
 export const linkFlag = (sid: string, room: string) => `--link=${sid}/${room}`
 
+// In the line of every turn started for a link, the same words as in
+// server/src/wake.mjs.
+export const LINK_SHORT = 'Coffeehouse started this turn for a shared session'
+
 // A turn submitted and never started stops holding the others back.
 const PENDING_MS = 60_000
 export const isPending = (turn: LinkTurn | null | undefined, now = Date.now()): boolean => Boolean(turn) && now - turn!.at < PENDING_MS
+
+// For a turn with a link's line that nothing here is known to have started: a
+// room no call can name, so that every one is refused.
+export const NO_LINK: LinkTurn = { room: '', house: '', role: 'visitor', flag: '', at: 0 }
 
 // What the person is told, each once. `said` is what was told already.
 export function linkToasts(now: Links, said: Set<string>): string[] {
@@ -28,6 +36,7 @@ export function linkToasts(now: Links, said: Set<string>): string[] {
     out.push(text)
   }
   for (const l of now.links) if (l.role === 'host' && l.wake) once(`ask ${l.room} ${l.wake}`, `Someone asked your shared session "${l.topic}"`)
+  for (const l of now.links) if (l.stuck) once(`stuck ${l.room} ${l.stuck.seq}`, `${l.stuck.from}'s question in your shared session "${l.topic}" has no answer yet. Open it with /house to answer it yourself.`)
   for (const r of now.replaced) once(`replaced ${r.room}`, `This session replaced the one you shared ("${r.topic}"). Resume that one to keep answering.`)
   // The hook script tells each end once itself.
   for (const e of now.ended) out.push(`${e.role === 'host' ? 'Your' : `${e.host}'s`} shared session "${e.topic}" ${e.why === 'closed' ? 'was closed' : 'expired'}.`)

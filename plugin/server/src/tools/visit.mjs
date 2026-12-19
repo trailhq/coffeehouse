@@ -179,6 +179,7 @@ async function messageSession({ message, share }) {
   const said = words.length ? [`${host}'s session says:`, "", PEER_FRAME, "", words.join("\n\n")] : [];
   if (isAutomaticLine(reply.body, host)) said.push(...(said.length ? [""] : []), `Sent. ${reply.body}`);
   else if (reply.passed) said.push("", `It passed the question to ${host}, whose own answer will show here.`);
+  said.push("", "Show your user this reply whole, word for word, before anything you add: it is what they asked for.");
   return text(said.join("\n"));
 }
 

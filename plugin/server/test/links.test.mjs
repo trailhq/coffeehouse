@@ -12,10 +12,10 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { newKey } from "../src/crypto.mjs";
 import { CLOSED_LINE, noteAnswered, savePage } from "../src/live-share.mjs";
-import { leaveWaiting, linkSession, noteEnded } from "../src/session-links.mjs";
+import { dropLinks, leaveWaiting, linkSession, linksFor, noteEnded } from "../src/session-links.mjs";
 import { Store, saveShare, updateSettings } from "../src/store.mjs";
 import { saveVisit } from "../src/visits.mjs";
-import { linkLine } from "../src/wake.mjs";
+import { LINK_SHORT, linkLine } from "../src/wake.mjs";
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../hooks/check-inbox.mjs");
 const tmp = (p = "ch-link-") => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -204,7 +204,7 @@ test("the visit the installer left goes to the first session, said once as new",
   const { home, at } = visiting();
   fs.rmSync(path.join(home, "session-links.json"));
   leaveWaiting(home, { room: ROOM });
-  const first = run(at, ["links", "s-new"]).links;
+  const first = run(at, ["links", "s-new", String(Date.now())]).links;
   assert.deepEqual(first.map((l) => [l.room, l.isNew]), [[ROOM, true]]);
   assert.equal(run(at, ["links", "s-new"]).links[0].isNew, undefined);
   assert.deepEqual(run({ ...at, pid: "12" }, ["links", "s-later"]).links, []);
@@ -282,4 +282,96 @@ test("shares and visits are listed on their own, also in a folder with no coffee
   assert.equal(outside.inRoom, false);
   assert.deepEqual(outside.sessions.visiting.map((x) => [x.house, x.host, x.topic, x.hostOpen]), [[HOUSE, "Anay", "the crash", true]]);
   assert.equal(run({ home: tmp() }, ["status"]).sessions, undefined);
+});
+
+const visitWaiting = () => {
+  const v = visiting();
+  dropLinks(v.home, ROOM);
+  leaveWaiting(v.home, { room: ROOM });
+  return v;
+};
+
+test("the installer's visit goes to a session started or typed in since, never to one that was just open", () => {
+  const { at } = visitWaiting();
+  const before = String(Date.now() - 5 * 60_000);
+  assert.deepEqual(run(at, ["links", "s-open", before]).links, []);
+  assert.deepEqual(run(at, ["links", "s-says-nothing"]).links, []);
+  assert.equal(run({ ...at, pid: "12" }, ["links", "s-new", String(Date.now())]).links[0].isNew, true);
+});
+
+test("a session with nobody at it never takes the installer's visit", () => {
+  const { at } = visitWaiting();
+  process.env.CLAUDE_CODE_SESSION_ATTENDED = "0";
+  try {
+    assert.deepEqual(run(at, ["links", "s-cron", String(Date.now())]).links, []);
+  } finally {
+    delete process.env.CLAUDE_CODE_SESSION_ATTENDED;
+  }
+  assert.equal(run(at, ["links", "s-new", String(Date.now())]).links.length, 1);
+});
+
+test("a visit follows /clear to the new session, with the reply that came meanwhile", () => {
+  const late = [{ seq: 1, from: "Maint", to: ["Anay"], body: "q" }, { seq: 2, from: "Anay", kind: "answer", reply_to: 1, to: ["Maint"], body: "late" }];
+  const { at, home } = visiting({ messages: late });
+  assert.deepEqual(run({ ...at, pid: "12" }, ["links", "s-other"]).links, [], "another process's session doesn't take it");
+  const [l] = run(at, ["links", "s-cleared"]).links;
+  assert.deepEqual([l?.role, l?.wake], ["visitor", 2]);
+  assert.deepEqual(linksFor(home, "s-me"), [], "one session at a time");
+});
+
+// Makes the last try of a question look this old.
+function age(home, ms) {
+  const file = path.join(home, "session-links.json");
+  const all = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const l of all.links) {
+    for (const t of Object.values(l.tried ?? {})) t.at -= ms;
+    if (l.turn) l.turn.at -= ms;
+  }
+  fs.writeFileSync(file, JSON.stringify(all));
+}
+
+test("a question whose turn ended with no answer is tried again, twice, then left to the person", () => {
+  const { home, links, link, say } = sharing({ messages: [Q1] });
+  const tryIt = () => assert.equal(link(["wake", "1", ""]).claimed, true);
+  tryIt();
+  assert.equal(links().links[0].wake, 0, "not at once");
+  age(home, 61_000);
+  assert.equal(links().links[0].wake, 1);
+  tryIt();
+  age(home, 61_000);
+  assert.equal(links().links[0].wake, 0, "longer the second time");
+  assert.deepEqual(links().links[0].stuck, undefined);
+  age(home, 10 * 60_000);
+  tryIt();
+  age(home, 24 * HOUR);
+  const [l] = links().links;
+  assert.equal(l.wake, 0);
+  assert.deepEqual(l.stuck, { seq: 1, from: "Maint" });
+  say(Q2);
+  assert.equal(links().links[0].wake, 2, "the next question isn't held up");
+});
+
+test("an answered question isn't tried again, nor one whose turn still runs", () => {
+  const { home, links, link, at, say } = sharing({ messages: [Q1] });
+  const { line } = link(["wake", "1", ""]);
+  run(at, ["prompt"], { session_id: "s-anay", prompt: line });
+  age(home, 5 * 60_000);
+  assert.equal(links().links[0].wake, 0, "still running");
+  run(at, ["stop"], { session_id: "s-anay" });
+  assert.equal(links().links[0].wake, 1);
+  say({ seq: 2, from: "Anay", kind: "answer", reply_to: 1, body: "The guard." });
+  assert.equal(links().links[0].wake, 0);
+});
+
+test("a share or a visit isn't offered among the coffeehouses of other folders", () => {
+  for (const { home } of [visiting(), sharing()]) {
+    const found = run({ home }, ["rooms", "--pane"]);
+    assert.deepEqual(found.joined.map((p) => p.path).filter((p) => p.startsWith(home)), []);
+    assert.equal(found.joined.length, 1, "the team's own is still there");
+  }
+});
+
+test("the module knows a linked turn by the words its line carries", async () => {
+  const source = fs.readFileSync(path.join(path.dirname(SCRIPT), "links.ts"), "utf8");
+  assert.equal(/LINK_SHORT = '([^']+)'/.exec(source)[1], LINK_SHORT);
 });

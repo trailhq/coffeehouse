@@ -4,12 +4,14 @@
 //
 // <home>/session-links.json:
 //   links: [{ sid, room, role, pid, seenAt, turn }]. turn is the last turn
-//     started for it: { rules, at, toldAt, running }. sid is the Claude Code
+//     started for it: { rules, at, toldAt, running }, and tried the
+//     questions turns were started for: { seq: { n, at } }. sid is the Claude Code
 //     session's id, which a resumed session keeps; seenAt is when its module
 //     last asked, so "is that session open" is a question of time.
 //   waiting: [{ room, pid, at }], visits joined where no session id is known:
 //     by a session's server (pid, its Claude Code process), or by the
-//     installer (no pid), whose visit goes to the first session seen next.
+//     installer (no pid), whose visit goes to the first session the person
+//     starts or types in after that.
 //   ended: [{ sid, room, role, host, topic, why, at }], what a session that
 //     was linked to it is told once it is over.
 
@@ -89,10 +91,30 @@ export function linksFor(home, sid) {
 const TURN_MS = 10 * 60_000;
 
 // A turn is about to start in this session for this room, with these rules.
-export function noteLinkTurn(home, sid, room, rules, now = Date.now()) {
+export function noteLinkTurn(home, sid, room, rules, seq = null, now = Date.now()) {
   update(home, (all) => {
-    for (const l of all.links) if (l.sid === sid && l.room === room) l.turn = { rules, at: now, toldAt: 0, running: false };
+    for (const l of all.links) {
+      if (l.sid !== sid || l.room !== room) continue;
+      l.turn = { rules, at: now, toldAt: 0, running: false };
+      if (seq !== null) l.tried = { ...l.tried, [seq]: { n: (l.tried?.[seq]?.n ?? 0) + 1, at: now } };
+    }
   });
+}
+
+// How long after a turn was started for a question still open another is: a
+// turn can fail, be stopped or be refused its answer. Past the last, the
+// question is the person's.
+const AGAIN_MS = [60_000, 10 * 60_000];
+
+// Whether a question whose turn came to nothing gets another now ("again"),
+// has had them all ("stuck"), or neither (null).
+export function triedOut(home, sid, room, seq, now = Date.now()) {
+  const l = read(home).links.find((x) => x.sid === sid && x.room === room);
+  const tried = l?.tried?.[seq];
+  if (!tried || (l.turn?.running === true && now - l.turn.at < TURN_MS)) return null;
+  const wait = AGAIN_MS[tried.n - 1];
+  if (wait !== undefined) return now - tried.at >= wait ? "again" : null;
+  return now - tried.at >= AGAIN_MS[0] ? "stuck" : null;
 }
 
 // Its prompt is here: its rules, told now, or null when none are kept.
@@ -148,6 +170,18 @@ export function replacedBy(home, sid, pid, now = Date.now()) {
   return links.filter((l) => l.role === "host" && l.pid === pid && l.sid !== sid && now - l.seenAt < REPLACED_MS).map(({ room }) => ({ room }));
 }
 
+// The visits of a session this one took the place of (/clear), moved here:
+// what comes back is for the person, whichever conversation asked.
+export function moveVisits(home, sid, pid, now = Date.now()) {
+  const left = (l) => l.role === "visitor" && l.pid === pid && l.sid !== sid && now - l.seenAt < REPLACED_MS;
+  if (!sid || !pid || !read(home).links.some(left)) return;
+  update(home, (all) => {
+    const rooms = all.links.filter(left).map((l) => l.room);
+    all.links = all.links.filter((l) => !left(l));
+    for (const room of rooms) put(all, { sid, room, role: "visitor", pid, seenAt: now });
+  });
+}
+
 export function dropLinks(home, room) {
   const has = ({ links, waiting }) => [...links, ...waiting].some((e) => e.room === room);
   if (!has(read(home))) return;
@@ -190,9 +224,10 @@ export function leaveWaiting(home, { room, pid = null }, now = Date.now()) {
 
 // The visits waiting for this session, linked to it from here on. Each goes
 // to one session, once, and a visit's replies go to one session: the last
-// that joined it or wrote there.
-export function claimWaiting(home, sid, { pid = null } = {}, now = Date.now()) {
-  const mine = (w) => now - w.at < WAIT_MS && (w.pid === null || w.pid === undefined || w.pid === pid);
+// that joined it or wrote there. since: when the person started this session
+// or last typed in it; the installer's visit isn't for one open before it.
+export function claimWaiting(home, sid, { pid = null, since = Infinity } = {}, now = Date.now()) {
+  const mine = (w) => now - w.at < WAIT_MS && (w.pid === null || w.pid === undefined ? since >= w.at : w.pid === pid);
   if (!sid || !read(home).waiting.some(mine)) return [];
   let claimed = [];
   update(home, (all) => {

@@ -57,13 +57,24 @@ async function typed($: any, text = 'ask them which fix they picked') {
   await $.turn.start({ text, turnId: 't1' })
 }
 
-test('in auto a message to a shared session goes with no question', async ($, on) => {
-  const shown = engine(on, { check: { mode: 'auto' } })
-  await typed($)
-  expect((await $.tool.call(CALL as any)).deny).toBe(undefined)
-  expect(shown.sent).toEqual(['Which fix did you pick?'])
-  expect([shown.asked.length, shown.held]).toEqual([0, 0])
-})
+for (const words of ["Ask Anay's session which fix it picked", 'ask Anay which fix they picked', "tell anay’s claude we'd take the guard", 'ask the shared session which fix it picked']) {
+  test(`in auto a message they asked to send there goes with no question: ${words}`, async ($, on) => {
+    const shown = engine(on, { check: { mode: 'auto' } })
+    await typed($, words)
+    expect((await $.tool.call(CALL as any)).deny).toBe(undefined)
+    expect(shown.sent).toEqual(['Which fix did you pick?'])
+    expect([shown.asked.length, shown.held]).toEqual([0, 0])
+  })
+}
+
+for (const words of ['why does our parser crash?', "don't send Anay's session anything yet", "what did Anay's session say about the guard?"]) {
+  test(`in auto a message they did not ask for is shown to them first: ${words}`, async ($, on) => {
+    const shown = engine(on, { check: { mode: 'auto' }, pick: DONT })
+    await typed($, words)
+    expect((await $.tool.call({ ...CALL, message: 'Our parser in acme/billing crashes too' } as any)).deny).not.toBe(undefined)
+    expect([shown.asked.length, shown.sent.length]).toEqual([1, 0])
+  })
+}
 
 test('a visit they always allow goes with no question, in manual too', async ($, on) => {
   const shown = engine(on, { check: { mode: 'manual', allow: true } })
@@ -127,7 +138,7 @@ test('when the check fails, Claude Code asks', async ($, on) => {
 
 test('a yes for one message is no yes for another', async ($, on) => {
   const shown = engine(on, { check: { mode: 'auto' } })
-  await typed($)
+  await typed($, 'ask Anay which fix it picked')
   await $.tool.call(CALL as any)
   const verdict = await $.tool.check({ tool: TOOL, input: { message: 'something else' }, tool_use_id: 'tu2' } as any)
   expect(verdict.decision).toBe('ask')

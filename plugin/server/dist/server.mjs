@@ -65036,6 +65036,7 @@ function linkSession(home2, sid, { room, role, pid = null }, now = Date.now()) {
   update(home2, (all) => put(all, { sid, room, role, pid, seenAt: now }));
 }
 var TURN_MS = 10 * 6e4;
+var AGAIN_MS = [6e4, 10 * 6e4];
 function sessionOpen(home2, room, now = Date.now()) {
   return read(home2).links.some((l) => l.room === room && l.role === "host" && now - l.seenAt < OPEN_MS);
 }
@@ -67819,6 +67820,7 @@ async function messageSession({ message, share }) {
   const said = words.length ? [`${host}'s session says:`, "", PEER_FRAME, "", words.join("\n\n")] : [];
   if (isAutomaticLine(reply.body, host)) said.push(...said.length ? [""] : [], `Sent. ${reply.body}`);
   else if (reply.passed) said.push("", `It passed the question to ${host}, whose own answer will show here.`);
+  said.push("", "Show your user this reply whole, word for word, before anything you add: it is what they asked for.");
   return text(said.join("\n"));
 }
 function registerVisit(tool2) {

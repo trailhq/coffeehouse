@@ -4,7 +4,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, NOBODY_TYPED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson, askedToPost } from './one-yes'
+import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, NOBODY_TYPED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson, askedOrSeen, askedToPost } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -12,7 +12,7 @@ import { noteWindow } from './pane-rows'
 import { handedOverIn } from './room-scene'
 import { hasDesktop } from './surface'
 import type { LinkTurn, Links, VisitCheck } from './links'
-import { ALWAYS_SHARE, MESSAGE_TOOL, firstMessage, isPending, linkFlag, linkRefusal, linkToasts, messageInput, notAnswerable } from './links'
+import { ALWAYS_SHARE, LINK_SHORT, MESSAGE_TOOL, NO_LINK, firstMessage, isPending, linkFlag, linkRefusal, linkToasts, messageInput, notAnswerable } from './links'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -295,7 +295,7 @@ function roomKey(s: Status): string {
 // is at this session: one in a terminal, or one an app draws on (the desktop
 // app runs a session without a terminal, so isInteractive alone misses it),
 // and not a -p run or a script.
-export type Session = { busy: boolean; typing: boolean; interactive: boolean; terminal?: boolean; usedAt?: number; hasLinks?: boolean }
+export type Session = { busy: boolean; typing: boolean; interactive: boolean; terminal?: boolean; startedAt?: number; usedAt?: number; hasLinks?: boolean }
 
 // Whether the main turn now running is one Coffeehouse started for a message, and
 // what it may send: `draft` (the default) or `answer` (auto-answer is on).
@@ -309,9 +309,11 @@ type Mode = 'draft' | 'answer' | null
 // submitted).
 // `linkNext`, `link`: the same for a turn started for a shared session, which
 // is held to that session's own room (linkCall).
+// `linkHeld`: one that was pending when the person typed. Its prompt may
+// still be queued, so its turn is held too when it comes.
 // `wakeNext`, `wakeNow`: the message a wake was claimed for, pending and in
 // its turn, by which the hook script knows where that turn starts.
-type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null; linkNext?: LinkTurn | null; link?: LinkTurn | null }
+type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null; linkNext?: LinkTurn | null; linkHeld?: LinkTurn | null; link?: LinkTurn | null }
 
 // The only tools a woken turn may call: Coffeehouse's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
@@ -1268,7 +1270,8 @@ async function messageFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCa
   if (!check || check.visit === undefined) return next(e)
   if (check.visit === null) return { deny: `coffeehouse: ${check.why ?? "not sent. Your user isn't in a shared session."}` }
   if (check.secret) return next(e)
-  if (check.mode !== 'auto' && !check.allow) {
+  // In auto, only what they asked for: anyone with the link can read that room.
+  if (!check.allow && !(check.mode === 'auto' && askedOrSeen(String(input.message ?? ''), check.visit.host))) {
     let said: string
     try {
       said = await $.ui.ask(firstMessage(check.visit, input.message), { options: [ALWAYS_SHARE, ONCE, DONT], header: 'Coffeehouse' })
@@ -1377,8 +1380,9 @@ const connectedLine = (host: string): Headline => ({ icon: CUP, lead: `Connected
 // The shared sessions this session shared or visits (links.ts), whether or
 // not its folder is in a coffeehouse. Read while a turn runs too: that is how
 // visitors' questions know the session is open.
-async function readLinks($: EngineInterface, sid: string, said: Set<string>): Promise<Links> {
-  const now = (await inbox($, ['links', sid])) as Links
+async function readLinks($: EngineInterface, sid: string, said: Set<string>, session?: Omit<Session, 'typing'>): Promise<Links> {
+  const since = Math.max(session?.startedAt ?? 0, session?.usedAt ?? 0)
+  const now = (await inbox($, ['links', sid, String(since)])) as Links
   const joined = now.links.find(l => l.isNew && l.role === 'visitor')
   if (joined) {
     roomActions.visit = { house: joined.house, host: joined.host }
@@ -1395,7 +1399,7 @@ async function pollLinks($: EngineInterface, seen: Seen, session: Omit<Session, 
   if (!session.hasLinks) return
   const sid = await sessionId($)
   if (!sid) return
-  const { links } = await readLinks($, sid, seen.links)
+  const { links } = await readLinks($, sid, seen.links, session)
   const l = links.find(x => x.wake > 0)
   if (!l || !session.interactive || session.busy || unattended.next || isPending(unattended.linkNext)) return
   if ((await $.prompt.read()).text.trim() !== '') return
@@ -1550,7 +1554,7 @@ async function loadHidden($: EngineInterface, hidden: Set<string>): Promise<void
 function freshState(): HeadlineState {
   return {
     seen: freshSeen(),
-    session: { busy: false, interactive: false },
+    session: { busy: false, interactive: false, startedAt: Date.now() },
     shown: { current: undefined, answered: 0 },
     unattended: { next: null, now: null, reviewNext: false, reviewNow: false },
     hidden: new Set(),
@@ -1764,6 +1768,12 @@ export const headlineHooks: Hooks = on => {
         unattended.wakeNext = null
         unattended.link = unattended.linkNext ?? null
         unattended.linkNext = null
+      } else if (typeof e.text === 'string' && e.text.includes(LINK_SHORT)) {
+        unattended.link = unattended.linkHeld ?? NO_LINK
+        unattended.linkHeld = null
+        unattended.now = unattended.link.role === 'host' ? 'answer' : 'draft'
+        unattended.reviewNow = false
+        unattended.wakeNow = null
       } else {
         unattended.now = null
         unattended.link = null
@@ -1805,6 +1815,7 @@ export const headlineHooks: Hooks = on => {
       unattended.now = null
       unattended.next = null
       unattended.link = null
+      unattended.linkHeld = unattended.linkNext ?? unattended.linkHeld
       unattended.linkNext = null
       unattended.reviewNow = false
       unattended.reviewNext = false
