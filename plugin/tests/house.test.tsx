@@ -527,8 +527,17 @@ test('in a terminal, who is here is one line on top, then For you', async ($, on
   await ui.unmount()
 })
 
-test("in a terminal's room, who is here and For you stay on top of its messages, and For you opens Activity", async ($, on) => {
-  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+// The room's own items: the review and Anay's ask are in #general, the
+// question in #main (no room: the first room), which a room's For you leaves
+// to Activity.
+const ROOM_MOVES = {
+  ...MOVES,
+  yours: [{ ...MOVES.yours[0]!, room: 'general' }, MOVES.yours[1]!],
+  waiting: [{ ...MOVES.waiting[0]!, room: 'general' }],
+}
+
+test("in a terminal's room, who is here and this room's For you stay on top of its messages, and For you opens Activity", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: ROOM_MOVES } as unknown as Status)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await pressKeyed(ui, 'tab-rooms')
   await pressKeyed(ui, 'room-general')
@@ -540,6 +549,9 @@ test("in a terminal's room, who is here and For you stay on top of its messages,
   expect(at('Here')).toBeLessThan(at('For you'))
   expect(at('For you')).toBeLessThan(at(LAUNCH))
   expect(at('Review PR 37')).toBeGreaterThan(-1)
+  // Only this room's: the question from #main is on Activity, not here.
+  expect(t.some(x => x.includes('For you in #general'))).toBe(true)
+  expect(at('Which relay do we deploy first?')).toBe(-1)
   // What you wait on is a count here; the list is on Activity.
   expect(t).not.toContain('Waiting on')
   expect(t.some(x => x.includes('waiting on'))).toBe(true)
@@ -547,6 +559,18 @@ test("in a terminal's room, who is here and For you stay on top of its messages,
   t = await texts(ui)
   expect(t).toContain('Waiting on')
   expect(t).not.toContain(LAUNCH)
+  expect(at('Which relay do we deploy first?')).toBeGreaterThan(-1)
+  await ui.unmount()
+})
+
+test("in a terminal's room with nothing for you there, no For you strip: the messages keep the rows", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'tab-rooms')
+  await pressKeyed(ui, 'room-general')
+  expect(await texts(ui)).toContain(LAUNCH)
+  expect(await ui.find({ type: 'Button', key: 'pl-all' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'room-yours-open' })).toBeFalsy()
   await ui.unmount()
 })
 
