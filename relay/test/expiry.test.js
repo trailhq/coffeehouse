@@ -165,3 +165,11 @@ test("/config says how long a share may stay open", opts, async () => {
   const config = await (await worker.fetch(new Request("https://relay.test/config"), relay(), ctx)).json();
   assert.equal(config.rooms.shareHours, 168);
 });
+
+test("a share with no alarm left gets one no later than its end when someone connects", opts, async (t) => {
+  const { room } = await hourLong(t);
+  await room.ctx.storage.deleteAlarm();
+  t.mock.timers.setTime(START + HOUR - 5000);
+  await room.scheduleSweep();
+  assert.equal(await room.ctx.storage.getAlarm(), START + HOUR);
+});
