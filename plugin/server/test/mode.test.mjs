@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "../src/crypto.mjs";
 import { needsYou } from "../src/inbox.mjs";
 import { encodeInvite } from "../src/invite.mjs";
-import { addOkay, answersHere, asksToAnswer, decides, decisionWaiting, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, returnOkay, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
+import { addOkay, answersHere, asksToAnswer, clearSentForYou, decides, decisionWaiting, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, returnOkay, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
 import { Store, settings, updateSettings } from "../src/store.mjs";
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "check-inbox.mjs");
@@ -72,7 +72,7 @@ test("where a repo publishes the coffeehouse, answers wait even in auto, until t
   assert.equal(answersHere(settings(before.home), before.store), true, "answered there before: choosing auto takes nothing away");
 });
 
-// What /start saves (server.mjs, the start tool): the choice to list it for
+// What /start saves (tools/start-join.mjs, the start tool): the choice to list it for
 // the repo's clones, and the listing once the relay took it.
 test("a coffeehouse made with /start isn't published, in a folder with no repo or in one", () => {
   for (const repo of [false, true]) {
@@ -142,6 +142,17 @@ test("a yes given ahead never covers a decision that waits for the person", () =
   assert.equal(check({ ...ready, body: "Tests are green." }).waiting, null);
   assert.equal(decisionWaiting(r.store, ["Priya"]), null);
   assert.equal(decides("Yes, granted."), true);
+});
+
+test("the check on a send says when the room it names is the one the person is in", () => {
+  const r = room();
+  setMode(r.home, "auto");
+  const here = (send) => hook(r, "sendcheck", [JSON.stringify({ kind: "tell", to: ["Riley"], body: "Done.", ...send })]).here;
+  assert.equal(here({ room: "main" }), true);
+  assert.equal(here({ room: "#main" }), true);
+  assert.equal(here({ room: "pricing" }), undefined);
+  assert.equal(here({ room: "main", house: "other" }), undefined);
+  assert.equal(here({}), undefined);
 });
 
 test("the module's list of what looks like a credential is the server's", () => {
@@ -222,6 +233,27 @@ test("the check on a send, and what is noted once it went", () => {
   assert.equal(modeOf(settings(r.home)), "manual");
 });
 
+test("Clear takes one message off Sent for you, Clear all every one up to the newest shown, and the messages stay", () => {
+  const r = room();
+  const seqs = () => sentForYou(r.store).map((m) => m.seq);
+  for (const seq of [2, 3, 4, 5, 6, 7, 8, 9]) {
+    r.store.appendMessage(mine(seq, { kind: "tell" }));
+    noteSentForYou(r.store, seq);
+  }
+  const shown = hook(r, "status");
+  assert.equal(shown.sentForYou.length, 5);
+  assert.equal(shown.sentForYouCount, 8, "the ones past what it lists are counted");
+  assert.deepEqual(hook(r, "clear-sent", ["8"]), { ok: true });
+  assert.deepEqual(seqs(), [9, 7, 6, 5, 4, 3, 2]);
+  // 9 went out after the pane last looked, when 7 was the newest it showed.
+  assert.deepEqual(hook(r, "clear-sent", ["7", "older"]), { ok: true });
+  assert.deepEqual(seqs(), [9]);
+  assert.equal(r.store.messages().filter((m) => m.seq >= 2).length, 8, "still in the room");
+  assert.deepEqual(hook(r, "clear-sent", ["x"]), { ok: false });
+  assert.equal(clearSentForYou(r.store, 0), false);
+  assert.deepEqual(seqs(), [9]);
+});
+
 test("in auto a question that arrives mid-turn is to be answered then; one left unanswered is named once before the turn ends", () => {
   const r = room();
   setMode(r.home, "auto");
@@ -248,4 +280,65 @@ test("in manual a question that arrives mid-turn is drafted for a yes, as before
   hook(r, "tool", [], { tool_name: "Bash", tool_input: {} });
   assert.match(hook(r, "stop").reason, /for a yes/);
   assert.equal(hook(r, "stop"), null);
+});
+
+test("sharing a room just started: a draft first, except in auto, where asking to share it is the yes", async () => {
+  const { newRoomOffer } = await import("../src/inbox.mjs");
+  assert.match(newRoomOffer("pricing"), /Send it only on their yes/);
+  const auto = newRoomOffer("pricing", true);
+  assert.match(auto, /with no draft and no question/);
+  assert.match(auto, /If they only asked for the room, send nothing/);
+  assert.doesNotMatch(auto, /Send it\?/);
+});
+
+test("a decision waiting in another room of the coffeehouse is the person's there too", () => {
+  const r = room();
+  setMode(r.home, "auto");
+  const rid = "a".repeat(32);
+  r.store.saveRooms([{ id: rid, name: "pricing", visibility: "public", joined: true, members: ["Alex", "Priya"], lastSeq: 2 }]);
+  const pricing = r.store.inner(rid);
+  pricing.appendMessage(ask(1, { body: "Can I have access to billing?" }));
+  pricing.appendMessage(mine(2, { reply_to: 1, passed: true }));
+  const check = (send) => hook(r, "sendcheck", [JSON.stringify({ kind: "answer", reply_to: 1, body: "Approved.", ...send })]);
+  const there = check({ room: "pricing" });
+  assert.equal(there.passedOn, true);
+  assert.equal(there.asker, "Priya");
+  assert.deepEqual(check({ room: "pricing", kind: "tell", reply_to: undefined, to: ["Priya"], body: "You can have access." }).waiting, { seq: 1, from: "Priya" });
+  assert.equal(check({ room: "main" }).passedOn, false, "nothing waits in main");
+  assert.equal(check({ room: "nowhere" }).passedOn, false, "no such room: the send tool refuses it");
+});
+
+test("naming the coffeehouse they are in is the same as leaving it out", () => {
+  const r = room();
+  setMode(r.home, "auto");
+  const check = (house) => hook(r, "sendcheck", [JSON.stringify({ kind: "tell", to: ["Priya"], body: "Done.", room: "main", house })]);
+  assert.equal(check(path.basename(r.folder)).own, true);
+  assert.equal(check(path.basename(r.folder)).here, true);
+  assert.equal(check("other").own, undefined);
+});
+
+test("Clear takes a review of my pull request off For you and its counts, sends nothing, and a newer review shows", () => {
+  const r = room();
+  const hour = 60 * 60 * 1000;
+  const asked = Date.now() - 5 * hour;
+  r.store.appendMessage(mine(2, { kind: "ask", ts: asked, body: "Could you merge https://github.com/acme/app/pull/41?" }));
+  const review = (state, h) => ({ login: "priya-gh", bot: false, state, at: new Date(asked + h * hour).toISOString() });
+  const github = (...reviews) => {
+    fs.mkdirSync(path.join(r.home, "github"), { recursive: true });
+    const pr = { state: "OPEN", title: "Fix the badge", author: "alex-gh", decision: null, closedAt: null, reviews, requested: [], at: Date.now() };
+    // Just read, so no status starts a read of its own over it (prsDue).
+    fs.writeFileSync(path.join(r.home, "github", "prs.json"), JSON.stringify({ login: "alex-gh", hosts: ["github.com"], loginAt: Date.now(), prs: { "github.com/acme/app#41": pr } }));
+  };
+  github(review("APPROVED", 1));
+  const shown = hook(r, "status");
+  assert.deepEqual(shown.moves.yours.map((x) => [x.seq, x.from, x.kind]), [[2, "Alex", "approved"]]);
+  assert.equal(shown.notesForMe.length, 1);
+  assert.deepEqual(hook(r, "clear-move", [shown.moves.yours[0].clear]), { ok: true });
+  const cleared = hook(r, "status");
+  assert.deepEqual(cleared.moves.yours, []);
+  assert.deepEqual(cleared.notesForMe, [], "nor does the line above the prompt name it");
+  assert.equal(r.store.messages().length, 1);
+  github(review("APPROVED", 1), review("CHANGES_REQUESTED", 2));
+  assert.deepEqual(hook(r, "status").moves.yours.map((x) => x.kind), ["changes"]);
+  assert.deepEqual(hook(r, "clear-move", []), { ok: false });
 });

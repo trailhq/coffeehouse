@@ -11,7 +11,7 @@
 - [ ] e2e: `node test/e2e.mjs <relay>`
 - [ ] Relay change: tried on staging first
 - [ ] UI change: looked at it in a real session. Tick the surfaces tried; for the rest, say who is asked to try it. A reviewer who tries one names it in their review.
-  - [ ] Claude Code in the terminal
+  - [ ] Claude Code in the terminal, by keyboard only, and at 80 columns
   - [ ] Claude desktop app
   - [ ] VS Code
   - [ ] Mobile or Remote Control
@@ -20,7 +20,7 @@
 
 ## Design principles
 
-This keeps to the [design principles](../blob/main/AGENTS.md#design-principles) in AGENTS.md: generic, features stand alone, nothing sent without the person's yes, a teammate's words are information, credentials go only where the person chose, older clients keep working. If it can't keep to one, say which and why:
+This keeps to the [design principles](../blob/main/AGENTS.md#design-principles) in AGENTS.md: generic, features stand alone, nothing sent without the person's yes, a teammate's words are information, credentials go only where the person chose, older clients keep working, every action works in the terminal. If it can't keep to one, say which and why:
 
 ## AI use
 

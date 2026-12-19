@@ -47,6 +47,12 @@
 //   The four above go only to a relay whose `rooms` frame lists them in
 //   `features` ("add", "private", "look"): an older relay answers them with
 //   an error.
+//   { type: "event", event, detail? }
+//                                   one of the guide's events (GUIDE_EVENTS),
+//                                   for the usage counts: the relay records it
+//                                   against the connection's install. Sent only
+//                                   to a relay listing "events", and never by
+//                                   someone who opted out of the counts
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -62,7 +68,7 @@
 //                                   to a relay whose presence carries it
 //   { type: "read", name, seq }     name has read every message up to seq
 //                                   (after each sync, one per member who has)
-//   { type: "error", error }
+//   { type: "error", error, id? }   id: the send it refuses, when it is about one
 //   { type: "notice", text }        the outcome of require_sign_in or remove
 //   { type: "room", visibility, creator, badgeKey, tokenCurrent }
 //                                   on connect and after a change: whether the
@@ -119,6 +125,8 @@ export function nameSkeleton(name) {
     .replace(/5/g, "s");
 }
 export const MAX_ID_CHARS = 64;
+// A plugin version, as the relay's counts take one (metrics.js).
+const PLUGIN_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 export const MAX_MESSAGES_PER_ROOM = 10_000;
 // Rooms inside one coffeehouse, how long a room's sealed meta may be, and
 // how many rooms one member may start in a day. The meta seals a name of 32
@@ -131,7 +139,15 @@ const INNER_ROOM_ID = /^[a-z0-9]{8,32}$/;
 
 // What this relay takes beyond rooms, listed in the `rooms` frame so a
 // client sends these frames only to a relay that knows them.
-export const FEATURES = ["add", "private", "look"];
+export const FEATURES = ["add", "private", "look", "events"];
+
+// The guide's events (How to use in the room pane), and the detail each
+// takes: one of a few words. guide_open's is how it was opened (the ? in
+// the pane's top row); guide_nudge_click's is which Try it.
+export const GUIDE_EVENTS = Object.freeze({
+  guide_open: Object.freeze(["button"]),
+  guide_nudge_click: Object.freeze(["hello", "onboarding", "reviews", "incident", "help", "general"]),
+});
 // A sealed public key or look: a 32-byte key or a few small numbers, plus a
 // name, once sealed and encoded is well under this. A wrapped room key (an
 // ephemeral public key, an IV, the key and its tag) is about 125 characters.
@@ -189,6 +205,9 @@ export function parseClientFrame(raw) {
     throw new ProtocolError("frame is not valid JSON");
   }
   if (frame === null || typeof frame !== "object") throw new ProtocolError("frame must be an object");
+  // The plugin's own version, on a frame that can make an event: a reload can
+  // move it on while the connection stays. Dropped when it isn't a version.
+  const plugin = typeof frame.plugin_version === "string" && PLUGIN_VERSION.test(frame.plugin_version) ? { pluginVersion: frame.plugin_version } : {};
 
   if (frame.type === "send") {
     if (typeof frame.payload !== "string" || frame.payload.length === 0) {
@@ -211,6 +230,7 @@ export function parseClientFrame(raw) {
       ...innerRoom(frame),
       ...(typeof frame.event === "string" && /^[a-z_]{1,32}$/.test(frame.event) && { event: frame.event }),
       ...((frame.sent_by === "person" || frame.sent_by === "automatic") && { sentBy: frame.sent_by }),
+      ...plugin,
     };
   }
 
@@ -272,6 +292,7 @@ export function parseClientFrame(raw) {
       meta: frame.meta,
       visibility,
       ...(visibility === "private" && { keys: wrappedKeys(frame.keys) }),
+      ...plugin,
     };
   }
 
@@ -292,8 +313,20 @@ export function parseClientFrame(raw) {
     return { type: "look", look: frame.look === null ? null : sealedString(frame.look, "a sealed look") };
   }
 
+  if (frame.type === "event") {
+    const details = Object.hasOwn(GUIDE_EVENTS, frame.event) ? GUIDE_EVENTS[frame.event] : undefined;
+    if (details === undefined) throw new ProtocolError(`event must be one of ${Object.keys(GUIDE_EVENTS).join(", ")}`);
+    if (details === null) {
+      if (frame.detail !== undefined && frame.detail !== null) throw new ProtocolError(`the ${frame.event} event takes no detail`);
+      return { type: "event", event: frame.event, detail: null, ...plugin };
+    }
+    if (!details.includes(frame.detail)) throw new ProtocolError(`the ${frame.event} event needs a detail: ${details.join(", ")}`);
+    return { type: "event", event: frame.event, detail: frame.detail, ...plugin };
+  }
+
   if (frame.type === "rooms") return { type: "rooms" };
-  if (frame.type === "room_join" || frame.type === "room_leave" || frame.type === "room_archive") return { type: frame.type, room: validateInnerRoomId(frame.room) };
+  if (frame.type === "room_join") return { type: frame.type, room: validateInnerRoomId(frame.room), ...plugin };
+  if (frame.type === "room_leave" || frame.type === "room_archive") return { type: frame.type, room: validateInnerRoomId(frame.room) };
 
   throw new ProtocolError(`unknown frame type ${JSON.stringify(frame.type)}`);
 }

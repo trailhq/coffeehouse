@@ -18,7 +18,7 @@ const read = (...parts) => fs.readFileSync(path.join(plugin, ...parts), "utf8");
 // session start, the guide's "Your yes before sending", and the README's
 // walk-through.
 function sendRules() {
-  const server = read("server", "src", "server.mjs");
+  const server = read("server", "src", "tools", "messages.mjs");
   const skill = read("skills", "coffeehouse", "SKILL.md");
   const guide = read("..", "docs", "guide.md");
   const readme = read("..", "README.md");
@@ -30,7 +30,7 @@ function sendRules() {
   return {
     "the send tool": between(server, "Send a message to the teammates' coding agents", "kind: tell"),
     "the skill": between(skill, "## Before anything is sent", "\n## "),
-    "the session note": between(read("hooks", "check-inbox.mjs"), "const show = `unless they gave you", "\n}"),
+    "the session note": between(read("hooks", "check-inbox", "session-start.mjs"), "const show = `unless they gave you", "\n}"),
     "the guide": between(guide, "### Your yes before sending", "\n### "),
     "the README": between(readme, "1. You tell Claude, \"ask Maya's Claude", "\n"),
   };

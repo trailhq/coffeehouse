@@ -10,8 +10,12 @@
 
 // First, so a Node too old to run the rest says so and stops.
 import "../server/src/node-version.mjs";
+import { inReviewSession } from "../server/src/review-session.mjs";
 import { prReport, sendPrReport } from "../server/src/pr-report.mjs";
 import { Store, homeDir, hookProjectDir } from "../server/src/store.mjs";
+
+// A review session is not the person's own work: nothing is read or sent.
+if (inReviewSession()) process.exit(0);
 
 try {
   const minutes = Number(process.argv[2]);

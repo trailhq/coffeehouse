@@ -3,8 +3,8 @@ import type { On, Register } from 'claude-code'
 import { headlineHooks, headlineStartHooks, inWokenTurn } from './statusline'
 import { roomHooks } from './room'
 import { houseHooks } from './house'
-import { LATER_REASON, LATER_TOOL, MODE_REASON, MODE_TOOL, OWN_DENY, ASK_DECISION, ASK_SECRET, LATER_NUMBER, LOOKS_SECRET, PERSON_ONLY, askedForLater, askedForMode, laterTopic, looksSecret, opensUp, takeAsk, takeGrant } from './one-yes'
-import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takePress } from './one-yes'
+import { LATER_REASON, LATER_TOOL, MODE_REASON, MODE_TOOL, OWN_DENY, ASK_DECISION, ASK_SECRET, LATER_NUMBER, LOOKS_SECRET, PERSON_ONLY, askedForLater, askedForMode, laterTopic, namesPeople, actsPeople, ACT_ALONE, ACT_REASON, PEOPLE_AND_MODE_REASON, PEOPLE_REASON, looksSecret, opensUp, takeAsk, takeGrant } from './one-yes'
+import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takeHere, takePress } from './one-yes'
 import { prTimeHooks } from './pr-time'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
 import { ACCEPT_REASON, CANCEL_REASON, DECLINE_REASON, HAND_OVER_ANSWER_TOOL, HAND_OVER_DENIED, HAND_OVER_TOOL, OFFER_REASON, SUBAGENT_HAND_OVER, isAccept, isCancel, takeHandOverPress } from './hand-over'
@@ -75,13 +75,22 @@ export const register: Register = on => {
       if (askedForMode(e.input)) return next(e)
       const own = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (own?.decision !== 'allow' && own?.decision !== 'ask') return { decision: 'deny', reason: OWN_DENY }
-      return { decision: 'ask', reason: MODE_REASON }
+      // Letting people have tools run for them: its own question, alone.
+      if (actsPeople(e.input) !== null) {
+        if (opensUp({ ...(e.input as object), act_for: undefined })) return { decision: 'deny', reason: ACT_ALONE }
+        return { decision: 'ask', reason: ACT_REASON }
+      }
+      if (namesPeople(e.input) === null) return { decision: 'ask', reason: MODE_REASON }
+      // Naming people, alone or with a change that opens up for everyone.
+      if (opensUp({ ...(e.input as object), answer_for: undefined })) return { decision: 'ask', reason: PEOPLE_AND_MODE_REASON }
+      return { decision: 'ask', reason: PEOPLE_REASON }
     }
     if (SEND_TOOL.test(e.tool)) {
       if (inWokenTurn()) return next(e)
       if (!sentByPerson(e.agentId)) return { decision: 'deny', reason: NOBODY_TYPED }
       const decision = takeAsk(e.input)
-      if (!decision && seenByPerson(e.input)) return next(e)
+      const here = takeHere(e.input)
+      if (!decision && seenByPerson(e.input, here)) return next(e)
       const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: SEND_DENIED }
       if (decision) return { decision: 'ask', reason: ASK_DECISION }

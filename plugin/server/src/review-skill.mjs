@@ -21,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const MAX_BYTES = 400_000;
+export const MAX_BYTES = 400_000;
 // How far below a review copy's top a skill of the same name is looked for.
 const COPY_DEPTH = 4;
 const SKIP = new Set(["node_modules", ".git", "dist", "build", "vendor"]);
@@ -63,6 +63,16 @@ function pluginRoots(configDir, plugin) {
     for (const one of Array.isArray(installs) ? installs : []) if (typeof one?.installPath === "string") roots.push(one.installPath);
   }
   return roots;
+}
+
+// The folders a skill without a plugin's name is read from: the person's
+// own, then the project's, from its folder and each one above it.
+export function ownSkillBases({ configDir, projectDir }) {
+  const bases = [configDir];
+  for (let dir = projectDir && path.resolve(projectDir); dir; dir = path.dirname(dir) === dir ? null : path.dirname(dir)) {
+    bases.push(path.join(dir, ".claude"));
+  }
+  return bases;
 }
 
 // A skill of this name carried by a pull request under review, wherever in
@@ -107,11 +117,7 @@ export function vetSkill(name, { projectDir, copiesRoot, configDir = process.env
     const roots = own && parts[0] === own.name ? [own.dir] : pluginRoots(configDir, parts[0]);
     files = roots.flatMap((root) => inFolder(root, skill));
   } else {
-    files.push(...inFolder(configDir, skill));
-    // A project's skills are read from its folder and each one above it.
-    for (let dir = projectDir && path.resolve(projectDir); dir; dir = path.dirname(dir) === dir ? null : path.dirname(dir)) {
-      files.push(...inFolder(path.join(dir, ".claude"), skill));
-    }
+    files = ownSkillBases({ configDir, projectDir }).flatMap((base) => inFolder(base, skill));
   }
   files = [...new Set(files)].filter(exists);
   if (!files.length) return no("its file wasn't found among your user's own skills, this project's, or an installed plugin's");

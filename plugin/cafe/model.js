@@ -36,12 +36,18 @@
       p = {
         name, colour: PALETTE[h % PALETTE.length], agent: null, state: 'offline', said: '', ago: '', look: null,
         here: false, seat: null, x: DOOR.outside.x, y: DOOR.outside.y, dir: 'up', moving: false, path: [], then: null,
-        phase: (h % 1000) / 97, busy: false, queue: [], bubble: null, wantSince: 0, member: false,
+        phase: (h % 1000) / 97, busy: false, queue: [], bubble: null, wantSince: 0, member: false, saidSeq: null,
       }
       people.set(name, p)
       return p
     }
 
+    // A pull request's title, as a bubble shows it: one line, its first word
+    // capitalised unless it already has capitals of its own ("iOS" stays).
+    function titleOf(t) {
+      const s = typeof t === 'string' ? t.replace(/\s+/g, ' ').trim() : ''
+      return s ? (/^[a-z]+\b/.test(s) ? s[0].toUpperCase() + s.slice(1) : s) : null
+    }
     // A message as a bubble can hold it: no markdown, links shortened.
     function tidy(s) {
       return String(s ?? '')
@@ -120,20 +126,28 @@
         const keep = Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== null))
         info.set(name, { ...info.get(name), ...keep })
       }
-      for (const m of [...history].reverse()) add(m.from, { colour: m.colour, agent: m.agent, said: m.body, ago: m.ago, look: m.look })
+      // What someone last said comes whole from the messages; the room's
+      // list of people has only its first words, so it is used only for
+      // someone whose message has gone from the history.
+      for (const m of [...history].reverse()) add(m.from, { colour: m.colour, agent: m.agent, said: m.body, saidSeq: m.seq, ago: m.ago, look: m.look })
       for (const q of [...(status.offline ?? []), ...(status.people ?? [])]) {
-        add(q.me || q.name === 'You' ? myName : q.name, { colour: q.colour, agent: q.agent, said: q.said, ago: q.ago, look: q.look })
+        const name = q.me || q.name === 'You' ? myName : q.name
+        const whole = info.get(name)?.saidSeq != null
+        add(name, { colour: q.colour, agent: q.agent, look: q.look, ...(whole ? {} : { said: q.said, ago: q.ago }) })
       }
       for (const m of status.members ?? []) if (m.look) add(m.me ? myName : m.name, { look: m.look })
       // Active, offline, or else around: a relay that doesn't track activity says "online".
       const stateOf = (m) => (m.state === 'active' ? 'active' : !m.state || m.state === 'offline' ? 'offline' : 'idle')
       const states = new Map((status.members ?? []).map((m) => [m.me ? myName : m.name, stateOf(m)]))
+      // What each person is working on: their newest open pull request's
+      // title, as the room pane has it. Gone when they have none open.
+      const working = status.working && typeof status.working === 'object' ? status.working : {}
       for (const name of new Set([...states.keys(), ...info.keys()])) {
         const p = person(name)
         const i = info.get(name) ?? {}
         const state = states.get(name) ?? 'offline'
         if (state !== p.state) p.wantSince = now
-        Object.assign(p, { state, member: states.has(name), colour: i.colour ?? p.colour, agent: i.agent ?? p.agent, said: tidy(i.said ?? p.said), ago: i.ago ?? p.ago, look: i.look ?? p.look })
+        Object.assign(p, { state, member: states.has(name), colour: i.colour ?? p.colour, agent: i.agent ?? p.agent, said: tidy(i.said ?? p.said), saidSeq: i.saidSeq ?? p.saidSeq, ago: i.ago ?? p.ago, look: i.look ?? p.look, working: titleOf(working[name]) })
       }
       if (!me) {
         me = person(myName)
@@ -169,6 +183,12 @@
       }
     }
 
+    // Who a message is for, as its bubble and the message list head it.
+    function labelFor(m) {
+      const names = m.to?.length ? `${m.to.slice(0, 2).join(', ')}${m.to.length > 2 ? ` and ${m.to.length - 2} more` : ''}` : ''
+      return names ? `${m.kind === 'ask' ? 'Asks' : m.kind === 'answer' ? 'Answers' : 'Tells'} ${names}` : 'To everyone'
+    }
+
     // A message, acted out: its sender walks to whoever it's for and says it.
     function play(m) {
       const a = person(m.from)
@@ -184,10 +204,9 @@
         if (next) play(next)
       }
       const say = (after) => {
-        const names = m.to?.length ? `${m.to.slice(0, 2).join(', ')}${m.to.length > 2 ? ` and ${m.to.length - 2} more` : ''}` : ''
-        const label = names ? `${m.kind === 'ask' ? 'Asks' : m.kind === 'answer' ? 'Answers' : 'Tells'} ${names}` : 'To everyone'
-        a.bubble = { text: tidy(m.body), label, born: now, until: now + SAY_S }
+        a.bubble = { text: tidy(m.body), label: labelFor(m), seq: m.seq, born: now, until: now + SAY_S }
         a.said = tidy(m.body)
+        a.saidSeq = m.seq
         a.ago = 'just now'
         later(after, SAY_S * 1000)
       }
@@ -327,9 +346,13 @@
 
     return {
       W, H, PALETTE, SAY_S, WALK, RUN, people, hash, tidy, open, route,
-      apply, play, replay, tick, stop, walkTo, goTo,
+      apply, play, replay, tick, stop, walkTo, goTo, labelFor,
       get me() {
         return me
+      },
+      // The room's messages as last read, newest first.
+      get history() {
+        return history
       },
       get status() {
         return status
