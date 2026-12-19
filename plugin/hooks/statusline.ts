@@ -126,9 +126,10 @@ type Status = {
   // `reviewsToStart`: a review waits for a session to start it
   // (server/src/review-runs.mjs).
   reviewsToStart?: boolean
-  // This person's reviews in a tmux session of their own, from the last day
-  // (server/src/review-runs.mjs): where each stands, and the tmux session it
-  // runs in. `kept`: where a review that was written but not posted is.
+  // This person's reviews in sessions of their own, from the last day, and
+  // the ones going on for their other coffeehouses, also outside a room
+  // (server/src/review-runs.mjs): where each stands, who asked (`for`), and
+  // the tmux session it runs in, or that it is one of theirs (`inSession`). `kept`: where a review that was written but not posted is.
   // Absent from hooks before them.
   reviews?: ReviewRun[]
   replies?: Quoted[]
@@ -173,7 +174,15 @@ type Status = {
   roomAsks?: Quoted[]
 }
 
-export type ReviewRun = { pr: string; state: string; url?: string; why?: string; tmux?: string; kept?: string }
+export type ReviewRun = { pr: string; state: string; url?: string; why?: string; tmux?: string; kept?: string; for?: string; inSession?: boolean }
+
+// The reviews under way, all in one: "Reviewing #241 for Maya, #7 for Sam
+// +1 more". `short`: without who asked.
+const REVIEWS_NAMED = 2
+function reviewing(going: ReviewRun[], short = false): string {
+  const named = going.slice(0, REVIEWS_NAMED).map(r => (r.for && !short ? `${r.pr} for ${r.for}` : r.pr))
+  return `Reviewing ${named.join(', ')}${going.length > REVIEWS_NAMED ? ` +${going.length - REVIEWS_NAMED} more` : ''}`
+}
 
 // What the line says of a review in a tmux session of its own, by its state,
 // with the next step in the tail where it has one. Undefined for one with
@@ -183,7 +192,7 @@ function reviewRunLine(r: ReviewRun): { lead: string; tail?: string } | undefine
   const tail = (t?: string) => (t ? { tail: t } : {})
   switch (r.state) {
     case 'running':
-      return { lead: `Reviewing ${r.pr} in tmux`, ...tail(attach) }
+      return { lead: `${reviewing([r])} in ${r.inSession ? 'one of your sessions' : 'tmux'}`, ...tail(attach) }
     case 'needs-trust':
       return { lead: `Review of ${r.pr} waits: trust the folder${attach ? ` in ${attach}` : ''}` }
     case 'stuck':
@@ -219,7 +228,7 @@ function reviewRunShort(r: ReviewRun): string {
 }
 // Most pressing first: what waits on the person, then what is going on.
 const REVIEW_RUNS_TO_ACT = ['needs-trust', 'held', 'drafted', 'failed', 'stuck']
-const REVIEW_RUNS_GOING = ['running', 'posting', 'posted']
+const REVIEW_RUNS_GOING = ['posting', 'posted']
 
 // "Priya's Codex": a teammate and the agent that sent their message.
 function agentLabel(latest: { from: string; agent?: string }): string {
@@ -236,7 +245,9 @@ type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
 // me is counted among what's new, so it has no note of its own.
 // `act`: a review that needs the person, when a question to them leads; said
 // in fewer words (`actShort`) where the line is short of room, never dropped.
-type Notes = { act?: string; actShort?: string; reviews?: string; answered?: string; waiting?: string; here?: string }
+// `reviewing`: the reviews under way, in fewer words (`reviewingShort`) where
+// the line is short of room, and given up after every other note.
+type Notes = { act?: string; actShort?: string; reviewing?: string; reviewingShort?: string; reviews?: string; answered?: string; waiting?: string; here?: string }
 export type Headline = {
   icon: string
   tone: Tone
@@ -488,13 +499,29 @@ function arrival(s: Status): string {
   return `You joined ${name ? `${name} on Coffeehouse` : 'Coffeehouse'} · ${who}`
 }
 
+// The reviews a status lists, by what the line does with them: the ones under
+// way, the others by state, and the note of what waits on the person.
+function reviewsOf(s: Status) {
+  const runs = (Array.isArray(s.reviews) ? s.reviews : []).filter(r => r && typeof r.pr === 'string' && typeof r.state === 'string')
+  const going = runs.filter(r => r.state === 'running')
+  const runsIn = (states: string[]) => states.flatMap(st => runs.filter(r => r.state === st)).map(r => ({ ...reviewRunLine(r)!, short: reviewRunShort(r), state: r.state }))
+  const toAct = runsIn(REVIEW_RUNS_TO_ACT)
+  const actNote: Notes = toAct.length ? { act: toAct[0]!.lead, actShort: `${toAct[0]!.short}${toAct.length > 1 ? ` (+${toAct.length - 1} more)` : ''}` } : {}
+  const goingNote: Notes = going.length ? { reviewing: reviewing(going), reviewingShort: reviewing(going, true) } : {}
+  return { going, runsIn, toAct, actNote, goingNote }
+}
+
 function outsideLine(s: Status): Headline {
   const offered = s.offer !== undefined && s.offer !== null
   const named = offered && typeof s.offer?.name === 'string' && s.offer.name.trim() ? `${s.offer.name.trim()} is this repo's coffeehouse · Join it` : REPO_ROOM
   // What is for me in my coffeehouses elsewhere still shows here, dim.
   const news = (s.otherHouses ?? []).filter(h => h.forMe > 0)
   const elsewhere = news.slice(0, 2).map(h => `${h.forMe} for you in ${h.house}`).join(' · ') + (news.length > 2 ? ` · +${news.length - 2} more` : '')
-  return { icon: CUP, lead: offered ? named : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, ...(elsewhere ? { elsewhere } : {}), outside: typeof s.dir === 'string' ? s.dir : '' }
+  // So do the reviews going on for me, in place of the words on how to start
+  // here, which would leave them no room; the button still says it.
+  const { actNote, goingNote } = reviewsOf(s)
+  const lead = actNote.act || goingNote.reviewing ? 'Coffeehouse' : offered ? named : NO_ROOM
+  return { icon: CUP, lead, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: { ...actNote, ...goingNote }, unread: 0, ...(elsewhere ? { elsewhere } : {}), outside: typeof s.dir === 'string' ? s.dir : '' }
 }
 
 // The one thing to say, most pressing first, with a short note of each lower
@@ -549,23 +576,22 @@ export function headline(s: Status): Headline | undefined {
   // Reviews in sessions of their own: what waits on me, and what is under way
   // or just posted. Each leads in its place below; the ones that don't are
   // said in a note.
-  const runs = (Array.isArray(s.reviews) ? s.reviews : []).filter(r => r && typeof r.pr === 'string' && typeof r.state === 'string')
-  const runsIn = (states: string[]) => states.flatMap(st => runs.filter(r => r.state === st)).map(r => ({ ...reviewRunLine(r)!, short: reviewRunShort(r), state: r.state }))
+  const { going, runsIn, toAct, actNote, goingNote } = reviewsOf(s)
   const reviews = {
-    // Reviews in tmux: the first that waits on the person, and the others;
-    // the first under way or just posted, and the others.
-    act: runsIn(REVIEW_RUNS_TO_ACT)[0]?.lead ?? '',
-    actMore: runsIn(REVIEW_RUNS_TO_ACT).slice(1).map(r => r.lead).join(' · '),
+    // The first that waits on the person, and the others; the first being
+    // posted or just posted, and the others.
+    act: toAct[0]?.lead ?? '',
+    actMore: toAct.slice(1).map(r => r.lead).join(' · '),
     under: runsIn(REVIEW_RUNS_GOING)[0]?.lead ?? '',
     underMore: runsIn(REVIEW_RUNS_GOING).slice(1).map(r => r.lead).join(' · '),
   }
-  const reviewNote = (lead?: keyof typeof reviews) =>
+  const reviewNote = (lead?: keyof typeof reviews | 'going') =>
     (Object.keys(reviews) as (keyof typeof reviews)[]).filter(k => k !== 'act' && k !== lead && reviews[k]).map(k => reviews[k]).join(' · ')
-  let leads: keyof typeof reviews | undefined
+  let leads: keyof typeof reviews | 'going' | undefined
   // The notes of everything below the item that leads.
-  const toAct = runsIn(REVIEW_RUNS_TO_ACT)
   const below = (...keys: ('answered' | 'waiting')[]): Notes => ({
-    ...(toAct.length && leads !== 'act' ? { act: toAct[0]!.lead, actShort: `${toAct[0]!.short}${toAct.length > 1 ? ` (+${toAct.length - 1} more)` : ''}` } : {}),
+    ...(leads !== 'act' ? actNote : {}),
+    ...(leads !== 'going' ? goingNote : {}),
     ...(reviewNote(leads) ? { reviews: reviewNote(leads) } : {}),
     ...Object.fromEntries(keys.filter(k => ({ answered, waiting })[k].length).map(k => [k, notes[k]])),
     ...(here ? { here: here.text } : {}),
@@ -604,7 +630,7 @@ export function headline(s: Status): Headline | undefined {
   // post, or to look at why it stopped.
   if (reviews.act) {
     leads = 'act'
-    const first = runsIn(REVIEW_RUNS_TO_ACT)[0]!
+    const first = toAct[0]!
     const ready = first.state === 'drafted'
     return { ...rest, lead: first.lead, ...(first.tail ? { tail: first.tail } : {}), icon: ready ? '✓' : '↩', tone: ready ? 'news' : 'attention', notes: below('answered', 'waiting') }
   }
@@ -644,6 +670,14 @@ export function headline(s: Status): Headline | undefined {
   if (joined.length) {
     const action = joined.length === 1 ? `Welcome ${joined[0]}` : 'Welcome them'
     return { ...rest, icon: '●', lead: `${someNames(joined)} joined the coffeehouse`, tone: 'news', notes: below('answered', 'waiting'), action, welcome: joined }
+  }
+  // The reviews under way: one with how to watch it; with several, the
+  // command opens the tmux server they are all on.
+  if (going.length) {
+    leads = 'going'
+    const only = going.length === 1 ? reviewRunLine(going[0]!)! : undefined
+    const tail = only ? only.tail : going.some(r => r.tmux) ? 'tmux -L coffeehouse attach' : undefined
+    return { ...rest, lead: only ? only.lead : reviewing(going), ...(tail ? { tail } : {}), icon: '●', tone: 'news', notes: below('answered', 'waiting') }
   }
   if (reviews.under) {
     leads = 'under'
@@ -709,6 +743,7 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
     h.tail,
     // Dropping the short words' place means using them.
     dropped.includes('actShort') ? h.notes.actShort : h.notes.act,
+    dropped.includes('reviewing') ? undefined : dropped.includes('reviewingShort') ? h.notes.reviewingShort : h.notes.reviewing,
     ...(['reviews', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
     h.unread && !h.unreadLeads ? `${h.unread} new` : undefined,
     h.elsewhere,
@@ -734,7 +769,8 @@ export function lineText(line: Line): string {
 // Fits the headline to `columns` cells. When it is too long it gives things
 // up in this order: the quote is shortened, then dropped; then "you're waiting on
 // n"; then "n answered for you"; then "n open questions"; then the update
-// note; last, who is active. The main item, a review that needs the person
+// note; then who is active; last, the reviews under way, which are first said
+// without who asked, once the quote is gone. The main item, a review that needs the person
 // (in fewer words once the quote is shortened) and the new count always stay.
 export function layout(h: Headline, columns = Infinity): Line {
   const tries: [string | undefined, Dropped[]][] = [[h.quote, []]]
@@ -746,7 +782,7 @@ export function layout(h: Headline, columns = Infinity): Line {
   }
   const dropped: Dropped[] = h.notes.act ? ['actShort'] : []
   if (h.notes.act && !h.quote) tries.push([undefined, [...dropped]])
-  for (const k of ['waiting', 'answered', 'reviews', 'update', 'here'] as const) {
+  for (const k of ['reviewingShort', 'waiting', 'answered', 'reviews', 'update', 'here', 'reviewing'] as const) {
     if (k === 'update' ? !h.update : !h.notes[k]) continue
     dropped.push(k)
     tries.push([undefined, [...dropped]])
