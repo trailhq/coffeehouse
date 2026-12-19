@@ -91,7 +91,9 @@ export async function setUp() {
   // With the version of the plugin these hooks run from: the session's local
   // server tells the relay which code made each event, and moves to these
   // files when they are newer than its own (see bindSession).
-  if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE, PLUGIN_ROOT);
+  // And with the session the process runs now, so that the server can say
+  // which session sent each message (server/src/thread.mjs).
+  if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE, PLUGIN_ROOT, { sessionId: input.session_id });
 }
 
 export function readRoom() {

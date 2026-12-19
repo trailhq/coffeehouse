@@ -23,6 +23,17 @@ test("only a non-empty value puts a session in review", () => {
   assert.equal(inReviewSession({}), false);
 });
 
+// Found in review on 2026-12-19 (PR #241): a review session runs the tests
+// of the pull request it reviews, and the hooks and servers they start
+// inherited its variable, so Coffeehouse was off in every one and they failed.
+test("the tests don't run as a review session, even when a review session runs them", () => {
+  const cleanEnv = path.join(path.dirname(fileURLToPath(import.meta.url)), "clean-env.mjs");
+  const run = spawnSync(process.execPath, ["--import", cleanEnv, "-e", `process.exit(process.env.${REVIEW_SESSION_ENV} === undefined ? 0 : 1)`], {
+    env: { ...process.env, [REVIEW_SESSION_ENV]: "review-1" },
+  });
+  assert.equal(run.status, 0);
+});
+
 function repoWithInvite() {
   const repo = tmp("coffeehouse-rs-repo-");
   fs.mkdirSync(path.join(repo, ".git"));

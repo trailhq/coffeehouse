@@ -8,8 +8,22 @@ import { REVIEW_KINDS, reviewAsksOpen, reviewLabel, reviewOf, reviewSendError } 
 import { LIVE, runsByRequest } from "../review-runs.mjs";
 import { AGENT_LABEL, messageLabel, recipientName } from "../agent.mjs";
 import { KINDS, REACT, REACTIONS, isPlainName, settings } from "../store.mjs";
-import { MAX_BODY_CHARS, log, home, FEATURES, store, text, fail, PEER_FRAME, HOUSE } from "../context.mjs";
+import { MAX_BODY_CHARS, log, home, FEATURES, store, text, fail, PEER_FRAME, HOUSE, currentSession } from "../context.mjs";
+import { liveThreadSessions } from "../thread.mjs";
 import { houseReady, houseTarget, inHouseWords, otherHousesLine, requireRoom, roomStore, inRoomWords } from "../houses.mjs";
+
+// Of `messages`, those left for another of the person's sessions than
+// `session` (see thread.mjs), by number. Never throws: a store it can't read
+// leaves everything shown, as before.
+function heldForOthers(view, messages, session) {
+  try {
+    const owners = liveThreadSessions(view, home, messages.map((m) => m.seq), { hook: view.hookState() });
+    return Object.fromEntries(Object.entries(owners).filter(([, sid]) => sid !== session));
+  } catch (err) {
+    log(`coffeehouse: couldn't tell which session a reply is for: ${err.message}`);
+    return {};
+  }
+}
 
 // Peer messages are framed as information so the reading agent doesn't take
 // them as instructions from its own user.
@@ -134,7 +148,7 @@ export function registerMessages(tool) {
       let seq;
       try {
         seq = await sendLabelled({ store: target.house, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log }, (sentBy) =>
-          conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy }),
+          conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy, session: currentSession() }),
         );
       } catch (err) {
         return fail(`Not sent: ${err.message}.`);
@@ -232,10 +246,19 @@ export function registerMessages(tool) {
       const also =
         (other.length ? `\n\nIn your other rooms${target.other ? " there" : ""}: ${other.join(", ")}. Read one with the inbox tool and its room name${target.other ? " and the same house" : ""}.` : "") + (target.other ? "" : otherHousesLine());
       const where = `${target.other ? `Coffeehouse "${target.other.name}". ` : ""}${view.rid || target.house.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : ""}`;
-      const all = view.unread();
+      // Replies to what another of the person's sessions sent, while it is
+      // there, are left unread for it (thread.mjs): that session wakes or is
+      // told of them, with the work they're about. Not when the person asks
+      // to see their inbox: then they see everything.
+      const everyUnread = view.unread();
+      const leftFor = grouped ? {} : heldForOthers(view, everyUnread, currentSession());
+      const all = everyUnread.filter((m) => !leftFor[m.seq]);
+      const left = Object.keys(leftFor).length;
+      const leftLine = left ? `\n\n${left} ${left === 1 ? "reply" : "replies"} to what another of your user's sessions sent ${left === 1 ? "is" : "are"} left for that session, which reads ${left === 1 ? "it" : "them"} with the work ${left === 1 ? "it's" : "they're"} about. Leave ${left === 1 ? "it" : "them"} unless your user asks.` : "";
       const unread = marked_only || words_only ? shownInTurn(settings(home), view, words_only === true, all) : all;
       const hidden = all.length - unread.length;
-      const others = hidden ? `\n\n${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "";
+      const others =
+        (hidden ? `\n\n${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "") + leftLine;
       // What the person marked in the room pane, which Claude can't otherwise
       // know: a line after the messages.
       const marked = reactionsToTell(view);
@@ -277,8 +300,13 @@ export function registerMessages(tool) {
         return withMarked(`${where}${formatSections(sections, view)}${reviewsLeft}${also}`);
       }
       // What waits for the next turn stays unread: that is what starts it.
+      // So does what is left for another session, which may come before what
+      // this one read.
       const upTo = (words_only ? unread : all).at(-1)?.seq;
-      if (upTo) {
+      if (upTo && left) {
+        const readTo = view.markShownRead((words_only ? unread : all).map((m) => m.seq));
+        conn.sendRead(readTo, view.rid);
+      } else if (upTo) {
         view.markRead(upTo);
         conn.sendRead(upTo, view.rid);
       }

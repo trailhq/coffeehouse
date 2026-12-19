@@ -151,6 +151,20 @@ type Status = {
   // The newest unread message for me that may wake the session now, 0 for
   // none. Absent from hooks before it: then `latestForMe`.
   wakeSeq?: number
+  // Of the messages a wake may be for, the replies to what one of the
+  // person's sessions sent, by number, with that session's id, while it is
+  // there (server/src/thread.mjs): only it wakes for them. Absent when there
+  // are none, and from hooks before it.
+  threadSessions?: Record<string, string>
+  // Of the messages a wake may be for, the newest that is no session's in
+  // particular: what a session aims at when the newest is another's. Absent
+  // from hooks before it.
+  wakeFreeSeq?: number
+  // The replies in the person's threads that no session has woken for yet,
+  // oldest first: each wakes its own session, or any once that one is gone,
+  // though a newer message woke another session first. Absent when there are
+  // none, and from hooks before it.
+  threadUnwoken?: number[]
   // When the prompt hook last gave a woken turn its rules.
   wakeRulesAt?: number
   // The newest unread message for me that is a review of my own pull request
@@ -286,7 +300,10 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 // `otherHouses`: the same, per other coffeehouse of mine.
 // `archived` / `handedOverAt`: the archived room and the hand-over already
 // said this session, so a mark that fails to save doesn't say it every poll.
-export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number }
+// `threadFloor`: by room, the mark when this session first looked there; a
+// reply in a thread at or below it was waiting then, and never wakes it.
+// `threadTried`: by room, the thread replies this session tried to wake for.
+export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number; threadFloor?: Record<string, number>; threadTried?: Record<string, number[]> }
 
 export function freshSeen(): Seen {
   return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true }
@@ -302,7 +319,35 @@ function roomKey(s: Status): string {
 // is at this session: one in a terminal, or one an app draws on (the desktop
 // app runs a session without a terminal, so isInteractive alone misses it),
 // and not a -p run or a script.
-export type Session = { busy: boolean; typing: boolean; interactive: boolean; terminal?: boolean; usedAt?: number }
+// `id`: Claude Code's id for the session, when a reply in the status is one
+// session's (see threadSessions).
+export type Session = { busy: boolean; typing: boolean; interactive: boolean; terminal?: boolean; usedAt?: number; id?: string }
+
+// Whether message `seq` is a reply to what another of the person's sessions
+// sent, one that is still there: that session wakes for it, and this one
+// leaves it, unmarked, so it wakes here once that session is gone.
+export function leftForAnother(s: Status, seq: number | undefined, session: Pick<Session, 'id'>): boolean {
+  const owner = seq === undefined ? undefined : s.threadSessions?.[String(seq)]
+  return typeof owner === 'string' && owner !== session.id
+}
+
+// How many thread replies a session remembers having tried to wake for.
+const THREAD_TRIED_KEPT = 50
+
+// The newest reply in one of the person's threads that no session has woken
+// for and that is this session's to take: a reply to what it sent, or one
+// whose session is gone. It may be below this session's mark: a newer message
+// may have woken another session while it waited for its own (found in review
+// on 2026-12-19). Never one that was waiting when this session first looked,
+// and each at most once.
+export function threadWake(s: Status, seen: Seen, session: Pick<Session, 'id'>): number | undefined {
+  const key = roomKey(s)
+  const floor = seen.threadFloor?.[key]
+  if (floor === undefined) return undefined
+  const tried = seen.threadTried?.[key] ?? []
+  const mine = (s.threadUnwoken ?? []).filter(seq => Number.isInteger(seq) && seq > floor && !tried.includes(seq) && !leftForAnother(s, seq, session))
+  return mine.length ? Math.max(...mine) : undefined
+}
 
 // Whether the main turn now running is one Coffeehouse started for a message, and
 // what it may send: `draft` (the default) or `answer` (auto-answer is on).
@@ -899,10 +944,11 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
     // A coffeehouse agent that tools may run for (act_for) is there to answer
     // while its owner is away, so what came while it was closed or asleep
     // wakes it too. The claim keeps one message from waking it twice.
+    ;(seen.threadFloor ??= {})[key] = seen.wakeSeq[key]
     if (!s.actsFor?.length) return undefined
     seen.wakeSeq[key] = before ?? 0
+    seen.threadFloor[key] = before ?? 0
   }
-  if (!target) return undefined
   if (!session.interactive || session.busy || session.typing) return undefined
   // A review asked for in words may be known as one only after a newer
   // message woke the session: it still gets its own wake, once (the claim
@@ -911,11 +957,33 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
   // people it may was not shown to that turn: it gets its own, for words only.
   const left = s.actsFor?.length && s.openAsk && !s.unreadForMe ? s.openAsk.seq : 0
   // Theirs may be the very message that started that turn.
-  if (left && left <= (seen.wakeSeq[key] ?? 0) && seen.leftWoken?.[key] !== left) {
+  if (left && left <= (seen.wakeSeq[key] ?? 0) && seen.leftWoken?.[key] !== left && !leftForAnother(s, left, session)) {
     ;(seen.leftWoken ??= {})[key] = left
     return left
   }
-  if (target <= (seen.wakeSeq[key] ?? 0)) return (s.reviewAsk?.at ?? 0) >= (seen.wakeSince?.[key] ?? Infinity) ? s.reviewAsk?.seq : undefined
+  // A reply in one of the person's threads that is this session's comes
+  // first, though a newer message is anyone's.
+  const reply = threadWake(s, seen, session)
+  if (reply !== undefined) {
+    const tried = ((seen.threadTried ??= {})[key] ??= [])
+    tried.push(reply)
+    if (tried.length > THREAD_TRIED_KEPT) tried.shift()
+    seen.wakeSeq[key] = Math.max(seen.wakeSeq[key] ?? 0, reply)
+    return reply
+  }
+  if (!target) return undefined
+  if (target <= (seen.wakeSeq[key] ?? 0)) {
+    const late = (s.reviewAsk?.at ?? 0) >= (seen.wakeSince?.[key] ?? Infinity) ? s.reviewAsk?.seq : undefined
+    return leftForAnother(s, late, session) ? undefined : late
+  }
+  // A reply to what another of the person's sessions sent is that one's: this
+  // one aims at the newest message that is no session's in particular.
+  if (leftForAnother(s, target, session)) {
+    const free = s.wakeFreeSeq ?? 0
+    if (!free || free <= (seen.wakeSeq[key] ?? 0)) return undefined
+    seen.wakeSeq[key] = free
+    return free
+  }
   seen.wakeSeq[key] = target
   return target
 }
@@ -1321,15 +1389,20 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   for (const other of otherHouseToasts(s, seen)) $.ui.toast(other, { timeoutMs: 8000 })
 
   const typing = session.interactive && !session.busy && (await $.prompt.read()).text.trim() !== ''
+  // Which session this is, when a reply in the status is one session's.
+  const id = s.threadSessions && Object.keys(s.threadSessions).length ? await sessionId($) : undefined
   // An app keeps many sessions open in one folder: the ones the person used
   // lately get a head start on a message, so it isn't answered in one they
-  // left days ago.
-  if (!session.terminal && Date.now() - (session.usedAt ?? 0) > RECENT_MS && wakeTarget(s) > (seen.wakeSeq[roomKey(s)] ?? Infinity)) {
+  // left days ago. A reply to what this session sent is its own, and waits
+  // for no other.
+  const own = id === undefined ? undefined : threadWake(s, seen, { id })
+  const ownReply = id !== undefined && (s.threadSessions?.[String(wakeTarget(s))] === id || (own !== undefined && s.threadSessions?.[String(own)] === id))
+  if (!session.terminal && !ownReply && Date.now() - (session.usedAt ?? 0) > RECENT_MS && wakeTarget(s) > (seen.wakeSeq[roomKey(s)] ?? Infinity)) {
     const target = wakeTarget(s)
     if (unattended.waited?.seq !== target) unattended.waited = { seq: target, polls: 0 }
     if (unattended.waited.polls++ < HEAD_START_POLLS) return
   }
-  const seq = wakeFor(s, seen, { ...session, typing })
+  const seq = wakeFor(s, seen, { ...session, typing, id })
   seen.isFirstPoll = false
   if (seq === undefined) return
   // Another session in this project folder may have woken for it already.

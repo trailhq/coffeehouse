@@ -1367,6 +1367,105 @@ test('wakeFor: one still being read for a review request waits, and wakes once i
   expect(wakeFor({ ...late, reviewAsk: { seq: 4, from: 'Anay', at: 1 } } as never, seen, idle)).toBe(undefined)
 })
 
+// Found on 2026-12-17: Rushabh's findings on one pull request, replies to
+// asks sent from that pull request's session, woke another session in the
+// folder, and buried its work in a thread it knew nothing about. A reply is
+// the session's that sent what it answers (check-inbox's status names it).
+test('wakeFor: a reply to what another session sent is left to it, and wakes here once that session is gone', () => {
+  const seen = freshSeen()
+  const idle = { interactive: true, busy: false, typing: false, id: 'mine' }
+  const quiet = { ...ME, unreadForMe: 0, latestForMe: null }
+  wakeFor(quiet as never, seen, idle)
+  seen.isFirstPoll = false
+  const reply = { ...quiet, unreadForMe: 1, latestForMe: { seq: 4, from: 'Rushabh', kind: 'answer' }, threadSessions: { 4: 'other' } }
+  expect(wakeFor(reply as never, seen, idle)).toBe(undefined)
+  expect(wakeFor(reply as never, seen, idle)).toBe(undefined)
+  // The other session is gone: the status no longer names it.
+  expect(wakeFor({ ...reply, threadSessions: {} } as never, seen, idle)).toBe(4)
+  // A reply to what this session sent wakes it.
+  const seen2 = freshSeen()
+  wakeFor(quiet as never, seen2, idle)
+  seen2.isFirstPoll = false
+  expect(wakeFor({ ...reply, threadSessions: { 4: 'mine' } } as never, seen2, idle)).toBe(4)
+})
+
+// Found in review on 2026-12-19 (PR #241): a reply to what session A sent (#2)
+// and a newer question for anyone (#3) arrived together. Both sessions aimed
+// at #3; B took it, A's mark had moved past #2, and nothing woke for the reply.
+const QUIET = { ...ME, unreadForMe: 0, latestForMe: null, wakeSeq: 0 }
+const BOTH = { ...QUIET, unreadForMe: 2, latestForMe: { seq: 3, from: 'Priya', kind: 'ask' }, wakeSeq: 3, wakeFreeSeq: 3, threadSessions: { 2: 'A' }, threadUnwoken: [2] }
+const IDLE = { interactive: true, busy: false, typing: false }
+function looked(id: string) {
+  const seen = freshSeen()
+  wakeFor(QUIET as never, seen, { ...IDLE, id })
+  seen.isFirstPoll = false
+  return seen
+}
+
+test('wakeFor: a reply to what this session sent wakes it before a newer message, and the newer one wakes another', () => {
+  expect(wakeFor(BOTH as never, looked('A'), { ...IDLE, id: 'A' })).toBe(2)
+  expect(wakeFor(BOTH as never, looked('B'), { ...IDLE, id: 'B' })).toBe(3)
+})
+
+test('wakeFor: its own reply wakes a session, once, though its mark moved past it for a newer message another session took', () => {
+  const a = looked('A')
+  expect(wakeFor({ ...BOTH, threadSessions: {}, threadUnwoken: [] } as never, a, { ...IDLE, id: 'A' })).toBe(3)
+  expect(wakeFor(BOTH as never, a, { ...IDLE, id: 'A' })).toBe(2)
+  expect(wakeFor(BOTH as never, a, { ...IDLE, id: 'A' })).toBe(undefined)
+})
+
+test('wakeFor: once the session a reply is for is gone, the reply wakes another, though a newer message woke it already', () => {
+  const b = looked('B')
+  expect(wakeFor(BOTH as never, b, { ...IDLE, id: 'B' })).toBe(3)
+  expect(wakeFor(BOTH as never, b, { ...IDLE, id: 'B' })).toBe(undefined)
+  // B read #3; A is gone, so the status names no session for #2.
+  const gone = { ...BOTH, unreadForMe: 1, latestForMe: { seq: 2, from: 'Priya', kind: 'answer' }, wakeSeq: 2, wakeFreeSeq: 2, threadSessions: undefined }
+  expect(wakeFor(gone as never, b, { ...IDLE, id: 'B' })).toBe(2)
+})
+
+test("wakeFor: when the newest message is another session's, a session aims at the newest that isn't", () => {
+  const held = { ...BOTH, latestForMe: { seq: 3, from: 'Priya', kind: 'answer' }, wakeFreeSeq: 2, threadSessions: { 3: 'A' }, threadUnwoken: [3] }
+  expect(wakeFor(held as never, looked('B'), { ...IDLE, id: 'B' })).toBe(2)
+  expect(wakeFor(held as never, looked('A'), { ...IDLE, id: 'A' })).toBe(3)
+})
+
+test('wakeFor: a reply that was waiting when the session started never wakes it', () => {
+  const seen = freshSeen()
+  expect(wakeFor(BOTH as never, seen, { ...IDLE, id: 'A' })).toBe(undefined)
+  seen.isFirstPoll = false
+  expect(wakeFor(BOTH as never, seen, { ...IDLE, id: 'A' })).toBe(undefined)
+})
+
+test('in the desktop app, a reply to what this session sent wakes it at once, though a newer message is the newest', async ($, on) => {
+  const both = { ...QUESTION, latest: { seq: 3, from: 'Rushabh', kind: 'ask' }, unreadForMe: 2, latestForMe: { seq: 3, from: 'Rushabh', kind: 'ask' }, wakeSeq: 3, wakeFreeSeq: 3, threadSessions: { 2: 's1' }, threadUnwoken: [2] }
+  const shown = engine(on, [NONE, both], 1)
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  await start($, false)
+  expect(shown.claims).toEqual(['2'])
+})
+
+test("a reply to what another of the person's sessions sent isn't claimed here", async ($, on) => {
+  const reply = { ...QUESTION, threadSessions: { 1: 'other' } }
+  const shown = engine(on, [NONE, reply, reply], 2)
+  await start($)
+  expect(shown.claims).toEqual([])
+})
+
+test("once the session a reply is for is gone, the reply wakes this one", async ($, on) => {
+  const reply = { ...QUESTION, threadSessions: { 1: 'other' } }
+  const shown = engine(on, [NONE, reply, QUESTION], 2)
+  await start($)
+  expect(shown.claims).toEqual(['1'])
+  expect(shown.claimedBy).toEqual(['s1'])
+})
+
+test('in the desktop app, the session a reply is for wakes for it at once, without the head start for the one used last', async ($, on) => {
+  const shown = engine(on, [NONE, { ...QUESTION, threadSessions: { 1: 's1' } }], 1)
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  await start($, false)
+  expect(shown.claims).toEqual(['1'])
+})
+
 // Found in review on 2026-12-10: a lunch question woke a review turn because a
 // review request was still waiting. Only the request's own wake reviews.
 test('a wake for an ordinary message while a review request waits is no review', () => {

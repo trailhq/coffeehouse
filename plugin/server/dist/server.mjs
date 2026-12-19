@@ -3268,8 +3268,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path21) {
-      let input2 = path21;
+    function removeDotSegments(path22) {
+      let input2 = path22;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3343,11 +3343,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path21) {
-      if (path21 === "" || path21[0] === "/") {
-        return removeDotSegments(path21);
+    function removeDotSegmentsRelative(path22) {
+      if (path22 === "" || path22[0] === "/") {
+        return removeDotSegments(path22);
       }
-      const segments = path21.split("/");
+      const segments = path22.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3710,8 +3710,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path21 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path21 && path21 !== "/" ? path21 : void 0;
+        const path22 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path22 && path22 !== "/" ? path22 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs17, exportName) {
+    function addFormats(ajv, list, fs18, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs17[f]);
+        ajv.addFormat(f, fs18[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -8063,14 +8063,14 @@ var require_util2 = __commonJS({
         }
         const port = url2.port != null ? url2.port : url2.protocol === "https:" ? 443 : 80;
         let origin = url2.origin != null ? url2.origin : `${url2.protocol || ""}//${url2.hostname || ""}:${port}`;
-        let path21 = url2.path != null ? url2.path : `${url2.pathname || ""}${url2.search || ""}`;
+        let path22 = url2.path != null ? url2.path : `${url2.pathname || ""}${url2.search || ""}`;
         if (origin[origin.length - 1] === "/") {
           origin = origin.slice(0, origin.length - 1);
         }
-        if (path21 && path21[0] !== "/") {
-          path21 = `/${path21}`;
+        if (path22 && path22[0] !== "/") {
+          path22 = `/${path22}`;
         }
-        return new URL(`${origin}${path21}`);
+        return new URL(`${origin}${path22}`);
       }
       if (!isHttpOrHttpsPrefixed(url2.origin || url2.protocol)) {
         throw new InvalidArgumentError("Invalid URL protocol: the URL must start with `http:` or `https:`.");
@@ -8521,39 +8521,39 @@ var require_diagnostics = __commonJS({
       });
       diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
         const {
-          request: { method, path: path21, origin }
+          request: { method, path: path22, origin }
         } = evt;
-        debuglog("sending request to %s %s/%s", method, origin, path21);
+        debuglog("sending request to %s %s/%s", method, origin, path22);
       });
       diagnosticsChannel.channel("undici:request:headers").subscribe((evt) => {
         const {
-          request: { method, path: path21, origin },
+          request: { method, path: path22, origin },
           response: { statusCode }
         } = evt;
         debuglog(
           "received response to %s %s/%s - HTTP %d",
           method,
           origin,
-          path21,
+          path22,
           statusCode
         );
       });
       diagnosticsChannel.channel("undici:request:trailers").subscribe((evt) => {
         const {
-          request: { method, path: path21, origin }
+          request: { method, path: path22, origin }
         } = evt;
-        debuglog("trailers received from %s %s/%s", method, origin, path21);
+        debuglog("trailers received from %s %s/%s", method, origin, path22);
       });
       diagnosticsChannel.channel("undici:request:error").subscribe((evt) => {
         const {
-          request: { method, path: path21, origin },
+          request: { method, path: path22, origin },
           error: error62
         } = evt;
         debuglog(
           "request to %s %s/%s errored - %s",
           method,
           origin,
-          path21,
+          path22,
           error62.message
         );
       });
@@ -8602,9 +8602,9 @@ var require_diagnostics = __commonJS({
         });
         diagnosticsChannel.channel("undici:client:sendHeaders").subscribe((evt) => {
           const {
-            request: { method, path: path21, origin }
+            request: { method, path: path22, origin }
           } = evt;
-          debuglog("sending request to %s %s/%s", method, origin, path21);
+          debuglog("sending request to %s %s/%s", method, origin, path22);
         });
       }
       diagnosticsChannel.channel("undici:websocket:open").subscribe((evt) => {
@@ -8667,7 +8667,7 @@ var require_request = __commonJS({
     var kHandler = /* @__PURE__ */ Symbol("handler");
     var Request = class {
       constructor(origin, {
-        path: path21,
+        path: path22,
         method,
         body,
         headers,
@@ -8682,11 +8682,11 @@ var require_request = __commonJS({
         expectContinue,
         servername
       }, handler) {
-        if (typeof path21 !== "string") {
+        if (typeof path22 !== "string") {
           throw new InvalidArgumentError("path must be a string");
-        } else if (path21[0] !== "/" && !(path21.startsWith("http://") || path21.startsWith("https://")) && method !== "CONNECT") {
+        } else if (path22[0] !== "/" && !(path22.startsWith("http://") || path22.startsWith("https://")) && method !== "CONNECT") {
           throw new InvalidArgumentError("path must be an absolute URL or start with a slash");
-        } else if (invalidPathRegex.test(path21)) {
+        } else if (invalidPathRegex.test(path22)) {
           throw new InvalidArgumentError("invalid request path");
         }
         if (typeof method !== "string") {
@@ -8752,7 +8752,7 @@ var require_request = __commonJS({
         this.completed = false;
         this.aborted = false;
         this.upgrade = upgrade || null;
-        this.path = query ? buildURL(path21, query) : path21;
+        this.path = query ? buildURL(path22, query) : path22;
         this.origin = origin;
         this.idempotent = idempotent == null ? method === "HEAD" || method === "GET" : idempotent;
         this.blocking = blocking == null ? false : blocking;
@@ -13457,7 +13457,7 @@ var require_client_h1 = __commonJS({
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
     function writeH1(client, request) {
-      const { method, path: path21, host, upgrade, blocking, reset } = request;
+      const { method, path: path22, host, upgrade, blocking, reset } = request;
       let { body, headers, contentLength } = request;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH" || method === "QUERY" || method === "PROPFIND" || method === "PROPPATCH";
       if (util2.isFormDataLike(body)) {
@@ -13538,7 +13538,7 @@ var require_client_h1 = __commonJS({
       if (blocking) {
         socket[kBlocking] = true;
       }
-      let header = `${method} ${path21} HTTP/1.1\r
+      let header = `${method} ${path22} HTTP/1.1\r
 `;
       if (typeof host === "string") {
         header += `host: ${host}\r
@@ -14067,7 +14067,7 @@ var require_client_h2 = __commonJS({
     }
     function writeH2(client, request) {
       const session = client[kHTTP2Session];
-      const { method, path: path21, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+      const { method, path: path22, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
       let { body } = request;
       if (upgrade) {
         util2.errorRequest(client, request, new Error("Upgrade not supported for H2"));
@@ -14164,7 +14164,7 @@ var require_client_h2 = __commonJS({
         });
         return true;
       }
-      headers[HTTP2_HEADER_PATH] = path21;
+      headers[HTTP2_HEADER_PATH] = path22;
       headers[HTTP2_HEADER_SCHEME] = "https";
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
@@ -14517,10 +14517,10 @@ var require_redirect_handler = __commonJS({
           return this.handler.onHeaders(statusCode, headers, resume, statusText);
         }
         const { origin, pathname, search } = util2.parseURL(new URL(this.location, this.opts.origin && new URL(this.opts.path, this.opts.origin)));
-        const path21 = search ? `${pathname}${search}` : pathname;
+        const path22 = search ? `${pathname}${search}` : pathname;
         const crossOrigin = !this.opts.origin || new URL(this.opts.origin).origin !== origin;
         this.opts.headers = cleanRequestHeaders(this.opts.headers, statusCode === 303, crossOrigin);
-        this.opts.path = path21;
+        this.opts.path = path22;
         if (crossOrigin && this.opts.servername != null) {
           this.opts.servername = null;
         }
@@ -15762,10 +15762,10 @@ var require_proxy_agent = __commonJS({
         };
         const {
           origin,
-          path: path21 = "/",
+          path: path22 = "/",
           headers = {}
         } = opts;
-        opts.path = origin + path21;
+        opts.path = origin + path22;
         if (!("host" in headers) && !("Host" in headers)) {
           const { host } = new URL2(origin);
           headers.host = host;
@@ -17747,20 +17747,20 @@ var require_mock_utils = __commonJS({
       }
       return true;
     }
-    function safeUrl(path21) {
-      if (typeof path21 !== "string") {
-        return path21;
+    function safeUrl(path22) {
+      if (typeof path22 !== "string") {
+        return path22;
       }
-      const pathSegments = path21.split("?");
+      const pathSegments = path22.split("?");
       if (pathSegments.length !== 2) {
-        return path21;
+        return path22;
       }
       const qp = new URLSearchParams(pathSegments.pop());
       qp.sort();
       return [...pathSegments, qp.toString()].join("?");
     }
-    function matchKey(mockDispatch2, { path: path21, method, body, headers }) {
-      const pathMatch = matchValue(mockDispatch2.path, path21);
+    function matchKey(mockDispatch2, { path: path22, method, body, headers }) {
+      const pathMatch = matchValue(mockDispatch2.path, path22);
       const methodMatch = matchValue(mockDispatch2.method, method);
       const bodyMatch = typeof mockDispatch2.body !== "undefined" ? matchValue(mockDispatch2.body, body) : true;
       const headersMatch = matchHeaders(mockDispatch2, headers);
@@ -17782,7 +17782,7 @@ var require_mock_utils = __commonJS({
     function getMockDispatch(mockDispatches, key) {
       const basePath = key.query ? buildURL(key.path, key.query) : key.path;
       const resolvedPath = typeof basePath === "string" ? safeUrl(basePath) : basePath;
-      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path21 }) => matchValue(safeUrl(path21), resolvedPath));
+      let matchedMockDispatches = mockDispatches.filter(({ consumed }) => !consumed).filter(({ path: path22 }) => matchValue(safeUrl(path22), resolvedPath));
       if (matchedMockDispatches.length === 0) {
         throw new MockNotMatchedError(`Mock dispatch not matched for path '${resolvedPath}'`);
       }
@@ -17820,9 +17820,9 @@ var require_mock_utils = __commonJS({
       }
     }
     function buildKey(opts) {
-      const { path: path21, method, body, headers, query } = opts;
+      const { path: path22, method, body, headers, query } = opts;
       return {
-        path: path21,
+        path: path22,
         method,
         body,
         headers,
@@ -18285,10 +18285,10 @@ var require_pending_interceptors_formatter = __commonJS({
       }
       format(pendingInterceptors) {
         const withPrettyHeaders = pendingInterceptors.map(
-          ({ method, path: path21, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
+          ({ method, path: path22, data: { statusCode }, persist, times, timesInvoked, origin }) => ({
             Method: method,
             Origin: origin,
-            Path: path21,
+            Path: path22,
             "Status code": statusCode,
             Persistent: persist ? PERSISTENT : NOT_PERSISTENT,
             Invocations: timesInvoked,
@@ -23176,9 +23176,9 @@ var require_util7 = __commonJS({
         }
       }
     }
-    function validateCookiePath(path21) {
-      for (let i = 0; i < path21.length; ++i) {
-        const code2 = path21.charCodeAt(i);
+    function validateCookiePath(path22) {
+      for (let i = 0; i < path22.length; ++i) {
+        const code2 = path22.charCodeAt(i);
         if (code2 < 32 || // exclude CTLs (0-31)
         code2 > 126 || // exclude DEL and non-ascii
         code2 === 59) {
@@ -26110,11 +26110,11 @@ var require_undici = __commonJS({
           if (typeof opts.path !== "string") {
             throw new InvalidArgumentError("invalid opts.path");
           }
-          let path21 = opts.path;
+          let path22 = opts.path;
           if (!opts.path.startsWith("/")) {
-            path21 = `/${path21}`;
+            path22 = `/${path22}`;
           }
-          url2 = new URL(util2.parseOrigin(url2).origin + path21);
+          url2 = new URL(util2.parseOrigin(url2).origin + path22);
         } else {
           if (!opts) {
             opts = typeof url2 === "object" ? url2 : {};
@@ -30324,8 +30324,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path21, errorMaps, issueData } = params;
-  const fullPath = [...path21, ...issueData.path || []];
+  const { data, path: path22, errorMaps, issueData } = params;
+  const fullPath = [...path22, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -30440,11 +30440,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path21, key) {
+  constructor(parent, value, path22, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path21;
+    this._path = path22;
     this._key = key;
   }
   get path() {
@@ -34399,10 +34399,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path21) {
-  if (!path21)
+function getElementAtPath(obj, path22) {
+  if (!path22)
     return obj;
-  return path21.reduce((acc, key) => acc?.[key], obj);
+  return path22.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -34742,11 +34742,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path21, issues) {
+function prefixIssues(path22, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path21);
+    iss.path.unshift(path22);
     return iss;
   });
 }
@@ -35208,16 +35208,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path21 = []) => {
+  const processError = (error63, path22 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path21, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path22, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path21, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path21, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else {
-        const fullpath = [...path21, ...issue2.path];
+        const fullpath = [...path22, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -35256,17 +35256,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path21 = []) => {
+  const processError = (error63, path22 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path21, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path22, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path21, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path21, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else {
-        const fullpath = [...path21, ...issue2.path];
+        const fullpath = [...path22, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -35305,8 +35305,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path21 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path21) {
+  const path22 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path22) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -50857,11 +50857,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path21) {
-  if (path21.length === 0) {
+function getDotPath(path22) {
+  if (path22.length === 0) {
     return "object root";
   }
-  return path21.reduce((acc, seg, index) => {
+  return path22.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -53088,13 +53088,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path21 = ref.slice(1).split("/").filter(Boolean);
-  if (path21.length === 0) {
+  const path22 = ref.slice(1).split("/").filter(Boolean);
+  if (path22.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path21[0] === defsKey) {
-    const key = path21[1] === void 0 ? void 0 : decodeJSONPointerSegment(path21[1]);
+  if (path22[0] === defsKey) {
+    const key = path22[1] === void 0 ? void 0 : decodeJSONPointerSegment(path22[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -59077,6 +59077,16 @@ function realOrResolved(dir) {
 function sessionFile(home2, pid) {
   return path3.join(home2, "sessions", `${pid}.json`);
 }
+var BOUND_FRESH_MS = 10 * 60 * 1e3;
+var PLAIN_SESSION = /^[A-Za-z0-9_-]{1,128}$/;
+function readBound(home2, pid) {
+  try {
+    return JSON.parse(fs3.readFileSync(sessionFile(home2, pid), "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw new Error(`coffeehouse: ${sessionFile(home2, pid)} is unreadable: ${err.message}`);
+  }
+}
 function boundPluginRoot(home2, pid) {
   try {
     const root = JSON.parse(fs3.readFileSync(sessionFile(home2, pid), "utf8")).pluginRoot;
@@ -59084,6 +59094,33 @@ function boundPluginRoot(home2, pid) {
   } catch {
     return null;
   }
+}
+function boundSessionId(home2, pid) {
+  try {
+    const id = readBound(home2, pid)?.sessionId;
+    return typeof id === "string" && PLAIN_SESSION.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+function boundSessions(home2) {
+  let names;
+  try {
+    names = fs3.readdirSync(path3.join(home2, "sessions"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names) {
+    const m = /^(\d+)\.json$/.exec(name);
+    if (!m) continue;
+    try {
+      const b = readBound(home2, m[1]);
+      if (b) out.push({ pid: Number(m[1]), sessionId: typeof b.sessionId === "string" ? b.sessionId : null, at: Number.isFinite(b.at) ? b.at : null });
+    } catch {
+    }
+  }
+  return out;
 }
 function boundPluginVersion(home2, pid) {
   try {
@@ -59503,7 +59540,17 @@ function isRoomId(id) {
   return typeof id === "string" && ROOM_ID2.test(id);
 }
 var HOOK_SEQ_MARKS = ["wakeSeq", "notifiedSeq", "toolNotifiedSeq", "toldFor", "stopToldFor", "lookedSeq", "repliesReadSeq", "pendingWake", "wakeReview", "wakeRulesText"];
-var ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
+var ROOM_STATE = ["lastSeq", "readSeq", "readAhead", "receiptSeq", "reads", "unreadable", "reactionsTold"];
+var SENT_FROM_FILE = "sent-from.json";
+var SENT_FROM_KEEP = 500;
+function readSentFrom(home2) {
+  try {
+    const all = JSON.parse(fs3.readFileSync(path3.join(home2, SENT_FROM_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
 var Store = class _Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
   // room's: its messages, read marks and hook state live in rooms/<rid>/
@@ -59694,18 +59741,28 @@ var Store = class _Store {
     }
     return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
   }
-  updateState(patch) {
-    if (this.rid) {
-      const own2 = {};
-      const rest = {};
-      for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own2 : rest)[k] = v;
-      if (Object.keys(own2).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own2, updatedAt: Date.now() });
-      if (Object.keys(rest).length) this.house().updateState(rest);
-      return this.state();
-    }
-    const next = { ...this.state(), ...patch, updatedAt: Date.now() };
-    this.writeJson("state.json", next);
-    return next;
+  // Changes state.json under its lock, from what it holds at that moment:
+  // `change` is a patch, or a function of the current state that returns one
+  // (or nothing, to leave it). Two sessions marking what they read at once
+  // can't undo each other's marks (found in review on 2026-12-19). Returns
+  // the state.
+  updateState(change) {
+    this.ensureDir();
+    return this.withLock("state.lock", () => {
+      const patch = typeof change === "function" ? change(this.state()) : change;
+      if (!patch) return this.state();
+      if (this.rid) {
+        const own2 = {};
+        const rest = {};
+        for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own2 : rest)[k] = v;
+        if (Object.keys(own2).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own2, updatedAt: Date.now() });
+        if (Object.keys(rest).length) this.house().updateState(rest);
+        return this.state();
+      }
+      const next = { ...this.state(), ...patch, updatedAt: Date.now() };
+      this.writeJson("state.json", next);
+      return next;
+    });
   }
   // When a session in this project last had a turn with someone at the
   // keyboard, written by the hooks and reported to the relay by whichever
@@ -59733,6 +59790,28 @@ var Store = class _Store {
   }
   hookState() {
     return { notifiedSeq: 0, ...this.readJson("hook-state.json", {}) };
+  }
+  // Which of the person's sessions sent each of their messages, by the
+  // message's id: on this machine only, never in a message or a frame (see
+  // thread.mjs). Kept in the Coffeehouse home for every folder, room and
+  // coffeehouse, as the person's wake claims are: a session in another clone
+  // in the same room leaves a reply to one of these alone too (found in
+  // review on 2026-12-19).
+  noteSentFrom(id, session, now = Date.now()) {
+    if (typeof id !== "string" || !id || typeof session !== "string" || !PLAIN_SESSION.test(session)) return;
+    withHomeLock(this.home, "sent-from.lock", () => {
+      const kept = { ...readSentFrom(this.home), [id]: { session, at: now } };
+      const newest = Object.entries(kept).filter(([, v]) => v && typeof v.session === "string" && Number.isFinite(v.at)).sort((a, b) => b[1].at - a[1].at).slice(0, SENT_FROM_KEEP);
+      const file2 = path3.join(this.home, SENT_FROM_FILE);
+      const tmp = `${file2}.${process.pid}.tmp`;
+      fs3.writeFileSync(tmp, JSON.stringify(Object.fromEntries(newest), null, 2), { mode: FILE_MODE });
+      fs3.renameSync(tmp, file2);
+    });
+  }
+  // The session message `id` was sent from, or null when none was recorded.
+  sentFrom(id) {
+    const s = typeof id === "string" ? readSentFrom(this.home)[id]?.session : null;
+    return typeof s === "string" && PLAIN_SESSION.test(s) ? s : null;
   }
   // Every session's hooks and every server's wake check in this folder write
   // this one file, so a change is made under its lock, from what the file
@@ -59844,7 +59923,15 @@ var Store = class _Store {
     const room = this.room();
     if (!room) return [];
     const { readSeq } = this.state();
-    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name);
+    const ahead = this.readAhead(readSeq);
+    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name && !ahead.has(m.seq));
+  }
+  // The messages past readSeq that were read out of turn (see markShownRead).
+  // A plugin before them never writes the list, and moving readSeq past one
+  // drops it.
+  readAhead(readSeq = this.state().readSeq) {
+    const list = this.state().readAhead;
+    return new Set(Array.isArray(list) ? list.filter((n) => Number.isInteger(n) && n > readSeq) : []);
   }
   // Whether a teammate's message is meant for me, which decides what wakes my
   // session, pops up, and waits on my answer. It is when it names me in `to`,
@@ -59984,8 +60071,41 @@ var Store = class _Store {
     for (const [name, m] of latest) if (m.status === "away") out[name] = { note: quotedNote(m.body), since: m.ts };
     return out;
   }
+  // Marks read everything up to `seq`. Decided under the state's lock, from
+  // the mark at that moment, so it never moves back.
   markRead(seq) {
-    if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
+    this.updateState((st) => {
+      const readSeq = st.readSeq ?? 0;
+      if (seq <= readSeq) return null;
+      if (!Array.isArray(st.readAhead) || !st.readAhead.length) return { readSeq: seq };
+      return this.shownRead(st, this.messages().filter((m) => m.seq > readSeq && m.seq <= seq).map((m) => m.seq)).patch;
+    });
+  }
+  // Marks read the messages one session was shown, when another's were left
+  // unread among them (see thread.mjs): readSeq moves up to the first message
+  // still unread, and those shown past it are kept in readAhead. Returns the
+  // new readSeq, for the relay's read receipt.
+  markShownRead(seqs) {
+    let upTo = 0;
+    this.updateState((st) => {
+      const shown = this.shownRead(st, seqs);
+      upTo = shown.upTo;
+      return shown.patch;
+    });
+    return upTo;
+  }
+  // The marks for having been shown `seqs`, from state `st`.
+  shownRead(st, seqs) {
+    const me = this.room()?.name;
+    const readSeq = st.readSeq ?? 0;
+    const ahead = new Set(Array.isArray(st.readAhead) ? st.readAhead.filter((n) => Number.isInteger(n) && n > readSeq) : []);
+    for (const n of seqs) if (Number.isInteger(n) && n > readSeq) ahead.add(n);
+    let upTo = readSeq;
+    for (const m of this.messages().filter((x) => x.seq > readSeq).sort((a, b) => a.seq - b.seq)) {
+      if (m.from !== me && !ahead.has(m.seq)) break;
+      upTo = m.seq;
+    }
+    return { upTo, patch: { readSeq: upTo, readAhead: [...ahead].filter((n) => n > upTo).sort((a, b) => a - b) } };
   }
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
   // room's own store: forgets only that room's local copy.
@@ -62233,7 +62353,7 @@ var RELAY_FALLBACK = /relay\. POST \/rooms/i;
 var WebSocketImpl = import_websocket.default;
 var handOverField = (v, key) => isPlainName(v?.[key]) && Number.isFinite(v?.at) ? { [key]: v[key], at: v.at } : null;
 var handedOverField = (v) => isPlainName(v?.from) && isPlainName(v?.to) && Number.isFinite(v?.at) ? { from: v.from, to: v.to, at: v.at } : null;
-var relayFetch = (relayUrl, path21, init, fetchImpl = fetch) => fetchImpl(new URL(path21, relayUrl), init);
+var relayFetch = (relayUrl, path22, init, fetchImpl = fetch) => fetchImpl(new URL(path22, relayUrl), init);
 var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
@@ -62818,9 +62938,19 @@ var RelayConnection = class {
   // time zone. Someone who opted out of the counts sends neither.
   // id: the message's own id, for a message several of the person's
   // processes may send (the relay keeps one per id); left out, a new one.
-  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person", id: given = null }, timeoutMs = 1e4) {
+  // session: which of the person's sessions sends it, kept on this machine by
+  // the message's id so a reply wakes that session (thread.mjs). It goes in
+  // neither the sealed message nor the frame.
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person", id: given = null, session = null }, timeoutMs = 1e4) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = typeof given === "string" && given ? given : randomUUID();
+    if (session) {
+      try {
+        this.store.noteSentFrom(id, session);
+      } catch (err) {
+        this.log(`coffeehouse: couldn't note which session sent a message: ${err.message}`);
+      }
+    }
     const client = plainClient(this.client());
     const key = room ? this.keyForRoom(room) : this.room.key;
     const payload = await encrypt(
@@ -63340,6 +63470,10 @@ function currentProjectDir() {
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, HOST_PID) ?? projectDirFrom();
+}
+function currentSession() {
+  if (FEATURES.serverWake) return sessionId;
+  return boundSessionId(home, HOST_PID);
 }
 function currentPluginVersion() {
   if (FEATURES.serverWake) return sessionId ? agentSessionPluginVersion(home, sessionId) : null;
@@ -65411,6 +65545,76 @@ function markOffline() {
 // src/wake-command.mjs
 import { spawn as spawn5 } from "node:child_process";
 
+// src/attended.mjs
+import fs13 from "node:fs";
+import path15 from "node:path";
+var FILE2 = "typed-sessions.json";
+var NOT_TYPED = /* @__PURE__ */ new Set(["scheduled-trigger", "peer", "peer-send-message", "coordinator", "projects-relay", "observer", "observer-activity"]);
+var DESKTOP_NOT_TYPED = /* @__PURE__ */ new Set(["sdk", "unclassified", "task-notification", "auto-continuation", ...NOT_TYPED]);
+function readAll2(home2) {
+  try {
+    const all = JSON.parse(fs13.readFileSync(path15.join(home2, FILE2), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+var plainId = (session) => typeof session === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(session);
+function nobodyThere(home2, session, env = process.env) {
+  const kept = plainId(session) ? readAll2(home2)[session] : void 0;
+  if (kept?.typed === true) return false;
+  if (env.CLAUDE_CODE_SESSION_ATTENDED === "0" || env.CLAUDE_CODE_HOST_SCHEDULED_RUN === "1") return true;
+  return kept?.typed === false;
+}
+
+// src/thread.mjs
+var MAX_DEPTH = 50;
+function threadSession(store2, seq, messages = store2.messages()) {
+  const me = store2.room()?.name;
+  if (!me) return null;
+  const bySeq = new Map(messages.map((m) => [m.seq, m]));
+  let at = bySeq.get(seq);
+  const seen = /* @__PURE__ */ new Set();
+  for (let depth = 0; at && depth < MAX_DEPTH; depth++) {
+    const parentSeq = at.reply_to;
+    if (!Number.isInteger(parentSeq) || parentSeq >= at.seq || seen.has(parentSeq)) return null;
+    seen.add(parentSeq);
+    const parent = bySeq.get(parentSeq);
+    if (!parent) return null;
+    if (parent.from === me) {
+      const session = store2.sentFrom(parent.id);
+      if (session) return session;
+    }
+    at = parent;
+  }
+  return null;
+}
+function sessionLive(home2, sid, { hook = null, now = Date.now() } = {}) {
+  if (typeof sid !== "string" || !sid) return false;
+  if (nobodyThere(home2, sid, {})) return false;
+  if (liveSessions(hook?.sessions, now)[sid] !== void 0) return true;
+  return boundSessions(home2).some((b) => b.sessionId === sid && Number.isFinite(b.at) && now - b.at < STALE_SESSION_MS && isAlive(b.pid));
+}
+function liveThreadSessions(store2, home2, seqs, { hook = null, now = Date.now() } = {}) {
+  const messages = store2.messages();
+  const live = /* @__PURE__ */ new Map();
+  const out = {};
+  for (const seq of new Set(seqs)) {
+    if (!Number.isInteger(seq)) continue;
+    const sid = threadSession(store2, seq, messages);
+    if (!sid) continue;
+    if (!live.has(sid)) live.set(sid, sessionLive(home2, sid, { hook, now }));
+    if (live.get(sid)) out[seq] = sid;
+  }
+  return out;
+}
+function unwokenThreadReplies(store2, home2, messages) {
+  const roomId = wakeClaimRoom(store2);
+  if (!roomId) return [];
+  const all = store2.messages();
+  return messages.filter((m) => threadSession(store2, m.seq, all) !== null && !memberWakeFired(home2, roomId, m.seq, m.ts)).map((m) => m.seq);
+}
+
 // src/wake.mjs
 var WAKE_MARK2 = "arrived while this session was idle";
 var AUTOMATIC_NOTE_MS = 10 * 60 * 1e3;
@@ -65485,18 +65689,43 @@ function wakeCommand(template, { session, prompt, plugin = "" }) {
 function nextWake({ store: store2, seen, autoAnswer = false, agent = null, people = null, now = Date.now() }) {
   const forMe = store2.wakeable(now);
   const reviews = reviewAsksWaiting(store2, now);
-  let latest = [...forMe, ...reviews].reduce((a, m) => !a || m.seq > a.seq ? m : a, null);
+  const newest = (list) => list.reduce((a, m) => !a || m.seq > a.seq ? m : a, null);
   const hook = store2.hookState();
   if (!seen.started) {
     seen.started = true;
     seen.since = now;
-    seen.lastWakeSeq = latest?.seq ?? 0;
+    seen.lastWakeSeq = newest([...forMe, ...reviews])?.seq ?? 0;
+    seen.threadFloor = seen.lastWakeSeq;
     return null;
   }
-  const late2 = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
-  if (late2) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
-  if (!latest) return null;
-  if (!idleSession(hook, now, agent)) return null;
+  const owners = threadOwners(store2, [...forMe, ...reviews], hook, now);
+  const pickFor = (owner) => (h) => owner ? idleSessions(h, now, agent).includes(owner) ? owner : null : idleSession(h, now, agent);
+  let latest = null;
+  let pick3 = null;
+  const tried = seen.threadTried ??= [];
+  for (const seq of threadReplies(store2, forMe).reverse()) {
+    if (!(seq > (seen.threadFloor ?? Infinity)) || tried.includes(seq)) continue;
+    const owner = owners[seq] ?? null;
+    if (owner && !agentSessions(hook, now, agent).includes(owner)) continue;
+    if (!pickFor(owner)(hook)) continue;
+    latest = forMe.find((m) => m.seq === seq);
+    pick3 = pickFor(owner);
+    tried.push(seq);
+    if (tried.length > THREAD_TRIED_KEPT) tried.shift();
+    break;
+  }
+  const inThread = Boolean(latest);
+  let late2 = false;
+  if (!latest) {
+    latest = newest([...forMe, ...reviews].filter((m) => owners[m.seq] === void 0));
+    late2 = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
+    if (late2) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
+    if (!latest) return null;
+    const owner = owners[latest.seq] ?? null;
+    if (owner && !agentSessions(hook, now, agent).includes(owner)) return null;
+    pick3 = pickFor(owner);
+    if (!pick3(hook)) return null;
+  }
   seen.lastWakeSeq = Math.max(latest.seq, seen.lastWakeSeq ?? 0);
   const mode = autoAnswer ? "answer" : "draft";
   const review = reviews.some((m) => m.seq === latest.seq);
@@ -65505,9 +65734,9 @@ function nextWake({ store: store2, seen, autoAnswer = false, agent = null, peopl
   let session = null;
   const roomId = wakeClaimRoom(store2);
   store2.updateHookState((h) => {
-    if (!late2 && latest.seq <= (h.wakeSeq ?? 0)) return null;
+    if (!late2 && !inThread && latest.seq <= (h.wakeSeq ?? 0)) return null;
     const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);
-    const idle = idleSession(h, now, agent);
+    const idle = pick3(h);
     if (!idle) return null;
     if (!roomId || !claimMemberWake(store2.home, roomId, latest.seq, now, latest.ts)) return { wakeSeq };
     session = idle;
@@ -65534,11 +65763,31 @@ function dropSession(hook, id) {
   };
 }
 function idleSession(hook, now = Date.now(), agent = null) {
-  const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
-  const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
-  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a);
-  return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
+  return idleSessions(hook, now, agent)[0] ?? null;
 }
+function idleSessions(hook, now = Date.now(), agent = null) {
+  const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
+  return agentSessions(hook, now, agent).filter((id) => !running(hook.turns?.[id]));
+}
+function agentSessions(hook, now, agent) {
+  const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
+  return Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a).map(([id]) => id);
+}
+function threadOwners(store2, messages, hook, now) {
+  try {
+    return liveThreadSessions(store2, store2.home, messages.map((m) => m.seq), { hook, now });
+  } catch {
+    return {};
+  }
+}
+function threadReplies(store2, messages) {
+  try {
+    return unwokenThreadReplies(store2, store2.home, messages);
+  } catch {
+    return [];
+  }
+}
+var THREAD_TRIED_KEPT = 50;
 
 // src/wake-command.mjs
 var WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
@@ -65833,6 +66082,15 @@ ${report.body}`;
 }
 
 // src/tools/messages.mjs
+function heldForOthers(view, messages, session) {
+  try {
+    const owners = liveThreadSessions(view, home, messages.map((m) => m.seq), { hook: view.hookState() });
+    return Object.fromEntries(Object.entries(owners).filter(([, sid]) => sid !== session));
+  } catch (err) {
+    log(`coffeehouse: couldn't tell which session a reply is for: ${err.message}`);
+    return {};
+  }
+}
 function formatMessages(messages, view = store.current()) {
   const me = view?.room()?.name;
   return messages.map((m) => {
@@ -65921,7 +66179,7 @@ function registerMessages(tool2) {
       try {
         seq = await sendLabelled(
           { store: target.house, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log },
-          (sentBy) => conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy })
+          (sentBy) => conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy, session: currentSession() })
         );
       } catch (err) {
         return fail(`Not sent: ${err.message}.`);
@@ -66003,12 +66261,18 @@ ${PEER_FRAME}
 
 In your other rooms${target.other ? " there" : ""}: ${other.join(", ")}. Read one with the inbox tool and its room name${target.other ? " and the same house" : ""}.` : "") + (target.other ? "" : otherHousesLine());
       const where = `${target.other ? `Coffeehouse "${target.other.name}". ` : ""}${view.rid || target.house.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : ""}`;
-      const all = view.unread();
+      const everyUnread = view.unread();
+      const leftFor = grouped ? {} : heldForOthers(view, everyUnread, currentSession());
+      const all = everyUnread.filter((m) => !leftFor[m.seq]);
+      const left = Object.keys(leftFor).length;
+      const leftLine = left ? `
+
+${left} ${left === 1 ? "reply" : "replies"} to what another of your user's sessions sent ${left === 1 ? "is" : "are"} left for that session, which reads ${left === 1 ? "it" : "them"} with the work ${left === 1 ? "it's" : "they're"} about. Leave ${left === 1 ? "it" : "them"} unless your user asks.` : "";
       const unread = marked_only || words_only ? shownInTurn(settings(home), view, words_only === true, all) : all;
       const hidden = all.length - unread.length;
-      const others2 = hidden ? `
+      const others2 = (hidden ? `
 
-${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "";
+${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "") + leftLine;
       const marked = reactionsToTell(view);
       const withMarked = (said) => text(marked ? `${said}
 
@@ -66052,7 +66316,10 @@ ${formatMessages(toReview, view)}` : "");
         return withMarked(`${where}${formatSections(sections, view)}${reviewsLeft}${also}`);
       }
       const upTo = (words_only ? unread : all).at(-1)?.seq;
-      if (upTo) {
+      if (upTo && left) {
+        const readTo = view.markShownRead((words_only ? unread : all).map((m) => m.seq));
+        conn.sendRead(readTo, view.rid);
+      } else if (upTo) {
         view.markRead(upTo);
         conn.sendRead(upTo, view.rid);
       }
@@ -66386,11 +66653,11 @@ function registerOwner(tool2) {
 }
 
 // src/tools/review.mjs
-import fs14 from "node:fs";
+import fs15 from "node:fs";
 
 // src/review-runner.mjs
-import fs13 from "node:fs";
-import path15 from "node:path";
+import fs14 from "node:fs";
+import path16 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/review-prompt.mjs
@@ -66408,7 +66675,7 @@ var POST_DENY = [
 
 // src/review-runner.mjs
 var PUT_OFF_MS = 2 * 60 * 1e3;
-var PLUGIN_ROOT2 = path15.resolve(path15.dirname(fileURLToPath2(import.meta.url)), "../..");
+var PLUGIN_ROOT2 = path16.resolve(path16.dirname(fileURLToPath2(import.meta.url)), "../..");
 var PERSONS = new RegExp(
   "^CLAUDE_(?:" + [
     "CONFIG_DIR",
@@ -66438,7 +66705,7 @@ function startRunFor(store2, seq, commit, now = Date.now()) {
     else if (LIVE.has(r.state) && !r.inSession && !r.launched && !runnerAlive(r, now)) take();
     return { ...r };
   });
-  fs13.mkdirSync(path15.dirname(run4.resultFile), { recursive: true, mode: 448 });
+  fs14.mkdirSync(path16.dirname(run4.resultFile), { recursive: true, mode: 448 });
   return run4;
 }
 var FINISHABLE = /* @__PURE__ */ new Set([...LIVE, "drafted", "held"]);
@@ -66551,7 +66818,7 @@ function registerReview(tool2) {
           if (!run4) throw new Error(`#${seq} is no longer waiting for a review`);
           if (run4.state === "posted") return text(`Your user's review of ${prShort(run4.pr)} is already posted on GitHub: ${run4.posted?.url}. Nothing more was posted.`);
           if (!run4.inSession || run4.state !== "running") return text(`Not handed in: Coffeehouse's review of ${prShort(run4.pr)} at this commit is ${run4.inSession ? run4.state : `under way elsewhere (${run4.state})`}. Tell your user in one line.`);
-          fs14.writeFileSync(run4.resultFile, JSON.stringify({ body, comments: comments ?? [], verdict: verdict ?? "", commit: review.commit }), { mode: 384 });
+          fs15.writeFileSync(run4.resultFile, JSON.stringify({ body, comments: comments ?? [], verdict: verdict ?? "", commit: review.commit }), { mode: 384 });
           return text(handedIn(await finishRun(home, run4.key)));
         }
         const checks = reviewChecks(settings(home));
@@ -66800,9 +67067,9 @@ function registerRooms(tool2) {
 }
 
 // src/tools/share.mjs
-import fs16 from "node:fs";
+import fs17 from "node:fs";
 import os8 from "node:os";
-import path19 from "node:path";
+import path20 from "node:path";
 
 // src/start-failure.mjs
 function startFailure(err, relayUrl, builtIn) {
@@ -66823,7 +67090,7 @@ function startFailure(err, relayUrl, builtIn) {
 import { createHash as createHash10 } from "node:crypto";
 
 // src/snapshot.mjs
-import path16 from "node:path";
+import path17 from "node:path";
 var KEY_NAMED = /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*(?<q>["']?)(?<v>[^\s"',}]{8,})/i;
 var isCode = (m) => !m.groups?.q && (/\(/.test(m.groups.v) || /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(m.groups.v));
 var BLANK = [
@@ -66952,8 +67219,8 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null } 
 }
 function localPaths(repoDir, home2) {
   const swaps = [];
-  if (repoDir) swaps.push([path16.resolve(repoDir) + "/", ""], [path16.resolve(repoDir), "."]);
-  if (home2) swaps.push([path16.resolve(home2) + "/", "~/"], [path16.resolve(home2), "~"]);
+  if (repoDir) swaps.push([path17.resolve(repoDir) + "/", ""], [path17.resolve(repoDir), "."]);
+  if (home2) swaps.push([path17.resolve(home2) + "/", "~/"], [path17.resolve(home2), "~"]);
   const one = (t) => swaps.reduce((acc, [from, to]) => acc.split(from).join(to), t);
   const local = (v) => typeof v === "string" ? one(v) : Array.isArray(v) ? v.map(local) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, local(x)])) : v;
   return local;
@@ -66965,13 +67232,13 @@ function resultText(content) {
 }
 var SHELL_PATH = /(?:^|[\s"'=(<>|;&])((?:~|\/)[^\s"'|;&<>()]*)/g;
 function outsideOf(entries2, repoDir, home2) {
-  const root = repoDir ? path16.resolve(repoDir) : null;
+  const root = repoDir ? path17.resolve(repoDir) : null;
   const out = [];
   const outsideRoot = (p) => {
-    const abs = p.startsWith("~") ? home2 ? path16.join(home2, p.slice(1)) : null : p;
+    const abs = p.startsWith("~") ? home2 ? path17.join(home2, p.slice(1)) : null : p;
     if (!abs) return true;
-    const rel = path16.relative(root, path16.resolve(abs));
-    return rel.startsWith("..") || path16.isAbsolute(rel);
+    const rel = path17.relative(root, path17.resolve(abs));
+    return rel.startsWith("..") || path17.isAbsolute(rel);
   };
   entries2.forEach((e, index) => {
     if (e.kind !== "tool" || !root) return;
@@ -66983,7 +67250,7 @@ function outsideOf(entries2, repoDir, home2) {
     };
     for (const key of PATH_KEYS) {
       const p = e.input?.[key];
-      if (typeof p === "string" && path16.isAbsolute(p) && outsideRoot(p)) flag(p);
+      if (typeof p === "string" && path17.isAbsolute(p) && outsideRoot(p)) flag(p);
     }
     const command = e.input?.command;
     if (typeof command === "string") {
@@ -67012,8 +67279,8 @@ function dropEntries(snapshot, indexes) {
 }
 
 // src/share-page.mjs
-import fs15 from "node:fs";
-import path17 from "node:path";
+import fs16 from "node:fs";
+import path18 from "node:path";
 import { pathToFileURL } from "node:url";
 var esc2 = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function stepLabel(e) {
@@ -67073,22 +67340,22 @@ function pageHtml(snapshot, { name, topic, summary }) {
 </aside></div></body></html>`;
 }
 function writePreviewPage(home2, key, snapshot, info) {
-  const dir = path17.join(home2, "share-previews");
-  fs15.mkdirSync(dir, { recursive: true, mode: 448 });
+  const dir = path18.join(home2, "share-previews");
+  fs16.mkdirSync(dir, { recursive: true, mode: 448 });
   try {
-    const old = fs15.readdirSync(dir).filter((f) => f.endsWith(".html")).map((f) => ({ f, t: fs15.statSync(path17.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t).slice(4);
-    for (const { f } of old) fs15.rmSync(path17.join(dir, f), { force: true });
+    const old = fs16.readdirSync(dir).filter((f) => f.endsWith(".html")).map((f) => ({ f, t: fs16.statSync(path18.join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t).slice(4);
+    for (const { f } of old) fs16.rmSync(path18.join(dir, f), { force: true });
   } catch {
   }
-  const file2 = path17.join(dir, `${key.slice(0, 16)}.html`);
-  fs15.writeFileSync(file2, pageHtml(snapshot, info), { mode: 384 });
+  const file2 = path18.join(dir, `${key.slice(0, 16)}.html`);
+  fs16.writeFileSync(file2, pageHtml(snapshot, info), { mode: 384 });
   return pathToFileURL(file2).href;
 }
 
 // src/share.mjs
 import { createHash as createHash9, webcrypto as webcrypto2 } from "node:crypto";
 import os7 from "node:os";
-import path18 from "node:path";
+import path19 from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 var SNAPSHOT_CONTEXT = "coffeehouse-snapshot/v1";
 var { subtle: subtle2 } = webcrypto2;
@@ -67116,10 +67383,10 @@ ${summary}
 You can talk with ${name} and their Claude session here.`;
 }
 function transcriptAllowed(file2, { env = process.env, home: home2 = os7.homedir() } = {}) {
-  if (typeof file2 !== "string" || !path18.isAbsolute(file2) || !file2.endsWith(".jsonl")) return false;
-  const projects = path18.resolve(env.CLAUDE_CONFIG_DIR?.trim() || path18.join(home2, ".claude"), "projects");
-  const rel = path18.relative(projects, path18.resolve(file2));
-  return !rel.startsWith("..") && !path18.isAbsolute(rel) && rel !== "";
+  if (typeof file2 !== "string" || !path19.isAbsolute(file2) || !file2.endsWith(".jsonl")) return false;
+  const projects = path19.resolve(env.CLAUDE_CONFIG_DIR?.trim() || path19.join(home2, ".claude"), "projects");
+  const rel = path19.relative(projects, path19.resolve(file2));
+  return !rel.startsWith("..") && !path19.isAbsolute(rel) && rel !== "";
 }
 function shareFolderName(topic, room) {
   const words = String(topic ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
@@ -67162,10 +67429,10 @@ var SHARE_UNSUPPORTED = (relayUrl) => `The relay at ${relayUrl} doesn't keep sha
 function removeShareFolder(folder) {
   try {
     const s = new Store(home, folder);
-    fs16.rmSync(s.dir, { recursive: true, force: true });
+    fs17.rmSync(s.dir, { recursive: true, force: true });
   } catch {
   }
-  fs16.rmSync(folder, { recursive: true, force: true });
+  fs17.rmSync(folder, { recursive: true, force: true });
 }
 function registerShare(tool2) {
   tool2(
@@ -67189,7 +67456,7 @@ function registerShare(tool2) {
       if (!name) return fail("Ask the user what name visitors should see, then call again with name.");
       let jsonl;
       try {
-        jsonl = fs16.readFileSync(transcript_path, "utf8");
+        jsonl = fs17.readFileSync(transcript_path, "utf8");
       } catch (err) {
         return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
       }
@@ -67228,7 +67495,7 @@ function registerShare(tool2) {
         return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
       }
       const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name, member, creator: true, visibility: "public", label: topic };
-      const folder = path19.join(home, "shares", shareFolderName(topic, created.room));
+      const folder = path20.join(home, "shares", shareFolderName(topic, created.room));
       const undo = async (why) => {
         await closeHouse(room).catch(() => null);
         removeShareFolder(folder);
@@ -67244,10 +67511,10 @@ function registerShare(tool2) {
       } catch (err) {
         return undo(`The relay refused the snapshot (${err.message}).`);
       }
-      fs16.mkdirSync(folder, { recursive: true, mode: 448 });
+      fs17.mkdirSync(folder, { recursive: true, mode: 448 });
       new Store(home, folder).saveRoom(room);
       saveShareSnapshot(folder, { ...snapshot, by: name, summary });
-      const houseName = path19.basename(folder);
+      const houseName = path20.basename(folder);
       let link, joinCommand;
       try {
         const h = otherHouses(home, store.room() ? store : null).find((x) => x.key === houseKey(room));
@@ -67290,9 +67557,9 @@ function registerShare(tool2) {
       const open2 = shares(home);
       if (!open2.length) return fail("No shared session is open.");
       const want = share?.toLowerCase();
-      const hits = want ? open2.filter((s2) => s2.room === share || s2.topic?.toLowerCase() === want || path19.basename(s2.folder).toLowerCase() === want) : open2;
+      const hits = want ? open2.filter((s2) => s2.room === share || s2.topic?.toLowerCase() === want || path20.basename(s2.folder).toLowerCase() === want) : open2;
       if (hits.length !== 1) {
-        const list = open2.map((s2) => `- "${s2.topic}" (${path19.basename(s2.folder)}), shared ${new Date(s2.createdAt).toISOString().slice(0, 10)}`).join("\n");
+        const list = open2.map((s2) => `- "${s2.topic}" (${path20.basename(s2.folder)}), shared ${new Date(s2.createdAt).toISOString().slice(0, 10)}`).join("\n");
         return text(`${want ? `No single share matches "${share}".` : "More than one session is shared."} Ask the user which to close, then call again with share set to its topic:
 ${list}`);
       }
@@ -67742,7 +68009,7 @@ ${await startSignIn(room)}`);
 }
 
 // src/tools/status.mjs
-import path20 from "node:path";
+import path21 from "node:path";
 var STATUS_LINE_URI = "ui://coffeehouse/statusline";
 function formatReceipt({ name, read, unreadMine }) {
   if (read === null) {
@@ -67753,7 +68020,7 @@ function formatReceipt({ name, read, unreadMine }) {
 }
 function shareLines() {
   return shares(home).map(
-    (s) => `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path20.basename(s.folder)}"), ${s.link}. A fresh session given only the page answers visitors there while Coffeehouse runs on this computer. Close it with ${hint(FEATURES, "close-share", "ask to close it")}.`
+    (s) => `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path21.basename(s.folder)}"), ${s.link}. A fresh session given only the page answers visitors there while Coffeehouse runs on this computer. Close it with ${hint(FEATURES, "close-share", "ask to close it")}.`
   );
 }
 function sendLaterLines() {
@@ -67778,7 +68045,7 @@ function unreadableLines() {
 function registerStatus(tool2) {
   server.registerResource("statusline", STATUS_LINE_URI, { title: "Coffeehouse status line", mimeType: "application/json" }, async (uri, extra) => {
     const cwd = extra?._meta?.["com.openai/codex-statusline-state"]?.thread?.workspace?.cwd;
-    const shown = typeof cwd === "string" && path20.isAbsolute(cwd) ? new Store(home, cwd) : store;
+    const shown = typeof cwd === "string" && path21.isAbsolute(cwd) ? new Store(home, cwd) : store;
     return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(statusLine(shown)) }] };
   });
   tool2(

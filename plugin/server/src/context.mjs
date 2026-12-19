@@ -18,7 +18,7 @@ import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { fetchCode } from "./relay-client.mjs";
 import { resolveInvite } from "./codes.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { Store, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, homeDir, oldHomes, projectDirFrom } from "./store.mjs";
+import { Store, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, boundSessionId, agentSessionDir, agentSessionPluginVersion, claimAgentSession, homeDir, oldHomes, projectDirFrom } from "./store.mjs";
 
 // What gh said about earlier reviews on GitHub, kept for this process.
 export const askedReviews = askedReviewCache();
@@ -85,6 +85,15 @@ export function currentProjectDir() {
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, HOST_PID) ?? projectDirFrom();
+}
+
+// The session this server sends for, so that a reply wakes it (thread.mjs):
+// the one a request named (an agent the server wakes), else the one Claude
+// Code's hooks last recorded for its process (HOST_PID, which the supervisor
+// names when it runs this server). null when unknown.
+export function currentSession() {
+  if (FEATURES.serverWake) return sessionId;
+  return boundSessionId(home, HOST_PID);
 }
 
 // The version of the plugin's files this session's hooks run from, as they

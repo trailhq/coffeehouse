@@ -442,16 +442,36 @@ function sessionFile(home, pid) {
 // reload can change it while the folder stays, so either change rewrites it.
 // pluginRoot: the folder those files are in, for the session's server to move
 // to that version when it is newer than its own (swap.mjs).
-export function bindSession(home, pid, projectDir, pluginVersion = null, pluginRoot = null) {
+// sessionId: Claude Code's id for the session the process runs now (a /clear
+// starts another in the same process), so the server can say which session
+// sent each message (see thread.mjs); none keeps the one recorded. `at`: when
+// its hooks last ran, kept to within BOUND_FRESH_MS so a hook doesn't write on
+// every event, for whether the session is still in use.
+const BOUND_FRESH_MS = 10 * 60 * 1000;
+const PLAIN_SESSION = /^[A-Za-z0-9_-]{1,128}$/;
+export function bindSession(home, pid, projectDir, pluginVersion = null, pluginRoot = null, { sessionId = null, now = Date.now() } = {}) {
   if (!/^\d+$/.test(String(pid))) throw new Error(`coffeehouse: CLAUDE_PID is not a process id: ${pid}`);
   const version = isVersion(pluginVersion) ? pluginVersion : null;
   const root = typeof pluginRoot === "string" && path.isAbsolute(pluginRoot) ? pluginRoot : null;
-  if (boundProjectDir(home, pid) === projectDir && boundPluginVersion(home, pid) === version && boundPluginRoot(home, pid) === root) return;
+  const was = readBound(home, pid);
+  const session = typeof sessionId === "string" && PLAIN_SESSION.test(sessionId) ? sessionId : (was?.sessionId ?? null);
+  const fresh = Number.isFinite(was?.at) && now - was.at >= 0 && now - was.at < BOUND_FRESH_MS;
+  if (was?.projectDir === projectDir && (was.pluginVersion ?? null) === version && boundPluginRoot(home, pid) === root && (was.sessionId ?? null) === session && fresh) return;
   const file = sessionFile(home, pid);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(version && { pluginVersion: version }), ...(root && { pluginRoot: root }) }), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(version && { pluginVersion: version }), ...(root && { pluginRoot: root }), ...(session && { sessionId: session }), at: now }), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
+}
+
+// What the hooks recorded for a process, or null. Throws on a file it can't read.
+function readBound(home, pid) {
+  try {
+    return JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw new Error(`coffeehouse: ${sessionFile(home, pid)} is unreadable: ${err.message}`);
+  }
 }
 
 // The plugin folder this session's hooks last ran from, or null. Never throws.
@@ -462,6 +482,39 @@ export function boundPluginRoot(home, pid) {
   } catch {
     return null;
   }
+}
+
+// The Claude Code session the process runs now, as its hooks last said, or
+// null (hooks from before this was recorded, or none yet). Never throws: it
+// is read on the way to sending.
+export function boundSessionId(home, pid) {
+  try {
+    const id = readBound(home, pid)?.sessionId;
+    return typeof id === "string" && PLAIN_SESSION.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+// Every Claude Code process the hooks recorded, with its session and when
+// its hooks last ran: { pid, sessionId, at }. Unreadable ones are left out.
+export function boundSessions(home) {
+  let names;
+  try {
+    names = fs.readdirSync(path.join(home, "sessions"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names) {
+    const m = /^(\d+)\.json$/.exec(name);
+    if (!m) continue;
+    try {
+      const b = readBound(home, m[1]);
+      if (b) out.push({ pid: Number(m[1]), sessionId: typeof b.sessionId === "string" ? b.sessionId : null, at: Number.isFinite(b.at) ? b.at : null });
+    } catch {}
+  }
+  return out;
 }
 
 // The plugin version this session's hooks last recorded, or null. Never
@@ -1146,7 +1199,23 @@ export function isRoomId(id) {
 // number, which each room counts on its own.
 // Hook state that counts a room's messages by number (see clearRoomData).
 const HOOK_SEQ_MARKS = ["wakeSeq", "notifiedSeq", "toolNotifiedSeq", "toldFor", "stopToldFor", "lookedSeq", "repliesReadSeq", "pendingWake", "wakeReview", "wakeRulesText"];
-const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
+// readAhead: messages past readSeq read in one session while one before them
+// is left unread for another (see markShownRead).
+const ROOM_STATE = ["lastSeq", "readSeq", "readAhead", "receiptSeq", "reads", "unreadable", "reactionsTold"];
+
+// Which of the person's sessions sent each of their messages (see
+// Store.noteSentFrom): one file in the Coffeehouse home, the newest
+// SENT_FROM_KEEP.
+const SENT_FROM_FILE = "sent-from.json";
+const SENT_FROM_KEEP = 500;
+function readSentFrom(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, SENT_FROM_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
 
 export class Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
@@ -1376,18 +1445,28 @@ export class Store {
     return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
   }
 
-  updateState(patch) {
-    if (this.rid) {
-      const own = {};
-      const rest = {};
-      for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own : rest)[k] = v;
-      if (Object.keys(own).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own, updatedAt: Date.now() });
-      if (Object.keys(rest).length) this.house().updateState(rest);
-      return this.state();
-    }
-    const next = { ...this.state(), ...patch, updatedAt: Date.now() };
-    this.writeJson("state.json", next);
-    return next;
+  // Changes state.json under its lock, from what it holds at that moment:
+  // `change` is a patch, or a function of the current state that returns one
+  // (or nothing, to leave it). Two sessions marking what they read at once
+  // can't undo each other's marks (found in review on 2026-12-19). Returns
+  // the state.
+  updateState(change) {
+    this.ensureDir();
+    return this.withLock("state.lock", () => {
+      const patch = typeof change === "function" ? change(this.state()) : change;
+      if (!patch) return this.state();
+      if (this.rid) {
+        const own = {};
+        const rest = {};
+        for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own : rest)[k] = v;
+        if (Object.keys(own).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own, updatedAt: Date.now() });
+        if (Object.keys(rest).length) this.house().updateState(rest);
+        return this.state();
+      }
+      const next = { ...this.state(), ...patch, updatedAt: Date.now() };
+      this.writeJson("state.json", next);
+      return next;
+    });
   }
 
   // When a session in this project last had a turn with someone at the
@@ -1421,6 +1500,33 @@ export class Store {
 
   hookState() {
     return { notifiedSeq: 0, ...this.readJson("hook-state.json", {}) };
+  }
+
+  // Which of the person's sessions sent each of their messages, by the
+  // message's id: on this machine only, never in a message or a frame (see
+  // thread.mjs). Kept in the Coffeehouse home for every folder, room and
+  // coffeehouse, as the person's wake claims are: a session in another clone
+  // in the same room leaves a reply to one of these alone too (found in
+  // review on 2026-12-19).
+  noteSentFrom(id, session, now = Date.now()) {
+    if (typeof id !== "string" || !id || typeof session !== "string" || !PLAIN_SESSION.test(session)) return;
+    withHomeLock(this.home, "sent-from.lock", () => {
+      const kept = { ...readSentFrom(this.home), [id]: { session, at: now } };
+      const newest = Object.entries(kept)
+        .filter(([, v]) => v && typeof v.session === "string" && Number.isFinite(v.at))
+        .sort((a, b) => b[1].at - a[1].at)
+        .slice(0, SENT_FROM_KEEP);
+      const file = path.join(this.home, SENT_FROM_FILE);
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(newest), null, 2), { mode: FILE_MODE });
+      fs.renameSync(tmp, file);
+    });
+  }
+
+  // The session message `id` was sent from, or null when none was recorded.
+  sentFrom(id) {
+    const s = typeof id === "string" ? readSentFrom(this.home)[id]?.session : null;
+    return typeof s === "string" && PLAIN_SESSION.test(s) ? s : null;
   }
 
   // Every session's hooks and every server's wake check in this folder write
@@ -1558,7 +1664,16 @@ export class Store {
     const room = this.room();
     if (!room) return [];
     const { readSeq } = this.state();
-    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name);
+    const ahead = this.readAhead(readSeq);
+    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name && !ahead.has(m.seq));
+  }
+
+  // The messages past readSeq that were read out of turn (see markShownRead).
+  // A plugin before them never writes the list, and moving readSeq past one
+  // drops it.
+  readAhead(readSeq = this.state().readSeq) {
+    const list = this.state().readAhead;
+    return new Set(Array.isArray(list) ? list.filter((n) => Number.isInteger(n) && n > readSeq) : []);
   }
 
   // Whether a teammate's message is meant for me, which decides what wakes my
@@ -1731,8 +1846,44 @@ export class Store {
     return out;
   }
 
+  // Marks read everything up to `seq`. Decided under the state's lock, from
+  // the mark at that moment, so it never moves back.
   markRead(seq) {
-    if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
+    this.updateState((st) => {
+      const readSeq = st.readSeq ?? 0;
+      if (seq <= readSeq) return null;
+      // Nothing read ahead (and always, before readAhead): as it always was.
+      if (!Array.isArray(st.readAhead) || !st.readAhead.length) return { readSeq: seq };
+      return this.shownRead(st, this.messages().filter((m) => m.seq > readSeq && m.seq <= seq).map((m) => m.seq)).patch;
+    });
+  }
+
+  // Marks read the messages one session was shown, when another's were left
+  // unread among them (see thread.mjs): readSeq moves up to the first message
+  // still unread, and those shown past it are kept in readAhead. Returns the
+  // new readSeq, for the relay's read receipt.
+  markShownRead(seqs) {
+    let upTo = 0;
+    this.updateState((st) => {
+      const shown = this.shownRead(st, seqs);
+      upTo = shown.upTo;
+      return shown.patch;
+    });
+    return upTo;
+  }
+
+  // The marks for having been shown `seqs`, from state `st`.
+  shownRead(st, seqs) {
+    const me = this.room()?.name;
+    const readSeq = st.readSeq ?? 0;
+    const ahead = new Set(Array.isArray(st.readAhead) ? st.readAhead.filter((n) => Number.isInteger(n) && n > readSeq) : []);
+    for (const n of seqs) if (Number.isInteger(n) && n > readSeq) ahead.add(n);
+    let upTo = readSeq;
+    for (const m of this.messages().filter((x) => x.seq > readSeq).sort((a, b) => a.seq - b.seq)) {
+      if (m.from !== me && !ahead.has(m.seq)) break;
+      upTo = m.seq;
+    }
+    return { upTo, patch: { readSeq: upTo, readAhead: [...ahead].filter((n) => n > upTo).sort((a, b) => a - b) } };
   }
 
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a

@@ -5,6 +5,7 @@ import { answersSomeone, actsFor, actsForNames } from "../../server/src/people.m
 import { asksToAnswer } from "../../server/src/mode.mjs";
 import { notPostedFor, reviewAsksWaiting } from "../../server/src/review.mjs";
 import { nobodyThere } from "../../server/src/attended.mjs";
+import { heldForAnother, unwokenThreadReplies } from "../../server/src/thread.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, dropSession, liveSessions } from "../../server/src/wake.mjs";
 import { claimMemberWake, forgetAgentSession, homeDir, pruneAgentSessions, settings, wakeClaimRoom } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
@@ -115,6 +116,27 @@ function claimWake(seq, sid = args[3] ?? "") {
     emit({ claimed: false, review: false });
     return;
   }
+  // A reply to what another of the person's sessions sent is that session's
+  // while it is there (server/src/thread.mjs): refused before anything is
+  // written, so that it can still claim it. A store that can't say leaves
+  // today's rule.
+  let owner = null;
+  try {
+    owner = heldForAnother(store, homeDir(), seq, sid, { hook: store.hookState() });
+  } catch {}
+  if (owner) {
+    emit({ claimed: false, review: false });
+    return;
+  }
+  // A reply in one of the person's threads that a wake may be for: claimed
+  // though the mark has moved past it, since a newer message may have woken
+  // another session while it waited for its own session, or before that
+  // session went (found in review on 2026-12-19). The person's claim keeps it
+  // to one wake.
+  let inThread = false;
+  try {
+    inThread = unwokenThreadReplies(store, homeDir(), store.wakeable().filter((m) => m.seq === seq)).length > 0;
+  } catch {}
   // Under the folder's lock, so two sessions can't both claim it.
   // With the claim, the rules Claude Code's module wrote for the turn it is
   // about to start, for the prompt hook to give it. Its own words, never a
@@ -135,7 +157,7 @@ function claimWake(seq, sid = args[3] ?? "") {
     // message's wake: the person's own claim then decides alone.
     // So may a question left by an agent's turn that ran tools for others.
     const left = seq <= (h.wakeSeq ?? 0) && h.leftClaimed !== seq && actsForNames(settings(homeDir()), store).length > 0 && asksToAnswer(store, settings(homeDir())).some((m) => m.seq === seq);
-    if (seq <= (h.wakeSeq ?? 0) && !lateReview(asked) && !left) return null;
+    if (seq <= (h.wakeSeq ?? 0) && !lateReview(asked) && !left && !inThread) return null;
     const wakeSeq = Math.max(seq, h.wakeSeq ?? 0);
     // One that started the turn it was left by is claimed already: again, once.
     claimed = claimMemberWake(homeDir(), wakeClaimRoom(store), seq, Date.now(), store.messages().find((m) => m.seq === seq)?.ts) || (left && seq === h.wakeSeq);

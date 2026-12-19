@@ -9,7 +9,7 @@ import { inThisTurn } from "./checks.mjs";
 import { reviewLater } from "./reviews.mjs";
 import { emit, input, room, store } from "./setup.mjs";
 import { noteRoomTold, q } from "./shared.mjs";
-import { askCtx, elsewhereNote, forYou, named, newForMe, noteTold, quiet } from "./turn.mjs";
+import { askCtx, elsewhereNote, forYou, leftForAnother, named, newForMe, noteTold, quiet } from "./turn.mjs";
 import { endTurn } from "./wakes.mjs";
 
 // Who sent these, with the agent each came from: "Priya"'s Codex.
@@ -87,7 +87,7 @@ export function afterStop() {
   } else {
     // A question read earlier and left: said once, so that being read (or
     // judged already covered) doesn't leave whoever asked with nothing.
-    const left = input.stop_hook_active ? [] : [...asksToAnswer(store, settings(homeDir())), ...namedAsksToAnswer(store, settings(homeDir()))].filter((m) => inThisTurn(m) && !(store.hookState().leftOpenTold ?? []).includes(m.seq));
+    const left = input.stop_hook_active ? [] : [...asksToAnswer(store, settings(homeDir())), ...namedAsksToAnswer(store, settings(homeDir()))].filter((m) => inThisTurn(m) && !leftForAnother(m) && !(store.hookState().leftOpenTold ?? []).includes(m.seq));
     if (left.length) {
       store.updateHookState((h) => ({ leftOpenTold: [...(h.leftOpenTold ?? []), ...left.map((m) => m.seq)].slice(-100) }));
       emit({

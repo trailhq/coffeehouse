@@ -27,6 +27,8 @@ const hookJs = path.join(here, "../../hooks/check-inbox.mjs");
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-e2e-"));
 // Never let the servers or hooks under test adopt rooms from a real install.
 delete process.env.CLAUDE_PLUGIN_DATA;
+// Run from a review session, the servers would inherit its variable and do nothing.
+delete process.env.COFFEEHOUSE_REVIEW_SESSION;
 const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "proj-a-"));
 const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "proj-b-"));
 

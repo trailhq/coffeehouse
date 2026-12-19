@@ -3,6 +3,7 @@
 
 import { declaredFeatures } from "../../server/src/agent.mjs";
 import { noteSessionFresh, nobodyThere } from "../../server/src/attended.mjs";
+import { liveThreadSessions } from "../../server/src/thread.mjs";
 import { isShortWake } from "../../server/src/wake.mjs";
 import { keepLauncher } from "../status-line.mjs";
 import { bindAgentSession, homeDir, noteSessionStarted, sessionStarted } from "../../server/src/store.mjs";
@@ -16,7 +17,7 @@ import { startSession, startTurn, touchSession } from "./wakes.mjs";
 // stop, notify, ...), past the module's and the panes' steps, for the
 // modules that answer them; set in check-inbox.mjs's order.
 export let startKey, lateStart, START_EVENT, claudeCode, quiet;
-export let unread, forMe, askCtx, readUpTo, forYou, asks, senders, summary;
+export let unread, forMe, askCtx, readUpTo, unreadSeqs, forYou, asks, senders, summary;
 
 // The session's binding, the late start, whether anybody is there, and
 // the turn's start, before anything is read for it.
@@ -113,6 +114,8 @@ export function readNews() {
   // Questions I'm asked, not every question I see while following the room.
   askCtx = store.forMeContext();
   readUpTo = store.state().readSeq;
+  // Read out of turn (store.readAhead) counts as read, as readSeq does.
+  unreadSeqs = new Set(store.unread().map((m) => m.seq));
   forYou = newForMe("toldFor");
   asks = forYou.filter((m) => store.askedOfMe(m, askCtx));
   // A session seen for the first time starts from the shared read mark: what
@@ -157,18 +160,40 @@ export function noteTold(seq, which = ["toldFor"]) {
     return Object.keys(changes).length ? changes : null;
   });
 }
+// Replies to what another of the person's sessions sent, while it is there,
+// are that session's (server/src/thread.mjs): this one's agent isn't told of
+// them, or kept going for them, and its inbox leaves them unread. Hooks that
+// can't say which session they run for, or a store that can't say whose a
+// reply is, leave today's rule.
+const owners = new Map();
+export function leftForAnother(m) {
+  const here = typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+  if (!here) return false;
+  if (!owners.has(m.seq)) {
+    let owner = null;
+    try {
+      owner = liveThreadSessions(store, homeDir(), [m.seq], { hook: store.hookState() })[m.seq] ?? null;
+    } catch {}
+    owners.set(m.seq, owner);
+  }
+  const owner = owners.get(m.seq);
+  return Boolean(owner) && owner !== here;
+}
 // What this session's agent hasn't been told of yet (by `which` mark), meant
 // for me: unread, or addressed to me and read in another session.
 export function newForMe(which) {
   if (!askCtx) return [];
   const from = toldUpTo(which);
   const addressed = notInBackground(store.messages().filter((m) => m.seq > from && store.forMe(m, { ...askCtx, followAll: false })));
-  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()].filter(inThisTurn).sort((a, b) => a.seq - b.seq);
+  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()]
+    .filter(inThisTurn)
+    .filter((m) => !leftForAnother(m))
+    .sort((a, b) => a.seq - b.seq);
 }
 // Each by its number and sender, never its text: the agent reads it with the
 // inbox tool (or history, once another session has read it).
 export const named = (list) => list.map((m) => `#${m.seq} from ${q(m.from)} (${m.kind === "ask" ? "a question" : m.kind === "answer" ? "an answer" : "a note"})`).join(", ");
 export const elsewhereNote = (list) => {
-  const read = list.filter((m) => m.seq <= readUpTo);
+  const read = list.filter((m) => !unreadSeqs.has(m.seq));
   return read.length ? ` ${read.map((m) => `#${m.seq}`).join(" and ")} ${read.length === 1 ? "was" : "were"} read in another of your user's sessions, so the inbox tool won't show ${read.length === 1 ? "it" : "them"} as new: read ${read.length === 1 ? "it" : "them"} with the history tool.` : "";
 };
