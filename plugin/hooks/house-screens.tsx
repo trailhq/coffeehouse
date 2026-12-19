@@ -45,6 +45,7 @@ import { contextOf, homeModel, keyOf, openedModel, roomModel, roomsModel, timeli
 import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
 import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
+import { drawSessions, drawVisit, leaveSession, sessionsLine, visitModel } from './house-sessions'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
 
 // The data and actions a screen is drawn from, for house.tsx.
@@ -79,6 +80,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const forYouAway = houses.reduce((n, o) => n + o.forMe, 0)
   const switching = screen.kind === 'houses'
   const looking = view.lookingAt ?? null
+  // A session someone shared, on screen: a conversation with it, and nothing
+  // of a team's (house-sessions.tsx).
+  const visit = view.visit ?? null
   const homeName = houses.find(o => o.home)?.name ?? "this folder's coffeehouse"
   // `tabs`: Activity and Rooms on this line too, in a short terminal pane.
   const houseRow = (tabs: RenderNode | null = null) => {
@@ -106,7 +110,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return (
     <Box key="house" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...edge}>
       <Box flexShrink={1} minWidth={0}>
-        {houses.length
+        {view.share
+          ? sharedHead()
+          : houses.length
           ? press('to-houses', open ? 'Close your coffeehouses' : `Your coffeehouses${forYouAway ? `, ${forYouAway} for you in the others` : ''}`, () => (open ? act.back() : act.go({ kind: 'houses' })), switcher)
           : brand}
       </Box>
@@ -131,13 +137,40 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         ) : (
           <Button key="invite-top" label="+ Invite" plain dimColor onPress={invite} />
         )}
-        {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={act.closeShare}><Text size="footnote">Close shared session</Text></Button> : null}
+        {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={() => act.closeShare()}><Text size="footnote">Close shared session</Text></Button> : null}
         {moves && !looking ? howToPress() : null}
         {moves ? settingsPress() : null}
       </Box>
     </Box>
     )
   }
+  // Over a session the person shared, in place of the switcher: the way back,
+  // what it is about, and its time.
+  const sharedHead = () => {
+    const back = leaveSession(act)
+    return (
+      <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
+        <Box flexShrink={0}>{press(back.id, back.label, back.run, <Text dimColor size="footnote">{back.name}</Text>)}</Box>
+        <Box flexShrink={1} minWidth={0}>{small('share-about', [view.share!.topic, view.share!.left].filter(Boolean).join(' · '))}</Box>
+      </Box>
+    )
+  }
+  // The way to the sessions they shared and visit, on the first screen of
+  // this folder's coffeehouse: one row, however many there are.
+  const sessionsRow = () =>
+    view.sessions && !looking && screen.kind === 'room' && !d.roomOpen
+      ? press('to-sessions', sessionsLine(view.sessions), () => act.go({ kind: 'sessions' }), (
+          <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} {...edge}>
+            <Text size="footnote" dimColor wrap="truncate-end">{`${sessionsLine(view.sessions)} ›`}</Text>
+          </Box>
+        ))
+      : null
+  const sessionsScreen = () => (
+    <Box key="sessions-screen" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge} {...(graphic ? {} : { overflowY: 'scroll' as const })}>
+      {backRow()}
+      {view.sessions ? drawSessions(el, graphic, view.sessions, act) : small('sessions-none', 'No shared session is open.')}
+    </Box>
+  )
   // Nobody else here: you, two empty seats and Invite, in the middle. With
   // the invite already made (it is, as the pane opens in a coffeehouse
   // anyone invited can join), its code and Copy invite instead, so it is
@@ -837,11 +870,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const composer = (target: Target) => {
     const asking = target.to ? seatOf(people, target.to) : null
     const toLabel = asking ? (asking.isAgent && asking.owner === me ? `your ${seatLabel(asking).toLowerCase()}` : asking.isAgent ? seatLabel(asking) : asking.name) : target.to
-    const placeholder = target.to ? `Ask ${toLabel}` : target.reply ? `Reply to ${target.reply.from}` : `Message #${room}`
+    const placeholder = visit ? `Message ${visit.host}'s session` : target.to ? `Ask ${toLabel}` : target.reply ? `Reply to ${target.reply.from}` : `Message #${room}`
     const long = d.longDraft
     return (
       <Box key="composer" flexDirection="column" gap="xs" {...edge}>
-        {target.to ? (
+        {target.to && !visit ? (
           <Box key="asking" flexDirection="row" alignItems="center" gap={1}>
             {asking ? face('asking-face', asking, 18) : null}
             <Box flexGrow={1} flexShrink={1} minWidth={0}>{small('asking-t', `Asking ${toLabel}`)}</Box>
@@ -853,12 +886,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           // send icon at its foot. The terminal keeps a worded Send.
           <Box key="say-at" flexDirection="row" alignItems="flex-end" gap="sm" minWidth={0}>
             <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-              <Input key="say" placeholder={placeholder} {...(d.drawnDraft === null ? {} : { value: d.drawnDraft })} rows={long ? 3 : graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.type(value)} onSubmit={value => act.send(value, target)} />
+              <Input key="say" placeholder={placeholder} {...(visit && can.ring ? { autoFocus: true as const } : {})} {...(d.drawnDraft === null ? {} : { value: d.drawnDraft })} rows={long ? 3 : graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.type(value)} onSubmit={value => act.send(value, target)} />
             </Box>
             {Pic ? sendIcon('say-send', d.hasDraft, () => act.sendTyped(target, 'foot')) : null}
           </Box>
         ) : null}
-        {looking ? small('looking-how', `Goes out in ${looking}. Claude in this folder stays in ${homeName}.`) : null}
+        {visit ? small('visit-how', 'Sent word for word, to that session only.') : looking ? small('looking-how', `Goes out in ${looking}. Claude in this folder stays in ${homeName}.`) : null}
       </Box>
     )
   }
@@ -1199,16 +1232,20 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         return howToScreen()
       case 'houses':
         return housesScreen()
+      case 'sessions':
+        return sessionsScreen()
       default:
         return roomScreen()
     }
   }
   const foot =
-    fs.kind === 'invite'
+    visit
+      ? composer({ to: visit.host })
+      : fs.kind === 'invite'
       ? addSheet()
       : fs.kind === 'newroom'
         ? newRoomSheet()
-        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'howto'
+        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'sessions' || fs.kind === 'howto'
           ? null
           : fs.kind === 'peek'
           ? peekBar(fs.name)
@@ -1231,6 +1268,13 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
   ) : (foot ?? keysHint)
 
+  if (visit)
+    return (
+      <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
+        {keep([drawVisit(el, kit, { graphic, short }, visitModel(c, act, visit)), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
+      </Box>
+    )
+
   return (
     // Desktop scrolls the whole pane (a scrolling Box is the terminal's
     // alone): the pane is at least as tall as its window, so the box sits
@@ -1238,7 +1282,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // A short terminal pane draws the tabs in the name's row and no blank
     // rows between the parts, so what is new and the box fit.
     <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), sessionsRow(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
     </Box>
   )
 }

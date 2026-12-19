@@ -246,3 +246,40 @@ test("before a message goes to a visit, the script says which one, and whether t
   saveVisit(home, { room: "other", relayUrl: "https://relay.example", folder: path.join(home, "visits", "o"), host: "Bea", topic: "the parser", name: "Maint", expiresAt: null, allow: false });
   assert.equal(check({ share: "the parser" }).allow, false, "nor is another visit");
 });
+
+// What the room pane shows of these (status.mjs).
+test("the pane is told of a visit it shows, and whether the session there is open", () => {
+  const { at, store } = visiting({ messages: [{ seq: 1, from: "Maint", to: ["Anay"], body: "why a queue?" }] });
+  const shown = () => run(at, ["status", "--pane", `--house=${HOUSE}`]);
+  const s = shown();
+  assert.equal(s.lookingAt, HOUSE);
+  assert.deepEqual({ ...s.visit, expiresAt: s.visit.expiresAt > Date.now() }, { house: HOUSE, host: "Anay", topic: "the crash", expiresAt: true, hostOpen: true });
+  assert.equal(s.share, undefined);
+  store.appendMessage({ ts: Date.now(), seq: 2, kind: "tell", from: "Anay", to: ["Maint"], body: CLOSED_LINE("Anay") });
+  assert.equal(shown().visit.hostOpen, false, "its computer is on, and it said the session is closed");
+  store.appendMessage({ ts: Date.now(), seq: 3, kind: "answer", from: "Anay", to: ["Maint"], reply_to: 1, body: "for the retries" });
+  assert.equal(shown().visit.hostOpen, true, "it answered since");
+  store.updateState({ members: ["Maint"] });
+  assert.equal(shown().visit.hostOpen, false, "nobody there is online");
+});
+
+test("the pane is told of a share it shows, with its open questions and its link", () => {
+  const { at } = sharing({ messages: [Q1, Q2] });
+  const s = run(at, ["status", "--pane", `--house=${HOUSE}`]);
+  assert.equal(s.shared, true);
+  assert.deepEqual({ ...s.share, expiresAt: s.share.expiresAt > Date.now() }, { house: HOUSE, topic: "the crash", expiresAt: true, open: 2, link: "l" });
+  assert.equal(s.visit, undefined);
+});
+
+test("shares and visits are listed on their own, also in a folder with no coffeehouse, and a share is marked among the coffeehouses", () => {
+  const mine = sharing({ messages: [Q1] });
+  const s = run(mine.at, ["status"]);
+  assert.deepEqual(s.sessions.shared.map((x) => [x.house, x.topic, x.open, x.link]), [[HOUSE, "the crash", 1, "l"]]);
+  assert.deepEqual(s.sessions.visiting, []);
+  assert.equal(s.houses.find((h) => h.house === HOUSE).kind, "share");
+  const { home } = visiting();
+  const outside = run({ home }, ["status"]);
+  assert.equal(outside.inRoom, false);
+  assert.deepEqual(outside.sessions.visiting.map((x) => [x.house, x.host, x.topic, x.hostOpen]), [[HOUSE, "Anay", "the crash", true]]);
+  assert.equal(run({ home: tmp() }, ["status"]).sessions, undefined);
+});

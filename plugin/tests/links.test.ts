@@ -226,3 +226,40 @@ test('both sides hear that a shared session is over', async ($, on) => {
   await start($)
   expect(shown.toasts).toEqual(['Your shared session "the crash" expired.', "Priya's shared session \"the parser\" was closed."])
 })
+
+// A session just joined (isNew): said on the line above the prompt in a
+// terminal, until the person has opened it or goes on with something else.
+const BAND = { isShortcutsShown: false, hasSurvey: false, hasAsk: false, queueCount: 0, bodyColumns: 100 }
+const NEW_VISIT = { ...VISITOR, isNew: true }
+const band = async ($: any): Promise<string> => {
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  const said = [...(await ui.findAll({ type: 'Text' })), ...(await ui.findAll({ type: 'Button' }))].map((x: any) => `${x.text ?? ''} ${x.props?.label ?? ''}`).join('\n')
+  await ui.unmount()
+  return said
+}
+
+test('a terminal says whose session was joined, and how to open it', async ($, on) => {
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', (_: unknown, e: any) => ({ value: { command: e.name } }))
+  engine(on, { asks: [], link: NEW_VISIT })
+  await start($)
+  const said = await band($)
+  expect(said).toContain("Connected to Anay's session")
+  expect(said).toContain('/house')
+})
+
+test('the line goes once the person types something', async ($, on) => {
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', (_: unknown, e: any) => ({ value: { command: e.name } }))
+  engine(on, { asks: [], link: NEW_VISIT })
+  await start($)
+  await $.prompt.submit({ text: 'run the tests', turnId: 't1', wait: false, origin: { kind: 'composer' } } as any)
+  expect(await band($)).not.toContain('Connected to')
+})
+
+test('a session this one shared, or a visit from before, puts nothing there', async ($, on) => {
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  engine(on, { asks: [], link: VISITOR })
+  await start($)
+  expect(await band($)).not.toContain('Connected to')
+})

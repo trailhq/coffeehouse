@@ -1371,11 +1371,20 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
 }
 
+// A shared session joined just now (roomActions.visit): /house opens on it.
+const connectedLine = (host: string): Headline => ({ icon: CUP, lead: `Connected to ${host}'s session`, action: 'Open it', tone: 'news', notes: {}, unread: 0 })
+
 // The shared sessions this session shared or visits (links.ts), whether or
 // not its folder is in a coffeehouse. Read while a turn runs too: that is how
 // visitors' questions know the session is open.
 async function readLinks($: EngineInterface, sid: string, said: Set<string>): Promise<Links> {
   const now = (await inbox($, ['links', sid])) as Links
+  const joined = now.links.find(l => l.isNew && l.role === 'visitor')
+  if (joined) {
+    roomActions.visit = { house: joined.house, host: joined.host }
+    $.ui.invalidate('ui.render')
+    await roomActions.visitJoined().catch(() => undefined)
+  }
   for (const toast of linkToasts(now, said)) $.ui.toast(toast, { timeoutMs: 8000 })
   return now
 }
@@ -1633,7 +1642,7 @@ export const headlineHooks: Hooks = on => {
     // first draws (pane-rows.ts); only a pane above a terminal's prompt
     // asks for rows by it.
     noteWindow(e.viewport?.rows)
-    const headline = shown.current
+    const headline = roomActions.visit ? connectedLine(roomActions.visit.host) : shown.current
     // A newer engine gives each plugin a row of its own and names whose this
     // is; 2.1.309 has one band and names nobody, so an unnamed row is ours.
     const owner = (e as { plugin?: string }).plugin
@@ -1789,6 +1798,10 @@ export const headlineHooks: Hooks = on => {
     await noteAttendance($, e, attendance)
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
       session.usedAt = Date.now()
+      if (roomActions.visit) {
+        roomActions.visit = null
+        $.ui.invalidate('ui.render')
+      }
       unattended.now = null
       unattended.next = null
       unattended.link = null

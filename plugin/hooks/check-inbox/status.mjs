@@ -15,6 +15,7 @@ import { anyLinks } from "../../server/src/session-links.mjs";
 import { wakeSince } from "./checks.mjs";
 import { allOtherHouses, otherHousesNews, whoseMove, workNow } from "./for-you.mjs";
 import { handOverStatus } from "./hand-over.mjs";
+import { sharedSessions } from "./links.mjs";
 import { lateReview, reviewsNow } from "./reviews.mjs";
 import { emit, house, looking, room, store } from "./setup.mjs";
 import { ago, MAX_QUESTIONS, newerAvailable, notInBackground, personBadge, readable, suggestedOpen, unsigned, whole } from "./shared.mjs";
@@ -89,11 +90,12 @@ function hasLinks() {
 }
 
 function printStatus() {
+  const sessions = sharedSessions(homeDir());
   if (!room) {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
     const news = otherHousesNews();
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...hasLinks() });
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...hasLinks(), ...(sessions && { sessions }) });
     return;
   }
   const s = store.state();
@@ -251,8 +253,11 @@ function printStatus() {
     ...(looking && { lookingAt: looking.name }),
     ...hasLinks(),
     // A coffeehouse made for a session the person shared: the pane offers
-    // to close it.
+    // to close it. `share` is that session, and `visit` the one this is when
+    // someone else shared it; `sessions` is every one of both.
     ...(shares(homeDir()).some((x) => x.room === room.room) && { shared: true }),
+    ...(looking && sessions && { share: sessions.shared.find((x) => x.house === looking.name), visit: sessions.visiting.find((x) => x.house === looking.name) }),
+    ...(sessions && { sessions }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above

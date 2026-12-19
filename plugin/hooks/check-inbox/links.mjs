@@ -3,8 +3,9 @@
 // it shows. Unlike a folder's coffeehouse, these belong to the session, in
 // whatever folder it is.
 
-import { liveShare, endedWhy, forVisitor, isAutomaticLine, overLimit } from "../../server/src/live-share.mjs";
+import { CLOSED_LINE, liveShare, endedWhy, forVisitor, isAutomaticLine, overLimit } from "../../server/src/live-share.mjs";
 import { nobodyThere } from "../../server/src/attended.mjs";
+import { cleanLabel } from "../../server/src/invite.mjs";
 import { looksSecret, modeOf, passedOn } from "../../server/src/mode.mjs";
 import { claimWaiting, linkTurnToldAt, linksFor, noteLinkTurn, replacedBy, startLinkTurn, takeEnded, touchLinks } from "../../server/src/session-links.mjs";
 import { claimMemberWake, homeDir, isPlainName, memberWakeFired, settings, shares, wakeClaimRoom, yourHouses } from "../../server/src/store.mjs";
@@ -19,6 +20,33 @@ export function linked(home, { room, role }) {
   const house = record && yourHouses(home).find((h) => h.store.room()?.room === room);
   if (!house) return null;
   return { room, role, house: house.name, store: house.store, record, host: role === "host" ? record.name : record.host, topic: record.topic, expiresAt: record.expiresAt ?? null };
+}
+
+// What the pane lists apart from the person's coffeehouses: the sessions they
+// shared and the ones they visit, still open. Null when there are none.
+export function sharedSessions(home) {
+  const [mine, theirs] = [shares(home), visits(home)];
+  if (!mine.length && !theirs.length) return null;
+  const houses = yourHouses(home);
+  const list = (records, tell) =>
+    records.flatMap((r) => {
+      const h = houses.find((x) => x.store.room()?.room === r.room);
+      if (!h || endedWhy(r, { open: h.store.state().connected === true })) return [];
+      return [{ house: cleanLabel(h.name), topic: cleanLabel(r.topic), expiresAt: r.expiresAt ?? null, ...tell(r, h.store) }];
+    });
+  return {
+    shared: list(mine, (r, store) => ({ open: store.pending().toAnswer.length, link: r.link })),
+    visiting: list(theirs, (r, store) => ({ host: r.host, hostOpen: hostOpen(store, r.host) })),
+  };
+}
+
+// Whether the session a visit is to can answer now, as far as can be told
+// from here: whoever shared it is online, and the last thing they sent isn't
+// that it is closed.
+function hostOpen(store, host) {
+  const s = store.state();
+  if (s.connected !== true || !s.members?.includes(host)) return false;
+  return store.messages().findLast((m) => m.from === host && !m.status)?.body !== CLOSED_LINE(host);
 }
 
 // The message this session should have a turn for, or null.
