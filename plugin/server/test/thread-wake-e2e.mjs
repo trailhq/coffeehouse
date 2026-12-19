@@ -267,6 +267,35 @@ try {
     expect(B.claim(posted)?.claimed === true, "B's claim was refused");
     expect((await B.call("inbox")).includes(`#${posted} ANSWER`), "B's inbox didn't show it");
   });
+
+  // 5. Found in review on 2026-12-19: a reply and a newer message for anyone
+  //    arrive together. B takes the newer one, which moves the wake mark past
+  //    the reply; the session that asked still wakes for its reply, and once
+  //    it is gone, another session does.
+  const question = seqOf(await C.call("send", { kind: "ask", body: "Is the staging relay up?", to: ["Priya"] }));
+  await until(`#${question} to reach Priya`, async () => (await priya.call("history", { limit: 5 })).includes(`#${question} `));
+  const answer = seqOf(await priya.call("send", { kind: "answer", body: "Yes, since noon.", reply_to: question }));
+  const newer = seqOf(await priya.call("send", { kind: "ask", body: "Lunch at one?", to: ["Alex"] }));
+  await until(`#${newer} in Alex's store`, () => stored(answer) && stored(newer));
+  await check("a reply that arrives with a newer message still wakes its session, once another session took the newer one", () => {
+    const s = B.status();
+    expect(s.threadSessions?.[answer] === SID.C && (s.threadUnwoken ?? []).includes(answer), `B's status has ${JSON.stringify({ threadSessions: s.threadSessions, threadUnwoken: s.threadUnwoken })}`);
+    expect(B.claim(newer)?.claimed === true, "B's claim on the newer message was refused");
+    expect(B.claim(answer)?.claimed === false, "B claimed C's reply");
+    expect(C.claim(answer)?.claimed === true, "C's claim on its reply was refused after B took the newer one");
+  });
+  const answer2 = seqOf(await priya.call("send", { kind: "answer", body: "And the prod one too.", reply_to: question }));
+  const newer2 = seqOf(await priya.call("send", { kind: "ask", body: "Coffee after?", to: ["Alex"] }));
+  await until(`#${newer2} in Alex's store`, () => stored(answer2) && stored(newer2));
+  await check("once that session is gone, another wakes for its reply, though it took a newer message", async () => {
+    expect(B.claim(newer2)?.claimed === true, "B's claim on the newer message was refused");
+    C.proc.kill();
+    await C.client.close();
+    C = null;
+    await wait(300);
+    expect((B.status().threadUnwoken ?? []).includes(answer2), `B's status has threadUnwoken ${JSON.stringify(B.status().threadUnwoken ?? null)}`);
+    expect(B.claim(answer2)?.claimed === true, "B's claim on the reply was refused");
+  });
 } catch (err) {
   results.push({ what: `the run itself: ${err.message.split("\n")[0]}`, ok: false });
   console.log(`FAIL the run itself: ${err.message.split("\n")[0]}`);
