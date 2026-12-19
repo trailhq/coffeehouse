@@ -34,6 +34,9 @@ export type Actions = {
   react: (m: { seq: number; from: string; room?: string }, what: 'done' | 'seen') => void
   // Done on a Waiting on item: hides it on this computer; nothing is sent.
   stopWaiting: (x: Move) => void
+  // Done on a For you item that opens your own message (`clear`): off the
+  // list, on this computer; nothing is sent. `after`: as for clearSent.
+  clearMove: (x: Move, after: string) => void
   // Clear on a message Sent for you, or Clear all (`older`: every one up to
   // it): off this list, on this computer; the message stays in the room.
   // `after`: in a terminal, the control the ring goes to once it's gone.
@@ -352,7 +355,9 @@ const FINISHED: Record<string, string> = { review: 'reviewed it', fix: 'fixed it
 const REVIEWED: Record<string, string> = { approved: 'approved', changes_requested: 'asked for changes', commented: 'commented' }
 
 // A move's own tools: Reply, On it, Done; on your own ask (Waiting on): add
-// to it, have your Claude draft a nudge, or stop waiting. `id`: the row's key.
+// to it, have your Claude draft a nudge, or stop waiting; on a review of your
+// pull request, which opens your own message: add to it, or clear it.
+// `id`: the row's key.
 function moveTools(c: Ctx, act: Actions, x: Move, id: string, waiting: boolean): Action[] {
   // An item from another room: Reply opens it there, where the message box
   // answers in that room; On it and Done react in that room.
@@ -366,11 +371,16 @@ function moveTools(c: Ctx, act: Actions, x: Move, id: string, waiting: boolean):
         action(`${id}-t-nudge`, `Nudge ${x.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'waiting' ? 'question' : 'message'} #${x.seq}${x.room ? ` in #${x.room}` : ''}, for ${x.who}`)),
         action(`${id}-t-done`, `Done: you're not waiting on ${x.who} any more`, 'Done', 'done', () => act.stopWaiting(x)),
       ]
-    : [
-        action(`${id}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
-        action(`${id}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react(there, 'seen')),
-        action(`${id}-t-done`, `Done: tell ${m.from} it's done`, 'Done', 'done', () => act.react(there, 'done')),
-      ]
+    : x.clear
+      ? [
+          action(`${id}-t-re`, 'Add to your message', 'Reply', 'reply', () => reply(m)),
+          action(`${id}-t-done`, 'Done: take it off For you', 'Done', 'done', () => act.clearMove(x, 'tab-activity')),
+        ]
+      : [
+          action(`${id}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
+          action(`${id}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react(there, 'seen')),
+          action(`${id}-t-done`, `Done: tell ${m.from} it's done`, 'Done', 'done', () => act.react(there, 'done')),
+        ]
 }
 
 export function moveItem(c: Ctx, act: Actions, x: Move, waiting: boolean, first = false): MoveItem {
@@ -605,10 +615,14 @@ export type OpenedModel = {
 // offered (the first message, with no draft held).
 function openedTools(c: Ctx, act: Actions, key: string, x: Msg, draft: boolean): Action[] | null {
   // Yours: only while you wait on someone for it, the same two as Waiting
-  // on: Nudge, or Done to stop waiting.
+  // on: Nudge, or Done to stop waiting. Or while a review of your pull
+  // request has it in For you: Done to clear that.
   if (x.from === c.me) {
     const w = c.moves?.waiting.find(v => (!v.room || v.room === c.room) && (v.seq === x.seq || v.key.startsWith(`seq:${x.seq}|`)))
-    if (!w) return null
+    if (!w) {
+      const y = clearable(c, x.seq)
+      return y ? [action(`${key}-clear`, 'Done: take it off For you', 'Done', 'done', () => act.clearMove(y, 'back'))] : null
+    }
     return [
       action(`${key}-nudge`, `Nudge ${w.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'ask' ? 'question' : 'message'} #${x.seq}${w.room ? ` in #${w.room}` : ''}, for ${w.who}`)),
       action(`${key}-stop`, `Done: you're not waiting on ${w.who} any more`, 'Done', 'done', () => act.stopWaiting(w)),
@@ -656,6 +670,9 @@ function openedActs(c: Ctx, act: Actions, m: Msg): { pr: string | null; main: Ac
 
 const waitingOn = (c: Ctx, seq: number) => Boolean(c.moves?.waiting.some(v => (!v.room || v.room === c.room) && (v.seq === seq || v.key.startsWith(`seq:${seq}|`))))
 
+// The For you item that opens this message of your own, in the room on screen.
+const clearable = (c: Ctx, seq: number): Move | undefined => c.moves?.yours.find(v => v.clear && v.seq === seq && (!v.room || v.room === c.room))
+
 // Opening any message opens its whole thread, as in Slack: the first
 // message on top, every reply under it in order.
 export function openedModel(c: Ctx, act: Actions, opened: number): OpenedModel {
@@ -679,7 +696,7 @@ export function openedModel(c: Ctx, act: Actions, opened: number): OpenedModel {
       body: m.body,
       reacted: reactionLine(m, me),
       tools: openedTools(c, act, 'msg-bar', m, !held),
-      hoverable: m.from !== me || waitingOn(c, m.seq),
+      hoverable: m.from !== me || waitingOn(c, m.seq) || Boolean(clearable(c, m.seq)),
       waiting: !held && m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done'),
       held: held ? heldDraft(act, 'msg', { seq: m.seq, from: m.from, kind: m.kind }, held, { after: 'back', foot: true }) : null,
       acts: openedActs(c, act, m),
@@ -695,7 +712,7 @@ export function openedModel(c: Ctx, act: Actions, opened: number): OpenedModel {
         body: r.body,
         reacted: reactionLine(r, me),
         tools: openedTools(c, act, `re-${r.seq}-bar`, find(r.seq) ?? r, false),
-        hoverable: r.from !== me || waitingOn(c, r.seq),
+        hoverable: r.from !== me || waitingOn(c, r.seq) || Boolean(clearable(c, r.seq)),
       }
     }),
   }

@@ -11,7 +11,7 @@ import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, ref
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../../server/src/moves.mjs";
 import { WAKE_MARK, isShortWake } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
-import { args, event, folderHouse, house, input, looking, room, SCRIPT, store } from "./setup.mjs";
+import { args, emit, event, folderHouse, house, input, looking, room, SCRIPT, store } from "./setup.mjs";
 import { ago, suggestedOpen, whole } from "./shared.mjs";
 
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
@@ -59,7 +59,7 @@ function onStarted() {
 }
 
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { prs: onPrs, work: onWork, started: onStarted };
+export const events = { prs: onPrs, work: onWork, started: onStarted, "clear-move": onClearMove };
 
 // Claude waiting on the person in a chat working on an ask (a permission
 // question, or a question for them): For you says Needs input.
@@ -215,11 +215,32 @@ function roomStoresOf(h, here = h) {
   }
 }
 
-// movesOf for each of `stores` (roomStoresOf), as `me`, with each room's
+// For you items the person cleared (movesOf's `clear`), kept for the whole
+// coffeehouse on this computer: a pull request asked about in two rooms is
+// cleared once.
+const CLEARED_FILE = "cleared-moves.json";
+const CLEARED_MAX = 200;
+
+function clearedMoves(h) {
+  const kept = h.readJson(CLEARED_FILE, []);
+  return Array.isArray(kept) ? kept : [];
+}
+
+// Done in the pane on a For you item that opens the person's own message.
+// Nothing goes to the room.
+function onClearMove() {
+  const id = args[1];
+  const ok = Boolean(room) && typeof id === "string" && id !== "" && !id.startsWith("--") && id.length <= 500;
+  if (ok) house.writeJson(CLEARED_FILE, [...clearedMoves(house).filter((x) => x !== id), id].slice(-CLEARED_MAX));
+  emit({ ok });
+}
+
+// movesOf for each of `stores` (roomStoresOf), as `me`, less what was
+// `cleared` (clearedMoves), with each room's
 // reactions and the pull request state in `cache`: [{ name, st, found }].
 // A room that can't be read is left out. whoseMove and forYouIn both read
 // it, so what For you lists and what is counted for you are one rule.
-function movesByRoom(stores, me, names, cache) {
+function movesByRoom(stores, me, names, cache, cleared) {
   const signedIn = Boolean(cache.hosts?.length);
   const out = [];
   for (const { name, st } of stores) {
@@ -234,7 +255,8 @@ function movesByRoom(stores, me, names, cache) {
         }
       }
       const drafts = suggestedOpen(st.pending().toAnswer, st);
-      out.push({ name, st, found: movesOf({ messages: st.messages(), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] }) });
+      const found = movesOf({ messages: st.messages(), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
+      out.push({ name, st, found: { ...found, yours: found.yours.filter((x) => !x.clear || !cleared.includes(x.clear)) } });
     } catch {
       continue;
     }
@@ -249,7 +271,7 @@ function forYouIn(h, cache) {
   const me = h.room()?.name;
   if (!me) return [];
   const others = (h.state().members || []).filter((m) => m !== me && isPlainName(m));
-  return movesByRoom(roomStoresOf(h), me, [me, ...others], cache).flatMap(({ name, st, found }) => {
+  return movesByRoom(roomStoresOf(h), me, [me, ...others], cache, clearedMoves(h)).flatMap(({ name, st, found }) => {
     const unread = new Set(st.unread().map((m) => m.seq));
     return found.yours.map((x) => ({ ...x, room: name, unread: unread.has(x.seq) }));
   });
@@ -271,7 +293,7 @@ export function whoseMove(names) {
   const cache = readPrCache(homeDir());
   const signedIn = Boolean(cache.hosts?.length);
   const all = { yours: [], waiting: [], closed: [] };
-  for (const { name, st, found } of movesByRoom(roomStores(), room.name, names, cache)) {
+  for (const { name, st, found } of movesByRoom(roomStores(), room.name, names, cache, clearedMoves(house))) {
     const acted = actedOn(st, name);
     for (const k of ["yours", "waiting", "closed"]) all[k].push(...found[k].map((x) => ({ ...x, room: name, ...(k !== "closed" && acted(x) ? { acted: acted(x) } : {}) })));
   }

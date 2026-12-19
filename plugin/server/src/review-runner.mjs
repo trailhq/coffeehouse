@@ -353,6 +353,11 @@ async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir,
     fs.rmSync(ownHome, { recursive: true, force: true });
     fs.mkdirSync(ownHome, { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.dirname(run.resultFile), { recursive: true, mode: 0o700 });
+    // Claude Code asks about every folder a session is given, this one too.
+    // Trusted whoever's the repository is: it was just made, empty, and the
+    // pull request has nothing in it. If that can't be recorded, the question
+    // is asked, and the person told (watch).
+    recordTrust(fs.realpathSync(path.dirname(run.resultFile)), { file: claudeConfig });
     fs.rmSync(run.resultFile, { force: true });
     const override = typeof s.reviewSkill === "string" && s.reviewSkill.trim() ? s.reviewSkill : null;
     const typed = override ? null : userOnlyReviewSkill({ configDir });

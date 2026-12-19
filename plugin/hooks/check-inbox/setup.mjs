@@ -38,7 +38,7 @@ export const event = args[0];
 // Whether this run has answered already (see emit): a session's start says
 // one thing, not two.
 export let emitted = false;
-const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "stop-answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work", "clear-sent"].includes(event);
+const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "stop-answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work", "clear-sent", "clear-move"].includes(event);
 // What every event shares, set by setUp() in check-inbox.mjs's order;
 // `room` is read after the pretool hold (readRoom).
 export let input, session, claudePid, bound, folderHouse, looking, house, store, room;
@@ -81,10 +81,10 @@ export async function setUp() {
   // The room pane can show another coffeehouse of the person's instead
   // (--house=NAME, found by name as the tools find it, and --room=NAME for one
   // of its rooms they're in; else its main room, as the tools take it). For
-  // reading it (status and history), and for Clear on its Sent for you, a
-  // list on this computer. Nothing is sent, and no folder's current room
-  // moves.
-  const LOOKS = ["status", "history", "clear-sent"];
+  // reading it (status and history), and for Clear on its Sent for you and
+  // Done on your own message in its For you, lists on this computer. Nothing
+  // is sent, and no folder's current room moves.
+  const LOOKS = ["status", "history", "clear-sent", "clear-move"];
   looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--house=".length), roomFlag?.slice("--room=".length)) : null;
   house = looking ? looking.house : folderHouse;
   store = looking ? looking.store : house.room() ? house.current() : house;
