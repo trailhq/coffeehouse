@@ -219,11 +219,10 @@ test("an ordinary code joins the folder as before, and is refused where there is
   try {
     assert.match((await withServer(p, r, (call) => call("join", { invite: r.ordinary, name: "Maint" }))).text, /already in a room/);
     await withServer(p, r, async (call) => {
-      const unnamed = await call("join", { invite: r.ordinary });
-      assert.equal(unnamed.isError, true);
-      assert.match(unnamed.text, /name/);
-      const said = await call("join", { invite: r.ordinary, name: "Maint" });
-      assert.match(said.text, /^Joined as Maint\./);
+      // No name given: the one this person goes by on this computer, said first.
+      const said = await call("join", { invite: r.ordinary });
+      assert.match(said.text, /^Joined as "Maint", the name you use on this computer\./);
+      assert.match(said.text, /Joined as Maint\./);
     }, CLAUDE, free);
     assert.equal(new Store(p.home, free).room().room, "e".repeat(24));
     assert.deepEqual(visits(p.home), []);

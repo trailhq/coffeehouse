@@ -176,6 +176,20 @@ const PRICING = {
     { house: 'site', forMe: 0, ask: null },
   ],
 } as unknown as Status
+// "pricing" once the switcher moved this session there: the status of the
+// session's own coffeehouse now, naming the folder's own to go back to.
+const MOVED_TO_PRICING = { ...PRICING, lookingAt: undefined, moved: true, ownHouse: 'work' } as unknown as Status
+// A folder of repos in no coffeehouse of its own: one of its repos has one,
+// and one is elsewhere. Once moved, nothing in the list is this folder's.
+const OUTSIDE = {
+  inRoom: false,
+  dir: '/work',
+  houses: [
+    { house: 'pricing', forMe: 2, ask: null, here: true },
+    { house: 'site', forMe: 0, ask: null },
+  ],
+} as unknown as Status
+const MOVED_FROM_OUTSIDE = { ...PRICING, lookingAt: undefined, moved: true, houses: [{ house: 'site', forMe: 0, ask: null }] } as unknown as Status
 const PRICING_HISTORY: Heard[] = [msg(12, 'Rushabh', 'ask', ['Shrish'], 'Is the export job still on the old queue?'), msg(11, 'Karthik', 'tell', [], 'Moved the nightly sync to 02:00')]
 
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
@@ -198,12 +212,22 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   const reads: string[][] = []
   // The guide's moments, as the pane handed them to check-inbox's guide step.
   const guides: string[][] = []
+  // Where the switcher moved this session (check-inbox focus): '' is back.
+  const focuses: string[] = []
+  let movedTo: string | null = null
   on('process.run', (_, e) => {
     const stepped = opts.steps?.(e.argv)
     if (stepped) return ran(JSON.stringify(stepped))
     if (e.argv.includes('guide')) {
       guides.push(e.argv.slice(e.argv.indexOf('guide') + 1))
       return ran(JSON.stringify({ ok: true }))
+    }
+    if (e.argv.includes('focus')) {
+      const to = e.argv.find(a => a.startsWith('--house='))?.slice('--house='.length) ?? ''
+      focuses.push(to)
+      if (to && to !== 'pricing' && to !== 'work') return ran(JSON.stringify({ why: `you aren't in a coffeehouse called "${to}" on this computer` }))
+      movedTo = to === 'pricing' ? 'pricing' : null
+      return ran(JSON.stringify({ focused: movedTo }))
     }
     const there = e.argv.find(a => a.startsWith('--house='))?.slice('--house='.length)
     if (there) {
@@ -213,7 +237,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
       if (e.argv.includes('history')) return ran(JSON.stringify({ messages: PRICING_HISTORY }))
       return ran(JSON.stringify({ ...PRICING, ...pricing, room: inRoom, rooms: (PRICING as unknown as { rooms: { name: string }[] }).rooms.map(r => ({ ...r, here: r.name === inRoom })) }))
     }
-    if (e.argv.includes('history')) return ran(JSON.stringify({ messages: history }))
+    if (e.argv.includes('history')) return ran(JSON.stringify({ messages: movedTo ? PRICING_HISTORY : history }))
     if (e.argv.includes('look')) {
       looks.push(String(e.argv[e.argv.length - 1]))
       return ran(JSON.stringify({ ok: true }))
@@ -222,7 +246,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
       switched.push(String(e.argv[e.argv.length - 1]))
       return ran(JSON.stringify({ ok: true }))
     }
-    return ran(JSON.stringify(status))
+    return ran(JSON.stringify(movedTo ? ((status as { inRoom?: unknown }).inRoom === false ? MOVED_FROM_OUTSIDE : { ...MOVED_TO_PRICING, ...pricing }) : status))
   })
   on('prompt.fill', (_, e) => {
     filled.push(e.text)
@@ -300,7 +324,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   const auto = [...opened]
   const timersAtStart = timers.length
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered, calls, toolCalls, toasts, logs, kept, looks, opened, opens, auto, reads, guides, up, closed, timers, timersAtStart }
+  return { filled, switched, registered, calls, toolCalls, toasts, logs, kept, looks, opened, opens, auto, reads, guides, up, closed, timers, timersAtStart, focuses }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
@@ -903,47 +927,133 @@ test('no dot beside the name when nothing is for you in the other coffeehouses',
   await ui.unmount()
 })
 
-test('picking another coffeehouse switches the whole pane to it; Claude and this folder stay in their own', async ($, on) => {
-  const { calls, switched, reads, filled } = await house($, on, 'desktop', true, WITH_HOUSES)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`picking another coffeehouse moves this session there, Claude too, and picking this folder's brings it back (${surface})`, async ($, on) => {
+    const { calls, reads, focuses } = await house($, on, surface, true, WITH_HOUSES)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-houses')
+    await pressKeyed(ui, 'house-pricing')
+    expect(focuses).toEqual(['pricing'])
+    // The top row, the rooms, the faces, For you and the timeline are pricing's.
+    const shown = await texts(ui)
+    expect(shown).toContain('pricing')
+    expect(shown).toContain('#main')
+    expect(shown).toContain('#billing')
+    expect(shown).not.toContain('#general')
+    expect(shown).toContain('Is the export job still on the old queue?')
+    expect(shown).toContain('Moved the nightly sync to 02:00')
+    // Read as this session's own coffeehouse now: no --house, nothing marked "elsewhere".
+    expect(reads).toEqual([])
+    expect(shown.some(t => t.startsWith('Goes out in'))).toBe(false)
+    // The box sends from this session, which is in pricing now.
+    await ui.input({ key: 'say', text: 'Yes, until Friday' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Yes, until Friday', room: 'main' } })
+    expect(calls.at(-1)!.args.house).toBeUndefined()
+    // The menu says how to go back: this folder's own is in it.
+    await pressKeyed(ui, 'to-houses')
+    expect(await ui.find({ type: 'Button', key: 'house-work' })).toBeTruthy()
+    await pressKeyed(ui, 'house-work')
+    expect(focuses).toEqual(['pricing', ''])
+    expect(await texts(ui)).toContain('#general')
+    await ui.input({ key: 'say', text: 'Here again' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Here again', room: 'general' } })
+    expect(calls.at(-1)!.args.house).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+// This folder's coffeehouse ("work") holds two repos with coffeehouses of
+// their own; a third is elsewhere on this computer.
+const GROUPED = {
+  ...STATUS,
+  roomName: 'work',
+  houses: [
+    { house: 'api', forMe: 0, ask: null, here: true },
+    { house: 'web', forMe: 1, ask: null, here: true },
+    { house: 'docs', forMe: 0, ask: null },
+  ],
+} as unknown as Status
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the switcher lists the repos in this folder first, then the others under Elsewhere (${surface})`, async ($, on) => {
+    await house($, on, surface, true, GROUPED)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-houses')
+    const listed = await texts(ui)
+    expect(listed.indexOf('Elsewhere')).toBeGreaterThan(listed.indexOf('web'))
+    expect(listed.indexOf('docs')).toBeGreaterThan(listed.indexOf('Elsewhere'))
+    await ui.unmount()
+  })
+}
+
+test('in the terminal the grouped list is a screen, with a line on what picking does', async ($, on) => {
+  await house($, on, 'terminal', true, GROUPED)
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(term, 'to-houses')
+  const said = await texts(term)
+  expect(said.indexOf('docs')).toBeGreaterThan(said.indexOf('Elsewhere'))
+  expect(said).toContain('Claude talks in the coffeehouse you pick.')
+  await term.unmount()
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`with no coffeehouse of this folder's repos, or none elsewhere, there is no Elsewhere (${surface})`, async ($, on) => {
+    await house($, on, surface, true, WITH_HOUSES)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-houses')
+    expect(await texts(ui)).not.toContain('Elsewhere')
+    await ui.unmount()
+  })
+}
+
+test('moved to another coffeehouse, the list says how to go back', async ($, on) => {
+  await house($, on, 'terminal', true, WITH_HOUSES)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await pressKeyed(ui, 'to-houses')
   await pressKeyed(ui, 'house-pricing')
-  // The top row, the rooms, the faces, For you and the timeline are pricing's.
-  const shown = await texts(ui)
-  expect(shown).toContain('pricing')
-  expect(shown).toContain('#main')
-  expect(shown).toContain('#billing')
-  expect(shown).not.toContain('#general')
-  expect(shown).toContain('Is the export job still on the old queue?')
-  expect(shown).toContain('Moved the nightly sync to 02:00')
-  expect(reads.at(-1)).toEqual(['--house=pricing'])
-  // The box says where its words go.
-  expect(shown).toContain('Goes out in pricing. Claude in this folder stays in work.')
-  // What acts on this folder's coffeehouse alone isn't offered here.
-  expect(await ui.find({ type: 'Button', key: 'invite-top' })).toBeFalsy()
-  await pressKeyed(ui, 'to-rooms')
-  expect(await ui.find({ type: 'Button', key: 'new-room' })).toBeFalsy()
-  await pressKeyed(ui, 'to-rooms')
-  // The box sends to the room on screen, in pricing.
-  await ui.input({ key: 'say', text: 'Yes, until Friday' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Yes, until Friday', room: 'main', house: 'pricing' } })
-  // ✻ hands it to Claude in the chat, saying which coffeehouse.
-  await pressKeyed(ui, 'tl-12-draft')
-  expect(filled.splice(0)).toEqual(['Draft my reply to Rushabh\'s question #12 in the coffeehouse "pricing"'])
-  // Another of its rooms is shown there, without moving any folder's room.
-  await pressKeyed(ui, 'tab-billing')
-  expect(switched).toEqual([])
-  expect(reads.at(-1)).toEqual(['--house=pricing', '--room=billing'])
-  await ui.input({ key: 'say', text: 'Billing too' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Billing too', room: 'billing', house: 'pricing' } })
-  // The name goes back to this folder's coffeehouse, with its own box.
   await pressKeyed(ui, 'to-houses')
-  await pressKeyed(ui, 'house-work')
-  expect(await texts(ui)).toContain('#general')
-  expect(await ui.find({ type: 'Button', key: 'invite-top' })).toBeTruthy()
-  await ui.input({ key: 'say', text: 'Here again' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Here again', room: 'general' } })
-  expect(calls.at(-1)!.args.house).toBeUndefined()
+  expect(await texts(ui)).toContain('Claude talks in the coffeehouse you pick. Pick work to go back to this folder\'s.')
+  await ui.unmount()
+})
+
+// What check-inbox's rooms step reads in a folder of repos with no
+// coffeehouse of its own: a repo in it publishes one to join.
+const FOLDER_OF_REPOS = { here: { label: 'work', path: '/work', shown: '~/work', noFolder: false, repo: false, published: false }, name: 'Shrish', joined: [{ label: 'pricing', path: '/work/pricing', shown: '~/work/pricing' }], open: [{ label: 'docs', path: '/work/docs', shown: '~/work/docs', file: '.coffeehouse.json', here: false }] }
+const roomsOf = (argv: readonly string[]) => (argv.includes('rooms') ? FOLDER_OF_REPOS : undefined)
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`in a folder in no coffeehouse, your coffeehouses are listed to move to, beside the ways in (${surface})`, async ($, on) => {
+    const { focuses, filled } = await house($, on, surface, true, OUTSIDE, {}, HISTORY, {}, { steps: roomsOf })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const said = await texts(ui)
+    // This folder's repos' coffeehouses first, each to move this session to.
+    expect(said).toContain('YOUR COFFEEHOUSES')
+    expect(said.indexOf('site')).toBeGreaterThan(said.indexOf('pricing'))
+    expect(said).toContain('· in this folder')
+    expect(said).toContain('Claude talks in the coffeehouse you open.')
+    // The ways in are all still there: a code, and a repo's coffeehouse to join.
+    expect(said).toContain('HAVE AN INVITE CODE?')
+    expect(await ui.find({ type: 'Button', key: 'join-/work/docs' })).toBeTruthy()
+    // Joined from another folder, it is listed once, to move to, not to /cd to.
+    expect(await ui.find({ type: 'Button', key: 'open-/work/pricing' })).toBeFalsy()
+    await ui.input({ key: 'invite', text: 'K7QM 4XPA 9RTW HD3F' })
+    expect(filled.at(-1)).toBe('/coffeehouse:join K7QM-4XPA-9RTW-HD3F Shrish')
+    await pressKeyed(ui, 'house-pricing')
+    expect(focuses).toEqual(['pricing'])
+    expect(await texts(ui)).toContain('Is the export job still on the old queue?')
+    await ui.unmount()
+  })
+}
+
+test('moved from a folder in no coffeehouse, the list has this folder to go back to', async ($, on) => {
+  const { focuses } = await house($, on, 'terminal', true, OUTSIDE, {}, HISTORY, {}, { steps: roomsOf })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'house-pricing')
+  await pressKeyed(ui, 'to-houses')
+  expect(await texts(ui)).toContain('Claude talks in the coffeehouse you pick. Pick This folder to go back to no coffeehouse.')
+  await pressKeyed(ui, 'house-this-folder')
+  expect(focuses).toEqual(['pricing', ''])
+  expect(await texts(ui)).toContain('HAVE AN INVITE CODE?')
   await ui.unmount()
 })
 
@@ -1113,16 +1223,21 @@ test("the guide's moments go to the counts: the guide opened from ?, and a Try i
   await ui.unmount()
 })
 
-test("the guide is this folder's coffeehouse's: while another is on screen, ? isn't there to draft for the wrong one", async ($, on) => {
-  await house($, on, 'desktop', true, WITH_HOUSES, {}, NEW_HISTORY)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Button' })).some(b => String(b.key) === 'howto')).toBe(true)
-  await pressKeyed(ui, 'to-houses')
-  await pressKeyed(ui, 'house-pricing')
-  expect(await texts(ui)).toContain('#billing')
-  expect((await ui.findAll({ type: 'Button' })).some(b => /^howto/.test(String(b.key)))).toBe(false)
-  await ui.unmount()
-})
+// A pick moves the session, Claude included, so the guide's Try it drafts in
+// the coffeehouse on screen. Only a look at another one (lookingAt) hides ?.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the guide is for the coffeehouse Claude talks in: after a pick moves the session, ? is still there (${surface})`, async ($, on) => {
+    const { focuses } = await house($, on, surface, true, WITH_HOUSES, {}, NEW_HISTORY)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.findAll({ type: 'Button' })).some(b => String(b.key) === 'howto')).toBe(true)
+    await pressKeyed(ui, 'to-houses')
+    await pressKeyed(ui, 'house-pricing')
+    expect(focuses).toEqual(['pricing'])
+    expect(await texts(ui)).toContain('#billing')
+    expect((await ui.findAll({ type: 'Button' })).some(b => String(b.key) === 'howto')).toBe(true)
+    await ui.unmount()
+  })
+}
 
 test("a shared session's coffeehouse can be closed from the pane, and the pane goes back to this folder's", async ($, on) => {
   const { calls, toasts } = await house($, on, 'desktop', true, WITH_HOUSES, {}, HISTORY, { shared: true })
@@ -1468,8 +1583,10 @@ test('a hand-over line goes when the folder leaves that coffeehouse', async ($, 
   await ui.unmount()
 })
 
-test('a hand-over of this folder’s coffeehouse is not offered while another is on screen', async ($, on) => {
-  await house($, on, 'terminal', true, { ...WITH_HOUSES, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status, {}, HISTORY, { handOverToYou: { from: 'Prats', at: 5 } })
+// The hand-over is this folder's coffeehouse's: once a pick moves the
+// session to another, that one's own status is what the pane offers.
+test('a hand-over of this folder’s coffeehouse is not offered once the session is moved to another', async ($, on) => {
+  await house($, on, 'terminal', true, { ...WITH_HOUSES, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status, {}, HISTORY)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeTruthy()
   await pressKeyed(ui, 'to-houses')
@@ -1909,6 +2026,20 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await pressKeyed(ui, 'visit-open-exports-def456')
     expect((await texts(ui)).join('\n')).toContain('closed right now')
     expect((await ui.findAll({ type: 'Input' })).map(i => String(i.key))).toEqual(['say'])
+    await ui.unmount()
+  })
+
+  // A visit belongs to no folder: opening one and going back only looks, so
+  // a session the switcher moved stays where it was moved.
+  test(`a moved session opens a visit and comes back still moved (${surface})`, async ($, on) => {
+    const { focuses } = await house($, on, surface, true, { ...WITH_SESSIONS, moved: true } as unknown as Status, {}, HISTORY, {}, { steps: sessionSteps() })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    await pressKeyed(ui, 'visit-open-exports-def456')
+    expect((await texts(ui)).join('\n')).toContain("Anay's session")
+    await pressKeyed(ui, 'leave-session')
+    expect(await keysOf(ui)).toContain('to-houses')
+    expect(focuses).toEqual([])
     await ui.unmount()
   })
 

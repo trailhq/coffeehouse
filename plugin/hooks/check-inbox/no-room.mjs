@@ -3,9 +3,10 @@
 
 import { hint } from "../../server/src/agent.mjs";
 import { cleanLabel, repoInvite } from "../../server/src/invite.mjs";
-import { autoJoinPlan } from "../../server/src/rooms.mjs";
+import { autoJoinPlan, usualName } from "../../server/src/rooms.mjs";
 import { autoJoinNote, homeDir, isPlainName, isSpareFolder, membershipElsewhere, noteAutoJoin } from "../../server/src/store.mjs";
 import { otherHousesLine } from "./for-you.mjs";
+import { moveNote } from "./focus.mjs";
 import { yourOtherHouses } from "./session-start.mjs";
 import { emit, emitted, event, FEATURES, store } from "./setup.mjs";
 import { lateStart, quiet, START_EVENT } from "./turn.mjs";
@@ -24,7 +25,8 @@ export function noRoom() {
     const houses = yourOtherHouses();
     const news = quiet ? "" : otherHousesLine();
     const named = lateStart && houses.length ? `Your user's coffeehouses on this computer: ${houses.map((h) => JSON.stringify(h)).join(", ")}. To read, send or react in one, name it as house in the inbox, send, react or room tool.` : "";
-    const said = [named, news].filter(Boolean).join(" ");
+    // Back in a folder in no coffeehouse, from a move undone or dropped.
+    const said = [moveNote(), named, news].filter(Boolean).join(" ");
     if (said) emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: said } });
   }
   if (event === "stop") endTurn();
@@ -55,7 +57,7 @@ function offerRepoRoom() {
     return;
   }
   const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
-  const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
+  const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : goesBy();
   emit({
     hookSpecificOutput: {
       hookEventName: START_EVENT,
@@ -119,6 +121,18 @@ export function listedHere() {
 
 // No repo file, but the relay's repo directory listed rooms for this repo
 // (the server wrote what it found, without invites): offer the first one.
+// The name a join offer goes with: the one the person goes by on this
+// computer (usualName), which join uses when given none, else a question.
+function goesBy() {
+  let usual = null;
+  try {
+    usual = usualName(homeDir());
+  } catch {
+    // Unreadable room files or settings: ask.
+  }
+  return usual ? ` They go by "${usual}" on this computer: join as that unless they say another (leave the join tool's name out).` : " Ask what name teammates should see.";
+}
+
 function offerListedRoom() {
   let listed = [];
   try {
@@ -131,7 +145,7 @@ function offerListedRoom() {
   const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
   const size = Number.isInteger(first.members) && first.members > 0 ? ` (${first.members === 1 ? "1 person" : `${first.members} people`} in it)` : "";
   const how = first.joinable
-    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
+    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}.${goesBy()}`
     : `${first.visibility === "private" ? "It's private: to" : "To"} join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
   emit({
     hookSpecificOutput: {

@@ -43,6 +43,19 @@ test("a repo's published room is joined by itself, as the name last used", () =>
   assert.equal(plan.published.roomName, "Billing crew");
 });
 
+// The name kept on this computer (settings.json "name", the one the person
+// last started or joined as) comes before whichever room file changed last,
+// so one person isn't a different name in each coffeehouse.
+test("a repo's room is joined by itself as the name kept on this computer, over the one last used", () => {
+  const { home, repo } = world();
+  updateSettings(home, { name: "Ana Lopez" });
+  new Store(home, tmp("coffeehouse-newer-")).saveRoom({ relayUrl: "https://relay.example", room: "d".repeat(24), token: "t", key: "k", name: "ana", member: "m-newer" });
+  assert.equal(autoJoinPlan({ home, projectDir: repo }).name, "Ana Lopez");
+  // A kept name that isn't a plain name is passed over.
+  updateSettings(home, { name: "<script>" });
+  assert.equal(autoJoinPlan({ home, projectDir: repo }).name, "ana");
+});
+
 test("the same room joined in another clone keeps that name and member", () => {
   const { home, repo } = world();
   new Store(home, tmp("coffeehouse-worktree-")).saveRoom({ ...CREDS, name: "Ana B", member: "m-same" });
@@ -119,6 +132,11 @@ test("session start: joining by itself says so and asks for nothing; otherwise t
   updateSettings(home, { autoJoin: false });
   const offered = context(hook("session", home, repo));
   assert.match(offered, /ask whether to join; don't join unless they say yes/);
+  // It offers the name they go by on this computer rather than asking again.
+  assert.match(offered, /They go by "Ana" on this computer: join as that unless they say another/);
+  const nobody = world({ used: null });
+  updateSettings(nobody.home, { autoJoin: false });
+  assert.match(context(hook("session", nobody.home, nobody.repo)), /Ask what name teammates should see/);
 });
 
 test("the next prompt after joining by itself tells the person once", () => {

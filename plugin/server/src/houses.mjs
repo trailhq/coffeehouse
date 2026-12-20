@@ -9,6 +9,7 @@ import { announceRuns } from "./review-announce.mjs";
 import { plainClient } from "./agent.mjs";
 import { RelayConnection } from "./relay-client.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, settings, shares } from "./store.mjs";
+import { rememberHouseName } from "./house-name.mjs";
 import { answerShare } from "./share-answer.mjs";
 import { dropEnded, lineUnsent, linesDue } from "./live-share.mjs";
 import { askedReviews, log, home, VERSION, FEATURES, START_OR_JOIN, store, connection, currentPluginVersion, countsOff, installFor, server } from "./context.mjs";
@@ -27,8 +28,23 @@ import { tokenFor } from "./signin.mjs";
 // does, so sessions in many folders don't race to answer the same message.
 export const others = new Map(); // key -> { key, name, folder, store, conn, counted }
 
+// Coffeehouses whose name this server has worked out (see rememberHouseName),
+// so git is asked once each, here and never in the hooks' polls.
+const named = new Set();
+
 export function tendOtherHouses() {
   const wanted = otherHouses(home, store.room() ? store : null);
+  // Its own coffeehouse too: no other session may be there to name it.
+  const own = store.room() ? [{ key: houseKey(store.room()), folder: store.projectDir, store }] : [];
+  for (const h of [...own, ...wanted]) {
+    if (named.has(h.key)) continue;
+    named.add(h.key);
+    try {
+      rememberHouseName(h.store);
+    } catch (err) {
+      log(`coffeehouse: couldn't name the coffeehouse in ${h.folder}: ${err.message}`);
+    }
+  }
   const keys = new Set(wanted.map((h) => h.key));
   for (const key of [...others.keys()]) if (!keys.has(key)) dropHouse(key);
   for (const h of wanted) {

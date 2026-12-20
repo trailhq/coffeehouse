@@ -182,9 +182,10 @@ function otherRoom(named) {
   return found ? house.inner(found.id) : null;
 }
 
-// Whether a send names this folder's own coffeehouse, which changes nothing
-// about where it goes.
-function ownHouse(named) {
+// Whether a send names the coffeehouse it goes to anyway (this folder's own,
+// or the one the pane moved this session to), which changes nothing about
+// where it goes.
+function namesThisHouse(named) {
   try {
     return findHouse(otherHouses(homeDir(), null), named).house?.key === houseKey(house.room());
   } catch {
@@ -202,7 +203,7 @@ function sendCheck(json, sid = args[2] ?? "") {
   const mode = modeOf(s);
   if (json === "later" || !room) return { mode };
   const send = JSON.parse(json);
-  const own = Boolean(send.house) && ownHouse(send.house);
+  const own = Boolean(send.house) && namesThisHouse(send.house);
   if (own) delete send.house;
   const here = !send.house && (!send.room || roomNameFrom(String(send.room)) === store.roomName());
   const known = new Set([...house.state().members, ...store.followers(), ...store.messages().map((m) => m.from)]);

@@ -111,6 +111,7 @@ import * as history from "./check-inbox/history.mjs";
 import * as wakes from "./check-inbox/wakes.mjs";
 import * as links from "./check-inbox/links.mjs";
 import * as handOver from "./check-inbox/hand-over.mjs";
+import * as focus from "./check-inbox/focus.mjs";
 import { denyTool, gateTool } from "./check-inbox/checks.mjs";
 import { onNotify } from "./check-inbox/for-you.mjs";
 import { noRoom } from "./check-inbox/no-room.mjs";
@@ -136,7 +137,7 @@ if (FEATURES.serverWake && event === "pretool") {
 readRoom();
 
 // The module's and the panes' steps, each answered by its area's module.
-const ON = { ...checks.events, ...reviews.events, ...status.events, ...forYou.events, ...pane.events, ...history.events, ...wakes.events, ...handOver.events, ...links.events };
+const ON = { ...checks.events, ...reviews.events, ...status.events, ...forYou.events, ...pane.events, ...history.events, ...wakes.events, ...handOver.events, ...links.events, ...focus.events };
 if (Object.hasOwn(ON, event)) {
   await ON[event]();
   process.exit(0);
