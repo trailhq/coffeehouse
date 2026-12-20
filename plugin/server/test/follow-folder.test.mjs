@@ -28,12 +28,23 @@ function world() {
 }
 const env = (startedIn) => ({ CLAUDE_PROJECT_DIR: startedIn });
 
-test("a session started in repo A that moves to repo B is in repo B, and back in A when it returns", () => {
+test("a session in a room follows the shell only into a folder with a joined room (#191)", () => {
   const { home, a, b } = world();
-  assert.equal(hookProjectDir(env(a), a, null, home), a);
-  assert.equal(hookProjectDir(env(a), path.join(b, "src"), a, home), b, "repo B's root, not the subfolder");
-  assert.equal(hookProjectDir(env(a), path.join(b, "src"), b, home), b);
-  assert.equal(hookProjectDir(env(a), path.join(a, "src"), b, home), a);
+  // Repo B has no room and publishes none: the session keeps A's room.
+  assert.equal(hookProjectDir(env(a), path.join(b, "src"), a, home), a, "no room in B: stay in A");
+  assert.equal(hookProjectDir(env(a), path.join(a, "src"), a, home), a, "home repo unchanged");
+  // Repo B publishes an invite but nothing is joined on this machine: still A.
+  fs.writeFileSync(path.join(b, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(ROOM) }));
+  assert.equal(hookProjectDir(env(a), path.join(b, "src"), a, home), a, "a published invite is an offer, not a room");
+  // A room joined on this machine takes the session.
+  new Store(home, b).saveRoom(ROOM);
+  assert.equal(hookProjectDir(env(a), path.join(b, "src"), a, home), b, "joined room in B wins");
+  assert.equal(hookProjectDir(env(a), path.join(a, "src"), b, home), a, "and back");
+});
+
+test("a session with no room yet follows folders as before", () => {
+  const { home, a, b } = world();
+  assert.equal(hookProjectDir(env(a), path.join(b, "src"), null, home), b, "unbound sessions keep today's rule");
 });
 
 // Found on 2026-12-13: a desktop-app session started in "/" was in a room
@@ -68,13 +79,20 @@ test("a folder outside any repo with a published room is that room's folder", ()
   const { home, a, plain } = world();
   fs.writeFileSync(path.join(plain, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(ROOM) }));
   fs.mkdirSync(path.join(plain, "notes"));
+  // #191: a session already in a room is taken only by a room JOINED on this
+  // machine; a published invite is an offer, and the person's yes moves the
+  // session (join, then the folder takes it).
+  assert.equal(hookProjectDir(env(a), path.join(plain, "notes"), a, home), a);
+  // With the room joined here, the folder takes the session.
+  new Store(home, plain).saveRoom(ROOM);
   assert.equal(hookProjectDir(env(a), path.join(plain, "notes"), a, home), plain);
 });
 
 test("an agent that names no start folder (Codex, Grok) follows its recorded folder the same way", () => {
   const { home, a, b } = world();
   assert.equal(hookProjectDir({ CLAUDE_PROJECT_DIR: "${CLAUDE_PROJECT_DIR}" }, path.join(a, "src"), a, home), a);
-  assert.equal(hookProjectDir({}, path.join(b, "src"), a, home), b);
+  // #191: the recorded room keeps the session; repo B has no room joined here.
+  assert.equal(hookProjectDir({}, path.join(b, "src"), a, home), a);
 });
 
 test("with no cwd (the room pane) the named folder is used", () => {
