@@ -360,6 +360,17 @@ export function hookProjectDir(env, cwd, bound, home = homeDir(env)) {
   const anchor = [named, bound].find((dir) => dir && !isSpareFolder(dir) && !holdsAll(dir) && isWithin(cwd, dir));
   if (anchor) return roomFolderUpTo(cwd, anchor, home) ?? anchor;
   if (named && isSpareFolder(named) && isWithin(cwd, named)) return named;
+  // A session already in a room follows the agent's shell only into a folder
+  // with a room JOINED on this machine; a folder that merely publishes a room
+  // does not take it, and a room-less folder keeps the session where it was
+  // (#191). A bound folder that holds everything (the filesystem's root, the
+  // home) is exempt: the 2026-12-13 fix that lets a root session take a
+  // folder of its own keeps winning. The person's own move never reaches this
+  // branch as a shell cwd: the pane records a focus (focusSession), which
+  // setup.mjs and context.mjs read before the binding.
+  if (bound && !isEverything(bound) && new Store(home, bound).room()) {
+    return roomJoinedUpTo(cwd, gitRoot(cwd), home) ?? bound;
+  }
   const repo = gitRoot(cwd);
   const found = roomFolderUpTo(cwd, repo, home);
   if (found) return found;
@@ -384,6 +395,23 @@ function roomFolderUpTo(dir, top, home) {
     // Going up stops short of the root and the home folder (see hookProjectDir).
     if (at !== start && at !== stop && isEverything(at)) return null;
     if (new Store(home, at).room() || repoInvite(at)) return at;
+    if (at === stop) return null;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// The nearest folder from `dir` up to `top` with a room JOINED on this
+// machine; null when none does. roomFolderUpTo without the published invite:
+// an invite is an offer, not a room (#191).
+function roomJoinedUpTo(dir, top, home) {
+  const stop = top ? realOrResolved(top) : null;
+  const start = realOrResolved(dir);
+  let at = start;
+  for (;;) {
+    if (at !== start && at !== stop && isEverything(at)) return null;
+    if (new Store(home, at).room()) return at;
     if (at === stop) return null;
     const up = path.dirname(at);
     if (up === at) return null;
