@@ -15,7 +15,7 @@ import { openInvite, sealInvite } from "../src/codes.mjs";
 import { newKey } from "../src/crypto.mjs";
 import { SEND_IT, helloOfferText, helloPlan } from "../src/inbox.mjs";
 import { encodeInvite } from "../src/invite.mjs";
-import { Store, noteToldNoRoom, toldNoRoom } from "../src/store.mjs";
+import { Store } from "../src/store.mjs";
 import { startServer } from "./session.mjs";
 
 const HOOK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "check-inbox.mjs");
@@ -36,17 +36,17 @@ function roomOf(members = ["Me"]) {
 
 // 1. Outside a room.
 
-test("outside a room, a session's start tells the agent Coffeehouse is installed, once per folder", () => {
+test("outside a room, every session's start tells the agent Coffeehouse is installed, until there's a room", () => {
   const home = tmp("coffeehouse-test-");
   const dir = tmp("coffeehouse-proj-");
   const said = JSON.parse(hook(home, dir, ["session", "--features=commands,wake"])).hookSpecificOutput;
   assert.equal(said.hookEventName, "SessionStart");
   assert.match(said.additionalContext, /^Coffeehouse is installed, and this project has no coffeehouse yet\./);
   assert.match(said.additionalContext, /start one with \/coffeehouse:start, or join a teammate's with \/coffeehouse:join/);
-  assert.match(said.additionalContext, /Mention it in one line when it's relevant .*never push it/);
-  assert.equal(toldNoRoom(home, dir), true);
-  // Every later session in that folder: nothing.
-  assert.equal(hook(home, dir, ["session", "--features=commands,wake"]), "");
+  // Nothing marks the folder as told: every later session is told again.
+  assert.equal(fs.existsSync(path.join(home, "told-no-room.json")), false);
+  // Every later session in that folder is told again (see invite-by-default.test.mjs).
+  assert.match(hook(home, dir, ["session", "--features=commands,wake"]), /Coffeehouse is installed/);
   // Another folder is told for itself.
   assert.match(hook(home, tmp("coffeehouse-proj-"), ["session", "--features=commands,wake"]), /Coffeehouse is installed/);
 });
@@ -78,22 +78,12 @@ test("an agent without slash commands is told in plain words, and a repo's own r
   const plain = JSON.parse(hook(home, tmp("coffeehouse-proj-"), ["session"])).hookSpecificOutput.additionalContext;
   assert.match(plain, /the start tool \(ask to start a coffeehouse\)/);
   assert.doesNotMatch(plain, /\/coffeehouse:/);
-  // A repo that publishes a room: the offer to join it is the one thing said,
-  // and the folder isn't marked as told.
+  // A repo that publishes a room: the offer to join it is the one thing said.
   const repo = tmp("coffeehouse-repo-");
   fs.writeFileSync(path.join(repo, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(INVITE) }));
   const offered = JSON.parse(hook(home, repo, ["session", "--features=commands,wake"])).hookSpecificOutput.additionalContext;
   assert.match(offered, /This repo has a coffeehouse/);
   assert.doesNotMatch(offered, /Coffeehouse is installed/);
-  assert.equal(toldNoRoom(home, repo), false);
-});
-
-test("the list of folders already told keeps only the newest few hundred", () => {
-  const home = tmp("coffeehouse-test-");
-  for (let i = 0; i < 510; i++) noteToldNoRoom(home, `/nowhere/${i}`, i);
-  assert.equal(toldNoRoom(home, "/nowhere/509"), true);
-  assert.equal(toldNoRoom(home, "/nowhere/0"), false);
-  assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(home, "told-no-room.json"), "utf8"))).length, 500);
 });
 
 test("outside a room, the status names the folder and whether its repo has a room to join", () => {
