@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { PLUGIN_ID, claudeCode, codex, grok, marketplaceSource } from "../src/agents.mjs";
+import { claudePath } from "../src/claude-path.mjs";
 import { orgLibraryCopy } from "../src/existing.mjs";
 
 // A stand-in for the agents' CLIs: records each call, answers from a table
@@ -130,4 +131,46 @@ test("Grok Build with --trust installs and adds the status line, once", async ()
   const again = await grok.setup({ ...b, run, trust: true, env });
   assert.equal(fs.readFileSync(path.join(b.home, ".grok", "config.toml"), "utf8"), config);
   assert.match(again.next[0], /already has a status line/);
+});
+
+const listed = (...plugins) => ({ "claude plugin list --json": JSON.stringify(plugins.map((p) => ({ id: PLUGIN_ID, scope: "user", enabled: true, ...p }))), "claude plugin marketplace list --json": "[]" });
+
+test("Claude Code already at the installer's version, or past it, is left as it is", async () => {
+  for (const version of ["0.1.76", "0.1.77", "0.2.0", "1.0.0"]) {
+    const { run, calls } = fakeRun(listed({ version }));
+    const r = await claudeCode.setup({ ...base(), run, wanted: "0.1.76" });
+    assert.deepEqual([r.status, r.detail], ["current", `already up to date (${version})`]);
+    assert.deepEqual(calls, ["claude plugin list --json"]);
+  }
+});
+
+test("Claude Code with an older copy, one with no version, one turned off, or one for another project alone is updated", async () => {
+  for (const p of [{ version: "0.1.75" }, { version: undefined }, { version: "unknown" }, { version: "0.1.76", enabled: false }, { version: "0.1.76", scope: "project" }]) {
+    const { run, calls } = fakeRun(listed(p));
+    const r = await claudeCode.setup({ ...base(), run, wanted: "0.1.76" });
+    assert.equal(r.status, "updated", JSON.stringify(p));
+    assert.deepEqual(calls.slice(-2), ["claude plugin marketplace update coffeehouse", `claude plugin update ${PLUGIN_ID}`]);
+  }
+});
+
+const executable = (file) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  return file;
+};
+
+test("claude is found on PATH, else as the running session's own, else as the desktop app's newest copy", () => {
+  const home = tmp();
+  const none = { PATH: tmp() };
+  const at = { home, platform: "darwin" };
+  assert.equal(claudePath(none, at), null);
+  const app = (v) => path.join(home, "Library", "Application Support", "Claude", "claude-code", v, "build-1", "claude.app", "Contents", "MacOS", "claude");
+  executable(app("2.1.9"));
+  const newest = executable(app("2.1.40"));
+  assert.equal(claudePath(none, at), newest);
+  const own = executable(path.join(tmp(), "claude"));
+  assert.equal(claudePath({ ...none, CLAUDE_CODE_EXECPATH: own }, at), own);
+  assert.equal(claudePath({ ...none, CLAUDE_CODE_EXECPATH: path.join(home, "gone") }, at), newest);
+  const dir = path.dirname(executable(path.join(tmp(), "claude")));
+  assert.equal(claudePath({ PATH: dir, CLAUDE_CODE_EXECPATH: own }, at), path.join(dir, "claude"));
 });

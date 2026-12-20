@@ -59,6 +59,12 @@ test("a code carries where the seat is, for the site's /join page", async () => 
   assert.deepEqual(await openInvite(code, odd), { ...INVITE, house: "b x /b room" });
 });
 
+test("a shared session's code carries when it ends, and one without it still opens", async () => {
+  const code = newCode();
+  assert.deepEqual(await openInvite(code, await sealInvite(code, INVITE, { expiresAt: 1_800_000_000_000 })), { ...INVITE, expiresAt: 1_800_000_000_000 });
+  assert.deepEqual(await openInvite(code, await sealInvite(code, INVITE, { expiresAt: null })), INVITE);
+});
+
 test("a join link's fragment names the relay when it isn't the built-in one", () => {
   assert.deepEqual(parseCode("https://coffeehouse.trailhq.com/join#relay.example.com/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "https://relay.example.com" });
   assert.deepEqual(parseCode("https://coffeehouse.trailhq.com/join#http://localhost:8787/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "http://localhost:8787" });

@@ -71,9 +71,6 @@ test("the preview says what goes out, what was left out, and what to look at", a
   assert.match(p, /drop_outside: true/);
   assert.ok(p.includes(firstMessage({ name: "Anay", topic: "the crash", summary: "Found it." })));
   assert.match(p, /confirm: true/);
-  assert.match(p, /fresh Claude Code session that is given only this page answers there/, "who answers visitors");
-  assert.match(p, /this session is never asked/);
-  assert.doesNotMatch(p, /This session answers there/);
   const withPage = previewText({ snapshot: s, name: "Anay", topic: "the crash", summary: "Found it.", page: "file:///h/share-previews/k.html" });
   assert.match(withPage, /exactly as it would look, on this computer only: file:\/\/\/h\/share-previews\/k\.html/);
   assert.match(withPage, /ask them to open it and read it before they say yes/);

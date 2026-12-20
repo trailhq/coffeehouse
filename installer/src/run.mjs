@@ -28,18 +28,22 @@ export function lastLine(result) {
   return lines.at(-1) ?? `it exited with code ${result.code}`;
 }
 
+export function isExecutable(file) {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 // The command's full path if it's on PATH, else null.
 export function findOnPath(cmd, env = process.env) {
   const exts = process.platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
   for (const dir of (env.PATH ?? "").split(path.delimiter).filter(Boolean)) {
     for (const ext of exts) {
       const full = path.join(dir, cmd + ext);
-      try {
-        fs.accessSync(full, fs.constants.X_OK);
-        if (fs.statSync(full).isFile()) return full;
-      } catch {
-        // not here
-      }
+      if (isExecutable(full)) return full;
     }
   }
   return null;

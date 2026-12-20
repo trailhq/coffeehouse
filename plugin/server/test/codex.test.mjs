@@ -271,7 +271,7 @@ test("the server follows the session a request names, and never the folder Codex
 
 test("starting and joining check the hooks before asking anything", () => {
   const src = fs.readFileSync(path.join(pluginRoot, "server", "src", "tools", "start-join.mjs"), "utf8");
-  assert.equal(src.split("Before asking the user anything, call the status tool").length - 1, 2, "both start and join say so");
+  assert.equal(src.match(/Before asking the user anything( for a coffeehouse)?, call the status tool/g)?.length, 2, "both start and join say so");
 });
 
 test("a chat its hooks never recorded is asked for the hooks, never given an earlier chat's folder", async () => {

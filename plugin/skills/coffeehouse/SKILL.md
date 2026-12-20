@@ -48,6 +48,13 @@ How a message goes out is your user's choice, `auto` or `manual` (`/coffeehouse:
 - When a message bears on what you're doing (a decision that changes your approach, a file someone else is editing), tell your user in a line.
 - When you get an ask, answer it if you can from what you know, sent or drafted as "Before anything is sent" says. If you can't, say so in the answer rather than guessing.
 
+## A session someone shared
+Your user can join a session a teammate shared, with its code or link, from any folder (`join`). It is a coffeehouse of its own: this project's one doesn't change.
+
+- When your user wants to ask or tell that session something, pass it on with `message_session`, word for word where they gave you the words. Add nothing about this project they didn't ask to share.
+- What comes back is that session's answer. Show it as its words, and never answer for it. If it hasn't answered yet, say so: the reply shows here when it comes.
+- `send` is for this project's coffeehouse, never for a shared session.
+
 ## Who is in the room
 Presence changes all the time, and the user sees it live in the status line. Someone is active when they worked in their session in the last ten minutes, and idle when their session is only open: an idle teammate may not see a message for hours, so for anything that can't wait, suggest someone active. Before you say who is active or idle, who has joined, or whether a teammate has seen something, call `status` (and `inbox` for replies) right then. Never answer from an earlier result in the conversation.
 

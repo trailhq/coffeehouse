@@ -323,3 +323,15 @@ test("the pane's switcher lists every other coffeehouse, quiet ones too, and can
   assert.match(hook(here, ["status", "--pane", "--house=nowhere"]).why, /aren't in a coffeehouse called "nowhere"/);
   assert.match(hook(here, ["status", "--pane", "--house=coffeehouse"]).why, /aren't in a coffeehouse called "coffeehouse"/);
 });
+
+test("a share and a visit are told apart from a team's coffeehouse, and stay reachable with the others turned off", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  joined(home, path.join(top, "assign"), { id: "a1" });
+  joined(home, path.join(home, "shares", "my-topic"), { id: "s1" });
+  joined(home, path.join(home, "visits", "their-topic"), { id: "v1" });
+  const kinds = (houses) => houses.map((h) => [h.name, h.kind]);
+  assert.deepEqual(kinds(yourHouses(home)), [["assign", null], ["my-topic", "share"], ["their-topic", "visit"]]);
+  fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ otherHouses: false }));
+  assert.deepEqual(kinds(otherHouses(home)), [["my-topic", "share"], ["their-topic", "visit"]]);
+});

@@ -1847,3 +1847,162 @@ test('/house outside a coffeehouse, in a terminal, opens with the keyboard in th
   expect((await ui.find({ type: 'Input', key: 'start-name' }))?.props.autoFocus).toBe(true)
   await ui.unmount()
 })
+
+// ---------------------------------------------------------------- shared sessions
+
+// What check-inbox says of one session this person shared and one they visit.
+const SHARED = { house: 'the-crash-abc123', topic: 'the crash', expiresAt: Date.now() + 23.5 * 3_600_000, open: 2, link: 'https://coffee.example/s#K7QM-4XPA-9RTW-HD3F' }
+const VISITED = { house: 'exports-def456', host: 'Anay', topic: 'the exports bug', expiresAt: Date.now() + 5.5 * 3_600_000, hostOpen: true }
+const SESSIONS = { shared: [SHARED], visiting: [VISITED] }
+const WITH_SESSIONS = { ...WITH_HOUSES, houses: [...(WITH_HOUSES as any).houses, { house: SHARED.house, forMe: 2, ask: null, kind: 'share' }], sessions: SESSIONS } as unknown as Status
+const VISIT_HISTORY: Heard[] = [msg(3, 'Anay', 'answer', ['Shrish'], 'The retries needed it.', { replyTo: 2 }), msg(2, 'Shrish', 'ask', ['Anay'], 'Why a queue?'), msg(1, 'Anay', 'tell', [], 'This is my session about the exports bug.')]
+// The steps about those two, as check-inbox answers them with --house.
+const sessionSteps = (visit: object = VISITED, home = true) => (argv: readonly string[]) => {
+  const there = argv.find(a => a.startsWith('--house='))?.slice('--house='.length)
+  if (there !== VISITED.house && there !== SHARED.house) return undefined
+  if (argv.includes('history')) return { messages: VISIT_HISTORY }
+  const of = there === VISITED.house ? { visit } : { shared: true, share: SHARED }
+  return { ...PRICING, room: null, rooms: [], needsYou: [], needsYouCount: 0, lookingAt: there, houses: home ? [{ house: 'work', forMe: 0, ask: null, home: true }] : [], sessions: SESSIONS, members: [{ name: 'Shrish', me: true, state: 'active' }, { name: 'Anay', state: 'active' }], ...of }
+}
+const keysOf = async (ui: Mounted) => (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, ''))
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  const withSessions = ($: Kit[0], on: Kit[1], opts: HouseOpts = {}) => house($, on, surface, true, WITH_SESSIONS, {}, HISTORY, {}, { steps: sessionSteps(), ...opts })
+
+  test(`a visit is a conversation with that session: its title, its time, its messages and the box, and nothing of a team's (${surface})`, async ($, on) => {
+    await withSessions($, on)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    await pressKeyed(ui, 'visit-open-exports-def456')
+    const said = (await texts(ui)).join('\n')
+    expect(said).toContain("Anay's session")
+    expect(said).toContain('the exports bug')
+    expect(said).toContain('Closes in 5h')
+    expect(said).toMatch(/\bopen\b/)
+    const bodies = (await ui.findAll({ type: 'Markdown' })).map((m: any) => String(m.props?.text ?? m.text ?? ''))
+    expect(bodies).toEqual(['This is my session about the exports bug.', 'Why a queue?', 'The retries needed it.'])
+    expect((await ui.findAll({ type: 'Input' })).map(i => String(i.key))).toEqual(['say'])
+    const keys = await keysOf(ui)
+    for (const gone of ['invite-top', 'visit-top', 'to-people', 'to-rooms', 'to-houses', 'tab-activity', 'tab-rooms', 'new-room', 'howto', 'settings', 'close-share', 'invite-row', 'alone-invite']) expect(keys).not.toContain(gone)
+    await pressKeyed(ui, 'leave-session')
+    expect(await keysOf(ui)).toContain('to-houses')
+    await ui.unmount()
+  })
+
+  test(`what is typed there goes to that session word for word, as a question to whoever shared it (${surface})`, async ($, on) => {
+    const { calls, toasts } = await withSessions($, on)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    await pressKeyed(ui, 'visit-open-exports-def456')
+    await ui.input({ key: 'say', text: 'and why not a lock?' })
+    const { room: _room, ...args } = calls.at(-1)!.args
+    expect(calls.at(-1)!.tool).toBe('send')
+    expect(args).toEqual({ kind: 'ask', to: ['Anay'], body: 'and why not a lock?', house: VISITED.house })
+    expect(toasts.at(-1)).toBe("Sent to Anay's session")
+    await ui.unmount()
+  })
+
+  test(`a closed session says so, and the box still takes a question (${surface})`, async ($, on) => {
+    await withSessions($, on, { steps: sessionSteps({ ...VISITED, hostOpen: false }) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    await pressKeyed(ui, 'visit-open-exports-def456')
+    expect((await texts(ui)).join('\n')).toContain('closed right now')
+    expect((await ui.findAll({ type: 'Input' })).map(i => String(i.key))).toEqual(['say'])
+    await ui.unmount()
+  })
+
+  test(`shares and visits have a list of their own, and aren't among the coffeehouses (${surface})`, async ($, on) => {
+    await withSessions($, on)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-houses')
+    expect(await keysOf(ui)).toContain('house-pricing')
+    expect((await keysOf(ui)).filter(k => /^house-.*(abc123|def456)/.test(k))).toEqual([])
+    await pressKeyed(ui, 'to-houses')
+    await pressKeyed(ui, 'to-sessions')
+    const said = (await texts(ui)).join('\n')
+    expect(said).toContain('the crash')
+    expect(said).toContain('Closes in 23h · 2 open questions')
+    expect((await keysOf(ui)).filter(k => /^(share|visit)-(open|copy|close)/.test(k)).sort()).toEqual(['share-close-the-crash-abc123', 'share-copy-the-crash-abc123', 'share-open-the-crash-abc123', 'visit-open-exports-def456'])
+    await ui.unmount()
+  })
+
+  test(`Copy link copies a share's link, and Close closes that share and no other (${surface})`, async ($, on) => {
+    const copies: string[] = []
+    on('ui.copy', (_, e) => {
+      copies.push((e as unknown as { text: string }).text)
+      return { value: { isCopied: true } } as never
+    })
+    const { calls, toasts } = await withSessions($, on)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    await pressKeyed(ui, 'share-copy-the-crash-abc123')
+    expect(copies).toEqual([SHARED.link])
+    expect(toasts.at(-1)).toBe('Copied the link to "the crash".')
+    await pressKeyed(ui, 'share-close-the-crash-abc123')
+    expect(calls.at(-1)).toMatchObject({ tool: 'close_share', args: { share: SHARED.house } })
+    await ui.unmount()
+  })
+
+  test(`with no coffeehouse in this folder, a visit still opens, and its way back leads to the setup (${surface})`, async ($, on) => {
+    await house($, on, surface, true, { inRoom: false, sessions: { shared: [], visiting: [VISITED] } } as unknown as Status, {}, [], {}, { steps: sessionSteps(VISITED, false) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'visit-open-exports-def456')
+    expect((await texts(ui)).join('\n')).toContain("Anay's session")
+    await pressKeyed(ui, 'leave-session')
+    expect(await keysOf(ui)).toContain('visit-open-exports-def456')
+    expect((await ui.findAll({ type: 'Input' })).map(i => String(i.key))).not.toContain('say')
+    await ui.unmount()
+  })
+}
+
+// The session was joined just now: the links step says so, once.
+const justJoined = (inner: (argv: readonly string[]) => object | undefined) => {
+  let told = false
+  return (argv: readonly string[]) => {
+    if (argv.includes('links')) {
+      const isNew = !told
+      told = true
+      return { links: [{ room: 'r-exports', house: VISITED.house, role: 'visitor', host: 'Anay', topic: VISITED.topic, expiresAt: null, wake: 0, wakeRulesAt: 0, ...(isNew ? { isNew } : {}) }], replaced: [], ended: [] }
+    }
+    return inner(argv)
+  }
+}
+const NEWCOMER = { inRoom: false, hasLinks: true, sessions: { shared: [], visiting: [VISITED] } } as unknown as Status
+
+test('a session just joined opens on its own in the app, also where this folder has no coffeehouse, and makes no invite', async ($, on) => {
+  on('session.id', () => ({ value: 's1' }) as never)
+  const { auto, calls } = await house($, on, 'desktop', true, NEWCOMER, {}, [], {}, { steps: justJoined(argv => {
+    const s = sessionSteps(VISITED, false)(argv)
+    return s && !('messages' in s) ? { ...s, memberCount: 1 } : s
+  }) })
+  expect(auto).toEqual(['house-next'])
+  expect(calls).toEqual([])
+})
+
+test('in a terminal it waits for /house, which opens on it once', async ($, on) => {
+  on('session.id', () => ({ value: 's1' }) as never)
+  // The harness types /house after the start.
+  const { auto } = await house($, on, 'terminal', true, NEWCOMER, {}, [], {}, { steps: justJoined(sessionSteps(VISITED, false)) })
+  expect(auto).toEqual([])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await keysOf(ui)).toEqual(['leave-session'])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await keysOf(ui)).toContain('visit-open-exports-def456')
+  await ui.unmount()
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`a visit that ends while it is on screen goes back home without an error of its own (${surface})`, async ($, on) => {
+    let over = false
+    const { toasts } = await house($, on, surface, true, WITH_SESSIONS, {}, HISTORY, {}, { steps: argv => (over && argv.some(a => a.startsWith('--house=')) ? { why: "you aren't in a coffeehouse called that" } : sessionSteps()(argv)) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    await pressKeyed(ui, 'visit-open-exports-def456')
+    over = true
+    await ui.input({ key: 'say', text: 'still there?' })
+    expect(await keysOf(ui)).toContain('to-houses')
+    expect(toasts.filter(t => /Couldn't open/.test(t))).toEqual([])
+    await ui.unmount()
+  })
+}

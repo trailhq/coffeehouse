@@ -9,7 +9,7 @@ import { adoptRepoCode, adoptRepoToken } from "./rooms.mjs";
 import { Store, isSpareFolder } from "./store.mjs";
 import { askedReviews, log, home, VERSION, FEATURES, store, connection, currentProjectDir, currentPluginVersion, countsOff, newMemberSecret, installFor, resolvePublished, server, forgetRoomInMemory, setConnection, setStore } from "./context.mjs";
 import { registerIfShared, registerRoom } from "./listing.mjs";
-import { tendOtherHouses, answerShares } from "./houses.mjs";
+import { tendOtherHouses, answerShares, dropOver } from "./houses.mjs";
 import { tokenFor } from "./signin.mjs";
 import { standingCode } from "./invitation.mjs";
 import { autoJoin } from "./joining.mjs";
@@ -135,6 +135,11 @@ export function safeFollow() {
     tendOtherHouses();
   } catch (err) {
     log(`coffeehouse: couldn't look after your other coffeehouses: ${err.message}`);
+  }
+  try {
+    dropOver();
+  } catch (err) {
+    log(`coffeehouse: couldn't clear a shared session that is over: ${err.message}`);
   }
   answerShares();
 }

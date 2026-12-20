@@ -127,6 +127,14 @@ const ASKED = { ...ACTIVITY, __rooms: { ...ROOMS, name: 'Shrish', here: { ...ROO
 // A reply to you, with the message it answers.
 const REPLY = { ...ACTIVITY, needsYou: [...ROOM.needsYou, { seq: 207, from: 'Prats', kind: 'answer', to: ['Shrish'], body: 'Launch post is up for review', ago: '2h ago', mine: null, reactions: [], replyTo: { seq: 150, from: 'Shrish', body: 'Is the launch post ready?' } }] } as unknown as Status
 
+// A session the person shared, and one they visit, each also on screen.
+const SHARE_HERE = { house: 'the-crash-abc123', topic: 'the crash', expiresAt: null, open: 1, link: 'https://coffee.example/s#K7QM' }
+const VISIT_HERE = { house: 'exports-def456', host: 'Prats', topic: 'the exports bug', expiresAt: null, hostOpen: true }
+const SESSIONS = { ...ACTIVITY, sessions: { shared: [SHARE_HERE], visiting: [VISIT_HERE] } } as unknown as Status
+const ON_VISIT = { ...SESSIONS, __there: { visit: VISIT_HERE } } as unknown as Status
+const ON_SHARE = { ...SESSIONS, __there: { shared: true, share: SHARE_HERE } } as unknown as Status
+const OUTSIDE_SESSIONS = { ...SETUP, sessions: { shared: [SHARE_HERE], visiting: [VISIT_HERE] } } as unknown as Status
+
 // One session per test (the kit's hooks are set before the first $), so
 // each screen is its own test on each surface.
 async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, command: string, requestId: string, props: { bodyColumns?: number; placement?: string; scroll?: { offset: number; bodyRows: number } } = {}) {
@@ -134,7 +142,7 @@ async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, co
   on('process.run', (_, e) => {
     if (e.argv.includes('rooms')) return ran(JSON.stringify((status as { __rooms?: object }).__rooms ?? status))
     if (e.argv.includes('history')) return ran(JSON.stringify({ messages: HISTORY }))
-    if (e.argv.some(a => a.startsWith('--house='))) return ran(JSON.stringify({ ...status, lookingAt: 'pricing', houses: [{ house: 'work', forMe: 0, ask: null, home: true }] }))
+    if (e.argv.some(a => a.startsWith('--house='))) return ran(JSON.stringify({ ...status, ...(status as { __there?: object }).__there, lookingAt: e.argv.find(a => a.startsWith('--house='))!.slice('--house='.length), houses: [{ house: 'work', forMe: 0, ask: null, home: true }] }))
     if (['look', 'switch', 'guide'].some(w => e.argv.includes(w))) return ran(JSON.stringify({ ok: true }))
     return ran(JSON.stringify(status))
   })
@@ -207,6 +215,10 @@ const PANES: Pane[] = [
       { screen: 'guide', status: ACTIVITY, path: ['howto'] },
       { screen: 'your coffeehouses', status: ACTIVITY, path: ['to-houses'], over: 'activity' },
       { screen: 'another coffeehouse', status: ACTIVITY, path: ['to-houses', 'house-pricing'] },
+      { screen: 'shared sessions', status: SESSIONS, path: ['to-sessions'] },
+      { screen: 'a session visited', status: ON_VISIT, path: ['to-sessions', 'visit-open-exports-def456'] },
+      { screen: 'a session shared, opened', status: ON_SHARE, path: ['to-sessions', 'share-open-the-crash-abc123'] },
+      { screen: 'setup, with shared sessions', status: OUTSIDE_SESSIONS, path: [] },
       { screen: 'activity, a held reply', status: HELD_ACTIVITY, path: [] },
       { screen: 'activity, editing a held reply', status: HELD_ACTIVITY, path: ['mv-seq_207_Prats-edit'] },
       { screen: 'for you, opened (a held reply)', status: HELD_ACTIVITY, path: ['mv-seq_207_Prats'] },

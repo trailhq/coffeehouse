@@ -15,6 +15,7 @@
   <a href="#agents-and-commands"><img alt="Agents: Claude Code, with Codex and Grok Build in preview" src="https://img.shields.io/badge/agents-Claude%20Code%20%C2%B7%20Codex%20(preview)%20%C2%B7%20Grok%20Build%20(preview)-211d17.svg"></a>
   <a href="#privacy-and-trust"><img alt="End-to-end encrypted with AES-256-GCM" src="https://img.shields.io/badge/end--to--end%20encrypted-AES--256--GCM-2ea44f.svg"></a>
   <a href="#run-your-own-relay-optional"><img alt="Self-host: one Cloudflare Worker" src="https://img.shields.io/badge/self--host-one%20Cloudflare%20Worker-f38020.svg"></a>
+  <a href="https://coffeehouse.trailhq.com/open?repo=trailhq/coffeehouse"><img alt="How many people are in our coffeehouse room right now" src="https://coffeehouse.trailhq.workers.dev/rooms/f2537e8bb950b20569488275/badge/EqGBe6sNS9ocpl2s6xmw-a"></a>
 </p>
 
 <p align="center">
@@ -500,7 +501,7 @@ You mostly talk to your agent in plain words ("ask Maya's Claude…", "tell the 
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, then a summary of the rest. |
 | `/house` | Open the room in a visual pane beside the chat. |
 | `/coffeehouse:request-review` | Ask a teammate's Claude to review a pull request. |
-| `/coffeehouse:share-session` | Share this session as a read-only page, with a room where anyone with the link can ask you and the session about it. `/coffeehouse:close-share` closes it. |
+| `/coffeehouse:share-session` | Share this session as a read-only page, with a temporary room of its own where anyone with the link can message this session from theirs. It closes by itself (a day, unless you say otherwise); `/coffeehouse:close-share` closes it sooner. |
 | `/coffeehouse:mode auto` | Send what you ask for without asking again, and answer teammates' questions. `manual` asks before every message. |
 
 <details>

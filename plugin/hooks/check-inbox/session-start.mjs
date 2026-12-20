@@ -73,6 +73,7 @@ export function startLines({ late = false } = {}) {
 export function yourOtherHouses() {
   try {
     return otherHouses(homeDir(), room ? store : null)
+      .filter((h) => !h.kind)
       .map((h) => cleanLabel(h.name))
       .filter(Boolean);
   } catch {

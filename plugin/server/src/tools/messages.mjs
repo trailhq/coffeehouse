@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { sendLabelled } from "../wake.mjs";
+import { outgoing } from "../live-share.mjs";
 import { shownInTurn } from "../people.mjs";
 import { clearAnswered, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, sendInviteNote } from "../inbox.mjs";
 import { REVIEW_KINDS, reviewAsksOpen, reviewLabel, reviewOf, reviewSendError } from "../review.mjs";
@@ -134,7 +135,7 @@ export function registerMessages(tool) {
       let seq;
       try {
         seq = await sendLabelled({ store: target.house, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log }, (sentBy) =>
-          conn.send({ kind, body, reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy }),
+          conn.send({ kind, body: outgoing(target.house, body, sentBy), reply_to, to: recipients, review, passed: passed === true, room: view.rid, sentBy }),
         );
       } catch (err) {
         return fail(`Not sent: ${err.message}.`);
@@ -295,15 +296,15 @@ export function registerMessages(tool) {
         limit: z.number().int().min(1).max(200).default(30),
         seq: z.number().int().positive().optional().describe("One message by its number, however old; limit is then ignored."),
         room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
+        house: HOUSE,
         marked_only: z.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out."),
         words_only: z.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out."),
       },
     },
-    async ({ limit, seq, room: named, marked_only, words_only }) => {
+    async ({ limit, seq, room: named, house: inHouse, marked_only, words_only }) => {
       let view;
       try {
-        requireRoom();
-        view = roomStore(named);
+        view = roomStore(named, houseTarget(inHouse).house);
       } catch (err) {
         return fail(err.message);
       }
