@@ -64,3 +64,37 @@ jobs:
       # down: where a terminal gap slips in (the script says why).
       - name: Surface check
         run: node plugin/scripts/check-surfaces.mjs
+
+  # The end-to-end scripts (test/*-e2e.mjs) drive two real MCP servers over
+  # stdio against a running relay, as two teammates would: start, join, ask,
+  # answer, hooks. The Test job never boots a relay, so a change that broke
+  # the relay path passed CI and showed up when a release ran it (#79).
+  # wrangler dev is local-only (workerd): no Cloudflare token. The runner
+  # fails when any script exits nonzero, and a relay that never answers
+  # fails every script, so the job cannot pass a broken relay path.
+  e2e:
+    name: E2E (relay)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Build the server bundle (the scripts drive dist/server.mjs)
+        working-directory: plugin/server
+        run: npm ci && npm run build
+      - name: Relay's wrangler
+        working-directory: relay
+        run: npm ci
+      - name: Start the relay (local dev, port 8787)
+        working-directory: relay
+        run: |
+          nohup npm run dev > /tmp/relay-dev.log 2>&1 &
+          for i in $(seq 1 45); do
+            sleep 2
+            # The root has no route: any HTTP answer at all means workerd is up.
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/)" != "000" ] && break
+          done
+      - name: End-to-end scripts
+        working-directory: plugin/server
+        run: npm run e2e
