@@ -141,6 +141,19 @@ export function repoInvite(projectDir) {
   return null;
 }
 
+// #213: what status says when a repo publishes a different coffeehouse than
+// the folder joined. The folder stayed on the old room with no notice, and a
+// message to teammates went to the wrong place. Null when there is nothing
+// to say: no joined room, no published invite, or both naming the same room
+// on the same relay (a rename in the invite is not a move). Otherwise the
+// published room's id and its name as the repo publishes it (cleanLabel),
+// the id when it publishes none.
+export function repoRoomChanged(joined, published) {
+  if (!joined || !published) return null;
+  if (published.room === joined.room && published.relayUrl === joined.relayUrl) return null;
+  return { room: published.room, name: cleanLabel(published.roomName) || published.room };
+}
+
 // A published code: it must name its relay (https, or plain http on this
 // machine) and sit beside its room's id. Null otherwise.
 export function publishedCode({ code, room }) {
