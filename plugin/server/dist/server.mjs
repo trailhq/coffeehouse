@@ -65796,13 +65796,14 @@ async function freshPage({ share, entries: entries2, upload }) {
     return "no page";
   }
   const { outside: _o, ...meta3 } = page;
-  const all = [...page.entries ?? [], ...entries2.slice(share.stream.start ?? 0)];
+  const since = entries2.slice(share.stream.start ?? 0);
+  const all = [...page.entries ?? [], ...since];
   const starts = all.flatMap((e, i) => e.kind === "user" ? [i] : []);
   let drop = 0;
   for (let i = 0; i < PAGE_TRIES; i++) {
     const from = drop ? starts[drop] ?? all.length : 0;
     const kept = drop ? [{ kind: "gap", turns: drop }, ...all.slice(from)] : all;
-    const sealed = await sealSnapshot({ ...meta3, entries: kept }, share.pageKey);
+    const sealed = await sealSnapshot({ ...meta3, entries: kept, streamed: since.length }, share.pageKey);
     const put2 = await upload(sealed.data);
     if (put2 !== "too big") return put2;
     drop = Math.min(starts.length - 1, Math.max(drop + 1, Math.ceil((drop + starts.length) / 2)));
