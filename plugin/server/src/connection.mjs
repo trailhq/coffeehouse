@@ -149,8 +149,9 @@ export function safeFollow() {
 export function markOffline() {
   try {
     // Only if this process still holds the connection: a newer process of the
-    // same member (a plugin reload) may already be connected.
-    if (store.room() && connection?.ownsState()) store.updateState({ connected: false, members: [] });
+    // same member (a plugin reload) may already be connected. Another
+    // session's open connection takes the list over instead (see letGo).
+    if (store.room()) connection?.letGo({ connected: false, members: [] });
   } catch (err) {
     log(`coffeehouse: couldn't record going offline: ${err.message}`);
   }

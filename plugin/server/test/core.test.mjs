@@ -572,6 +572,143 @@ test("a live connection puts the room back online after another session marked i
   assert.equal(conn.ownsState(), true);
 });
 
+// A process id that is surely gone: a child's, after it exited.
+const deadPid = () => Number(execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]));
+const PRESENCE = JSON.stringify({ type: "presence", members: ["Me", "Rushabh"] });
+const connectionFile = (store, conn) => path.join(store.houseDir, "connections", `${conn.instance}.json`);
+
+test("a session that closes hands who is online to another open session, and only the last records the room offline", async () => {
+  const { store, conn: a } = roomWith("Me");
+  const b = new RelayConnection({ store, room: store.room() });
+  a.nowOpen();
+  b.nowOpen(); // another session in this folder
+  await a.handle(PRESENCE);
+  await b.handle(PRESENCE);
+  assert.equal(b.ownsState(), true);
+  b.letGo(); // its session ends
+  assert.equal(store.state().connected, true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+  assert.equal(a.ownsState(), true);
+  a.letGo();
+  assert.equal(store.state().connected, false);
+  assert.deepEqual(store.state().members, []);
+  assert.deepEqual(store.connections(), {});
+});
+
+test("a closing session that doesn't hold who is online leaves it alone", async () => {
+  const { store, conn: a } = roomWith("Me");
+  const b = new RelayConnection({ store, room: store.room() });
+  a.nowOpen();
+  b.nowOpen();
+  await b.handle(PRESENCE);
+  a.letGo();
+  assert.equal(b.ownsState(), true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+  assert.deepEqual(Object.keys(store.connections()), [b.instance]);
+});
+
+// Prats's review of #225: two sessions opening together each read the
+// shared state, changed its map of connections and wrote it back whole, so
+// the second write dropped the first's entry, and the first was later
+// recorded offline while connected.
+test("two sessions opening at once never lose each other's connection", async () => {
+  const { store, conn: a } = roomWith("Me");
+  const b = new RelayConnection({ store, room: store.room() });
+  const before = store.readJson("state.json", {});
+  a.nowOpen();
+  // b read the state before a wrote it, and writes it back whole.
+  store.writeJson("state.json", { ...before, connected: true, owner: b.instance, ownerPid: process.pid, ownerListed: b.instance });
+  b.nowOpen();
+  await b.handle(PRESENCE);
+  b.letGo();
+  assert.equal(a.ownsState(), true);
+  assert.equal(store.state().connected, true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+});
+
+test("a connection that closes without letting go, as on a room switch, is never handed the list, and one it held isn't believed", async () => {
+  const { store, conn: a } = roomWith("Me");
+  const b = new RelayConnection({ store, room: store.room() });
+  a.nowOpen();
+  b.nowOpen();
+  // The folder moves to another room: b's socket closes without letGo, in
+  // the same process, which runs on.
+  store.saveRoom({ ...store.room(), room: "r2" });
+  assert.equal(b.stillHere(), false);
+  assert.equal(fs.existsSync(connectionFile(store, b)), false);
+  store.saveRoom({ ...store.room(), room: "r1" });
+  await a.handle(PRESENCE);
+  a.letGo();
+  assert.equal(store.state().connected, false);
+  // A list whose holder closed, its process still running, isn't believed.
+  const c = new RelayConnection({ store, room: store.room() });
+  c.nowOpen();
+  await c.handle(PRESENCE);
+  c.close();
+  assert.equal(store.state().owner, c.instance);
+  assert.equal(store.state().connected, false);
+  assert.deepEqual(store.state().members, []);
+});
+
+test("the list passes to one of this folder's own sessions before a guest, and to a guest only when none is left", async () => {
+  const { store, conn: first } = roomWith("Me");
+  const guest = new RelayConnection({ store, room: store.room(), guest: true });
+  const own = new RelayConnection({ store, room: store.room() });
+  // Listed first, where a handover to the first entry would pick it.
+  guest.instance = "0-guest";
+  own.instance = "z-own";
+  first.nowOpen();
+  guest.nowOpen();
+  own.nowOpen();
+  await first.handle(PRESENCE);
+  assert.equal(first.ownsState(), true);
+  first.letGo();
+  assert.equal(store.state().owner, own.instance);
+  own.letGo();
+  assert.equal(store.state().owner, guest.instance);
+  assert.equal(store.state().connected, true);
+  guest.letGo();
+  assert.equal(store.state().connected, false);
+});
+
+test("who is online, left by a session that died without saying so, isn't believed unless another open session stands behind it", () => {
+  const { store } = roomWith("Me");
+  const dead = deadPid();
+  const left = { connected: true, presenceKnown: true, members: ["Me", "Rushabh"] };
+  store.writeJson("state.json", { ...left, owner: "gone", ownerPid: dead, ownerListed: "gone" });
+  assert.equal(store.state().connected, false);
+  assert.deepEqual(store.state().members, []);
+  // An older plugin's that died: the same.
+  store.writeJson("state.json", { ...left, owner: "old", ownerPid: dead });
+  assert.equal(store.state().connected, false);
+  store.noteConnection("other", { pid: process.pid, host: process.pid, guest: false, room: "r1" });
+  store.writeJson("state.json", { ...left, owner: "gone", ownerPid: dead, ownerListed: "gone" });
+  assert.equal(store.state().connected, true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+});
+
+// Prats's review of #225: sessions on a plugin from before connections were
+// listed keep who is online without listing themselves. With one of them
+// still connected, the list a newer session left when it died is the one
+// that session keeps, and was shown as offline.
+test("a list kept by an older plugin's session is believed, and so is one a dead newer session left while an older one is here", () => {
+  const { store } = roomWith("Me");
+  const left = { connected: true, presenceKnown: true, members: ["Me", "Rushabh"] };
+  // An older plugin holds it: an owner without ownerListed, still running.
+  store.writeJson("state.json", { ...left, owner: "old", ownerPid: process.pid });
+  assert.equal(store.state().connected, true);
+  // A newer session held it and was killed. Nobody else here: not believed.
+  store.writeJson("state.json", { ...left, owner: "new", ownerPid: deadPid(), ownerListed: "new" });
+  assert.equal(store.state().connected, false);
+  // A session of this folder that lists no connection: an older plugin's.
+  bindSession(store.home, process.pid, store.projectDir);
+  assert.equal(store.state().connected, true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+  // That session's own server listed one and died: it isn't an older plugin's.
+  store.noteConnection("crashed", { pid: deadPid(), host: process.pid, guest: false, room: "r1" });
+  assert.equal(store.state().connected, false);
+});
+
 test("a message that doesn't decrypt is remembered once, not dropped silently", async () => {
   const { store, conn } = roomWith("Me");
   const payload = await encrypt(newKey(), { v: 1, kind: "tell", body: "x", from: "revanth", id: "m1" }, "r1");
