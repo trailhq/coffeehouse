@@ -11,6 +11,7 @@ import { BUILT_IN_RELAY } from "../relays.mjs";
 import { newRoomRelay, relayPrefix } from "../invite.mjs";
 import { closeHouse, createRoom, relayRooms, shareSupported, uploadCode, uploadSnapshot } from "../relay-client.mjs";
 import { buildSnapshot, dropEntries, firstEntries } from "../snapshot.mjs";
+import { countTurns } from "../share-stream.mjs";
 import { DEFAULT_HOURS, MAX_HOURS, savePage } from "../live-share.mjs";
 import { dropLinks, linkSession } from "../session-links.mjs";
 import { removeOwnFolder } from "../visits.mjs";
@@ -169,7 +170,12 @@ export function registerShare(tool) {
       }
       // The member secret too: closing reaches the relay with it even if the
       // share's own folder is gone.
-      saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: session_id, name, topic, link, createdAt: Date.now(), live: true, expiresAt, answered: [] });
+      // What the session does from here goes to the share's room as it happens
+      // (share-stream.mjs), from the entry after those on the page, and the
+      // page is kept up to date with the key its link holds.
+      const repoDir = repoTop(store.projectDir) ?? store.projectDir;
+      const stream = { transcript: transcript_path, repoDir, start: count, sent: count, sentAt: 0, turns: countTurns(jsonl) };
+      saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: session_id, name, topic, link, createdAt: Date.now(), live: true, expiresAt, answered: [], pageKey: sealed.key, stream });
       return text(
         [
           `Shared. The link: ${link}`,

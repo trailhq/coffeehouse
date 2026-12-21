@@ -1,0 +1,131 @@
+// What a shared session's room is sent as the session works (share-stream.mjs):
+// new entries, cleaned as the page is, at most every five seconds and once
+// at each turn's end, never twice, never over the relay's size, and stopping
+// before the room is full.
+
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { newKey } from "../src/crypto.mjs";
+import { savePage } from "../src/live-share.mjs";
+import { openSnapshot } from "../src/share.mjs";
+import { WORK_EVERY_MS, WORK_MAX_CHARS, WORK_STOP_AT, nextWork, streamShare } from "../src/share-stream.mjs";
+import { Store, saveShare, shares } from "../src/store.mjs";
+
+const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ch-stream-")));
+const T = 1_800_000_000_000;
+const ROOM = "abc123".padEnd(24, "0");
+const line = (o) => JSON.stringify(o) + "\n";
+const said = (type, text) => line({ type, message: { content: [{ type: "text", text }] } });
+const call = (id, name, input) => line({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+const result = (id, text) => line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: text }] } });
+const turnEnd = line({ type: "system", subtype: "turn_duration", durationMs: 10 });
+const bodies = (out) => out.bodies.map((b) => JSON.parse(b));
+
+test("new entries become one work message, and what was sent isn't sent again", () => {
+  const entries = [{ kind: "user", text: "a" }, { kind: "assistant", text: "b" }];
+  const first = nextWork({ entries, stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: 5 });
+  assert.deepEqual(bodies(first), [{ entries }]);
+  assert.equal(first.stream.sent, 2);
+  assert.deepEqual(nextWork({ entries, stream: first.stream, now: T + WORK_EVERY_MS, turns: 0, roomSeq: 6 }).bodies, []);
+});
+
+test("at most one message every five seconds, and one at a turn's end whatever the time", () => {
+  const stream = { sent: 1, sentAt: T, turns: 0 };
+  const entries = [{ kind: "user", text: "a" }, { kind: "assistant", text: "b" }];
+  assert.deepEqual(nextWork({ entries, stream, now: T + 1000, turns: 0, roomSeq: 5 }).bodies, []);
+  const end = nextWork({ entries, stream, now: T + 1000, turns: 1, roomSeq: 5 });
+  assert.deepEqual(bodies(end), [{ entries: [entries[1]], end: true }]);
+  assert.equal(end.upload, true, "the page is brought up to date at a turn's end");
+});
+
+test("a step still running waits for what comes back, until the turn ends", () => {
+  const entries = [{ kind: "assistant", text: "running it" }, { kind: "tool", tool: "Bash", input: { command: "npm test" } }];
+  const out = nextWork({ entries, stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: 1 });
+  assert.deepEqual(bodies(out), [{ entries: [entries[0]] }]);
+  assert.equal(out.stream.sent, 1);
+});
+
+test("a body over the relay's size is split, and one huge entry is cut to fit", () => {
+  const entries = Array.from({ length: 30 }, (_, i) => ({ kind: "assistant", text: `${i} ` + "x".repeat(3000) }));
+  entries.push({ kind: "assistant", text: "y".repeat(WORK_MAX_CHARS * 2) });
+  const out = nextWork({ entries, stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: 1 });
+  assert.ok(out.bodies.length > 1);
+  for (const b of out.bodies) assert.ok(b.length <= WORK_MAX_CHARS, `${b.length}`);
+  assert.equal(bodies(out).flatMap((b) => b.entries).length, 31);
+});
+
+test("near the room's limit the stream stops, and says so once", () => {
+  const entries = [{ kind: "user", text: "a" }];
+  const out = nextWork({ entries, stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: WORK_STOP_AT });
+  assert.deepEqual(bodies(out), [{ entries: [], stop: "full" }]);
+  assert.deepEqual(nextWork({ entries, stream: out.stream, now: T + 60_000, turns: 1, roomSeq: WORK_STOP_AT + 1 }).bodies, []);
+});
+
+// A share as tools/share.mjs leaves it, with its transcript.
+function sharing(transcript) {
+  const home = tmp();
+  const folder = path.join(home, "shares", "share-x");
+  fs.mkdirSync(folder, { recursive: true });
+  const store = new Store(home, folder);
+  store.saveRoom({ relayUrl: "https://relay.example", room: ROOM, token: "t", key: newKey(), name: "Anay", member: "m", creator: true });
+  savePage(folder, { version: 1, title: "t", by: "Anay", summary: "s", entries: [{ kind: "user", text: "before", by: "Anay" }], removed: {} });
+  const file = path.join(home, "t.jsonl");
+  fs.writeFileSync(file, transcript);
+  const pageKey = newKey();
+  saveShare(home, { room: ROOM, folder, session: "s", name: "Anay", topic: "t", live: true, expiresAt: T + 3_600_000, answered: [], pageKey, stream: { transcript: file, start: 1, sent: 1, sentAt: 0, turns: 0 } });
+  return { home, folder, file, store, pageKey, share: () => shares(home)[0] };
+}
+
+test("the shared session's transcript is read, cleaned, sent, and the page brought up to date", async () => {
+  const s = sharing(said("user", "before") + said("user", "run it") + call("a", "Bash", { command: "npm test", description: "Run the tests" }) + result("a", "ok 3 tests") + call("b", "mcp__plugin_coffeehouse_coffeehouse__send", { body: "x" }) + said("assistant", "all pass") + turnEnd);
+  const sent = [];
+  let page = null;
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async (data) => ((page = data), "ok"), now: T });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].kind, "work");
+  const body = JSON.parse(sent[0].body);
+  assert.equal(body.end, true);
+  assert.deepEqual(body.entries.map((e) => e.text ?? e.input.command), ["run it", "npm test", "all pass"]);
+  assert.equal(body.entries[1].result, "ok 3 tests");
+  assert.ok(!sent[0].body.includes("coffeehouse"), "Coffeehouse's own steps never go");
+  const opened = await openSnapshot(page, s.pageKey);
+  assert.deepEqual(opened.entries.map((e) => e.text ?? e.input.command), ["before", "run it", "npm test", "all pass"]);
+  assert.equal(s.share().stream.sent, 4);
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T + 60_000 });
+  assert.equal(sent.length, 1, "nothing twice, also after a restart (kept in the share's record)");
+});
+
+test("a partial last line waits for the next read", async () => {
+  const s = sharing(said("user", "before") + said("user", "go") + '{"type":"assistant","message":{"content":[{"type":"te');
+  const sent = [];
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
+  assert.deepEqual(JSON.parse(sent[0].body).entries.map((e) => e.text), ["go"]);
+});
+
+test("a page past the relay's cap keeps the newest turns, with a line saying earlier ones were left out", async () => {
+  const big = Array.from({ length: 40 }, (_, i) => said("user", `ask ${i} ` + randomBytes(60_000).toString("base64")) + said("assistant", "ok")).join("");
+  const s = sharing(said("user", "before") + big + turnEnd);
+  let page = null;
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async () => {}, upload: async (data) => (data.length > 1_900_000 ? "too big" : ((page = data), "ok")), now: T });
+  const opened = await openSnapshot(page, s.pageKey);
+  assert.equal(opened.entries[0].kind, "gap");
+  assert.ok(opened.entries[0].turns > 0);
+  assert.equal(opened.entries.at(-1).text, "ok");
+  assert.match(opened.entries.find((e) => e.kind === "user").text, /^ask \d+/);
+});
+
+test("a room keeps work messages apart from its messages, so nothing else counts them", () => {
+  const home = tmp();
+  const store = new Store(home, path.join(home, "f"));
+  store.saveRoom({ relayUrl: "https://relay.example", room: ROOM, token: "t", key: newKey(), name: "Bea", member: "m" });
+  assert.equal(store.appendWork({ seq: 3, from: "Anay", ts: T, body: "{}" }), true);
+  assert.equal(store.appendWork({ seq: 3, from: "Anay", ts: T, body: "{}" }), false);
+  assert.deepEqual(store.work().map((w) => w.seq), [3]);
+  assert.deepEqual(store.messages(), []);
+  assert.deepEqual(store.unread(), []);
+  assert.equal(store.state().lastSeq, 3);
+});

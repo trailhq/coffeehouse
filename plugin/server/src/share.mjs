@@ -25,8 +25,9 @@ const aad = new TextEncoder().encode(SNAPSHOT_CONTEXT);
 
 const importKey = (key) => subtle.importKey("raw", Buffer.from(key, "base64url"), "AES-GCM", false, ["encrypt", "decrypt"]);
 
-export async function sealSnapshot(snapshot) {
-  const key = newKey();
+// With the key it was sealed with before, when the page is brought up to
+// date (share-stream.mjs): the link holds that key.
+export async function sealSnapshot(snapshot, key = newKey()) {
   const iv = webcrypto.getRandomValues(new Uint8Array(12));
   const plain = gzipSync(Buffer.from(JSON.stringify(snapshot), "utf8"));
   const cipher = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, await importKey(key), plain));

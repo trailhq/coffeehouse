@@ -22,7 +22,7 @@ const HOUR_MS = 60 * 60_000;
 export const DEFAULT_HOURS = 3;
 export const MAX_HOURS = 24;
 const ANSWERS_AN_HOUR = 30;
-const PAGE_FILE = "page.json";
+export const PAGE_FILE = "page.json";
 // What the relay says to a connection it ends (relay/src/index.js).
 const ENDED = { "this shared session expired": "expired", "this coffeehouse was closed": "closed" };
 

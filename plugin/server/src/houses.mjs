@@ -7,11 +7,12 @@ import { roomsSentence } from "./rooms-line.mjs";
 import { askedReviewFor } from "./asked-review.mjs";
 import { announceRuns } from "./review-announce.mjs";
 import { plainClient } from "./agent.mjs";
-import { RelayConnection } from "./relay-client.mjs";
+import { RelayConnection, uploadSnapshot } from "./relay-client.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, settings, shares } from "./store.mjs";
 import { rememberHouseName } from "./house-name.mjs";
 import { answerShare } from "./share-answer.mjs";
 import { dropEnded, lineUnsent, linesDue } from "./live-share.mjs";
+import { streamShare } from "./share-stream.mjs";
 import { askedReviews, log, home, VERSION, FEATURES, START_OR_JOIN, store, connection, currentPluginVersion, countsOff, installFor, server } from "./context.mjs";
 import { tokenFor } from "./signin.mjs";
 
@@ -260,6 +261,8 @@ export function dropOver() {
 // that shared it; here its visitors are only told when that can't be now
 // (live-share.mjs).
 const answering = new Set();
+// One look at a time per share at what its session did (share-stream.mjs).
+const streaming = new Set();
 export function answerShares() {
   for (const share of shares(home)) {
     if (answering.has(share.room)) continue;
@@ -272,6 +275,13 @@ export function answerShares() {
           lineUnsent(home, share.room, open.store, line);
           log(`coffeehouse: couldn't say the shared session "${share.topic}" can't answer now: ${err.message}`);
         });
+      }
+      if (share.stream && !streaming.has(share.room)) {
+        streaming.add(share.room);
+        const room = open.store.room();
+        streamShare({ home, share, store: open.store, send: (m) => open.conn.send(m), upload: (data) => uploadSnapshot(room, data) })
+          .catch((err) => log(`coffeehouse: couldn't show what the shared session "${share.topic}" did: ${err.message}`))
+          .finally(() => streaming.delete(share.room));
       }
       continue;
     }
