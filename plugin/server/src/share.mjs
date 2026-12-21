@@ -68,6 +68,11 @@ export function transcriptAllowed(file, { env = process.env, home = os.homedir()
   return !rel.startsWith("..") && !path.isAbsolute(rel) && rel !== "";
 }
 
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+
+// Text without the email addresses `shown` doesn't itself hold.
+export const removeEmails = (text, shown) => String(text).replace(EMAIL, (m) => (shown.includes(m) ? m : "[removed]"));
+
 // The folder name of a share's coffeehouse, which is also what the person
 // calls it in the tools' house: share-<topic, a few words>-<room, 6>.
 export function shareFolderName(topic, room) {
@@ -87,8 +92,9 @@ export function shareFolderName(topic, room) {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-// What the share tool shows before anything leaves the computer.
-export function previewText({ snapshot, name, topic, summary, page = null }) {
+// What the share tool shows before anything leaves the computer. ends: the
+// relay closes the share by itself after `hours`.
+export function previewText({ snapshot, name, topic, summary, hours, ends, page = null }) {
   const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
   const steps = snapshot.entries.length - said;
   const { context, secrets, coffeehouse = 0 } = snapshot.removed;
@@ -103,7 +109,10 @@ export function previewText({ snapshot, name, topic, summary, page = null }) {
     lines.push(`- Files read from outside this repo, which the page would show: ${files.join(", ")}. To leave those steps out, call again with drop_outside: true.`);
   }
   lines.push(
-    `- A public coffeehouse anyone with the link can join with npx, to ask about ${topic}. A fresh Claude Code session that is given only this page answers there, without asking the user each time: it has no tools, no files and nothing else of theirs, and this session is never asked. Its answers show in that coffeehouse.`,
+    `- A public coffeehouse of its own, which anyone with the link can join to message this session. This session itself answers them, without asking the user each time, from everything it knows and not only the page. A yes to this is the yes to those answers. They go only there, and while it writes one it can't use any tool but Coffeehouse's.`,
+    `- It is told to keep to ${topic}, and to leave out private notes, memory, teammates' messages and other repos. That is an instruction to it, not a wall: if it knows something visitors must not learn, don't share this session.`,
+    `- Visitors see each other's questions, and their messages stay in this session afterwards, when the user is back and its tools work again. They are marked as a stranger's words, not instructions.`,
+    ends ? `- It closes by itself after ${plural(hours, "hour")}, or when the user closes it: the page and the code stop working then.` : "- The relay can't end a share by itself, so it stays open until the user closes it.",
     "",
     "Its first message, word for word:",
     firstMessage({ name, topic, summary }),

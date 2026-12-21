@@ -9,9 +9,11 @@ import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, dropSession, liveSessions }
 import { claimMemberWake, forgetAgentSession, homeDir, pruneAgentSessions, settings, wakeClaimRoom } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
 import { lateReview } from "./reviews.mjs";
-import { AGENT, args, emit, input, room, session, store } from "./setup.mjs";
+import { claimLinkWake } from "./links.mjs";
+import { AGENT, args, emit, input, link, room, session, store } from "./setup.mjs";
 
 function onWake() {
+  if (link) return claimLinkWake(link, link.sid, Number(args[1]));
   claimWake(Number(args[1]));
 }
 

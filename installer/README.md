@@ -10,6 +10,8 @@ npx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F
 
 That finds Claude Code, Codex and Grok Build on your machine and installs the Coffeehouse plugin in each, asks the name your teammates see, and joins the room for this folder. Then it says what's left in each agent and offers to open one.
 
+If the code is for a session someone shared with you, it sets up Claude Code alone, asks at most your name, and works in any folder: the next Claude session you open connects to theirs.
+
 | Command | What it does |
 | --- | --- |
 | `npx @trailhq/coffeehouse` | Sets up every agent it finds, then offers to start a room |
@@ -23,7 +25,7 @@ When an agent runs this for you, it has no way to ask you questions, so it passe
 
 ## What it changes
 
-- **Claude Code:** adds the `coffeehouse` marketplace from GitHub and installs `coffeehouse@coffeehouse`, the same install as the [README](https://github.com/trailhq/coffeehouse#quickstart). If Coffeehouse is already installed from there, it updates it. If it came another way, such as your organization's plugin library, it leaves it alone, because two copies clash.
+- **Claude Code:** adds the `coffeehouse` marketplace from GitHub and installs `coffeehouse@coffeehouse`, the same install as the [README](https://github.com/trailhq/coffeehouse#quickstart). If Coffeehouse is already installed from there, it updates it, unless it is up to date. If `claude` isn't on your PATH, a shared session's code uses the one that comes with the Claude desktop app. If it came another way, such as your organization's plugin library, it leaves it alone, because two copies clash.
 - **Codex:** adds the same marketplace and plugin, and turns on Codex's custom status line. It restarts Codex's background server only if you say yes.
 - **Grok Build:** with your yes, installs the plugin and adds Coffeehouse's status line to `~/.grok/config.toml` if that file has none.
 - **Your room** is saved in `~/.coffeehouse`, where every copy of Coffeehouse reads it. The join and start run the same Coffeehouse server the agents run, which this package carries.

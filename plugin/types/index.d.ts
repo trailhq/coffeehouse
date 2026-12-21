@@ -71,6 +71,9 @@ export type Move = {
   // A reply: who wrote the message it answers, and the first message of its
   // thread. Absent from an older script.
   repliedTo?: string
+  // It opens your own message (a review on GitHub of your pull request): what
+  // Done keeps to clear it. Absent on any other, and from an older script.
+  clear?: string
   thread?: { seq: number; from: string; kind: string }
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
@@ -85,8 +88,15 @@ export type Fresh = Badge & { seq: number; from: string; kind: string; to: strin
 // there, and the newest open question to them, if any. `home`: this
 // folder's own, listed while the pane shows another.
 export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean }
+// Sessions shared through Coffeehouse, apart from the person's coffeehouses:
+// the ones they shared, with how many questions wait there and the link, and
+// the ones of others they joined, and whether that session can answer now.
+// `left`: "Closes in 23h"; null for one with no end.
+export type SharedHere = { house: string; topic: string; left: string | null; open: number; link: string | null }
+export type VisitHere = { house: string; host: string; topic: string; left: string | null; hostOpen: boolean }
+export type SharedSessions = { shared: SharedHere[]; visiting: VisitHere[] }
 export type RoomView =
-  | { kind: 'outside' }
+  | { kind: 'outside'; sessions?: SharedSessions }
   | { kind: 'error'; why: string }
   | {
       kind: 'room'
@@ -113,6 +123,11 @@ export type RoomView =
       // The coffeehouse shown is one made for a session the person shared
       // (share_session): the pane offers to close it.
       shared?: boolean
+      // Every one of those, and every one of others' the person visits;
+      // and, with one of them on screen, which it is.
+      sessions?: SharedSessions
+      share?: SharedHere
+      visit?: VisitHere
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]
@@ -170,6 +185,8 @@ export type RoomView =
       moves: Moves | null
       // What went out today without a question first, newest first.
       sentForYou: SentForYou[]
+      // How many there are in all: sentForYou holds the newest few.
+      sentForYouCount: number
       // What each teammate is good for and doing now, by name, from their
       // pull requests. Empty from an older script.
       work: Record<string, PersonWork>
@@ -317,6 +334,8 @@ export type HouseScreen =
   | { kind: 'howto' }
   // The person's coffeehouses, from the name in the top row.
   | { kind: 'houses' }
+  // The sessions they shared, and the ones they visit.
+  | { kind: 'sessions' }
 // How faces are drawn in the room pane: initials on a colour, or the
 // café's pixel characters. Kept across sessions in the plugin's store.
 export type FaceStyle = 'initials' | 'characters'

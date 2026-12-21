@@ -52,8 +52,12 @@ export function isPublished(store) {
 // Whether the agent may answer teammates here without the person. In auto it
 // may, except in a published coffeehouse, until they say it may there too
 // (settings.answerIn, by the coffeehouse's id). Someone who only turned on
-// the old switch keeps what it did, everywhere.
+// the old switch keeps what it did, everywhere. A shared session is apart
+// from all of that: in one the person shared live, their yes to its preview
+// is the yes (live-share.mjs); in one they visit, nobody answers for them.
 export function answersHere(s, store) {
+  const kind = store.sharedKind?.();
+  if (kind) return kind === "live";
   if (modeOf(s) !== "auto") return s?.autoAnswer === true;
   if (!isPublished(store)) return true;
   return s.answerIn === ALL || (Array.isArray(s.answerIn) && s.answerIn.includes(store.house().room()?.room));
@@ -191,6 +195,18 @@ export function noteSentForYou(store, seq, now = Date.now()) {
   if (!Number.isInteger(seq) || seq < 1) return;
   const kept = store.readJson(SENT_FILE, []).filter((s) => s.seq !== seq && now - s.at < SENT_MS);
   store.writeJson(SENT_FILE, [...kept, { seq, at: now }].slice(-50));
+}
+
+// Clear on one in the pane, or Clear all: `older` takes every one sent up to
+// it too, the ones past what the pane lists included, and leaves one that
+// went out after the pane last looked. Only this list: the message stays in
+// the room, and nobody is told.
+export function clearSentForYou(store, seq, { older = false } = {}) {
+  if (!Number.isInteger(seq) || seq < 1) return false;
+  const all = store.readJson(SENT_FILE, []);
+  const kept = all.filter((s) => (older ? s.seq > seq : s.seq !== seq));
+  if (kept.length !== all.length) store.writeJson(SENT_FILE, kept);
+  return true;
 }
 
 // The messages themselves, newest first.

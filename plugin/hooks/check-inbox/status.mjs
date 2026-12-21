@@ -11,9 +11,11 @@ import { notPostedFor, reviewAsksWaiting, reviewOf } from "../../server/src/revi
 import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, isSpareFolder, settings, shares } from "../../server/src/store.mjs";
+import { anyLinks } from "../../server/src/session-links.mjs";
 import { wakeSince } from "./checks.mjs";
 import { allOtherHouses, otherHousesNews, wasCleared, whoseMove, workNow } from "./for-you.mjs";
 import { handOverStatus } from "./hand-over.mjs";
+import { sharedSessions } from "./links.mjs";
 import { lateReview, reviewsNow } from "./reviews.mjs";
 import { emit, house, looking, room, store } from "./setup.mjs";
 import { ago, MAX_QUESTIONS, newerAvailable, notInBackground, personBadge, readable, suggestedOpen, unsigned, whole } from "./shared.mjs";
@@ -81,12 +83,26 @@ function noteJoins(online, now = Date.now()) {
   };
 }
 
+// Whether any session here shared or joined a session: the module then asks
+// what this one is linked to (links.mjs), and otherwise doesn't.
+function hasLinks() {
+  return anyLinks(homeDir()) ? { hasLinks: true } : {};
+}
+
+// This person's reviews in sessions of their own: this coffeehouse's from the
+// last day, and the ones going on in any other. Absent when there are none.
+function reviewsFor(roomId) {
+  const lines = reviewLines(homeDir(), roomId);
+  return lines.length ? { reviews: lines } : {};
+}
+
 function printStatus() {
+  const sessions = sharedSessions(homeDir());
   if (!room) {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
     const news = otherHousesNews();
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }) });
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...reviewsFor(null), ...hasLinks(), ...(sessions && { sessions }) });
     return;
   }
   const s = store.state();
@@ -151,16 +167,13 @@ function printStatus() {
     ...(actsForNames(mine, store).length && { actsFor: actsForNames(mine, store) }),
     ...(actsFor(mine, store, { home: homeDir(), since: wakeSince() }) && { acts: true }),
     mode: modeOf(mine),
-    // This person's reviews in a tmux session of their own, from the last
-    // day, in this coffeehouse: where each stands. Absent when there are none.
-    ...(() => {
-      const lines = reviewLines(homeDir(), room.room);
-      return lines.length ? { reviews: lines } : {};
-    })(),
+    ...reviewsFor(room.room),
     // In auto, the newest question put to the person that some session read
     // and left unanswered a while: it wakes an idle session once.
     openAsk: leftOpen ? { seq: leftOpen.seq, from: plain(leftOpen.from), agent: agentName(leftOpen.client) } : null,
     // What went out without a question in the last day, newest first.
+    // The count is of them all: the pane lists the newest few.
+    sentForYouCount: sentForYou(store).length,
     sentForYou: sentForYou(store).slice(0, SENT_SHOWN).map((m) => ({ seq: m.seq, to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName), body: whole(m.body), ago: ago(Date.now() - m.ts) })),
     name: room.name,
     // What the room pane calls this room, so a person in two rooms can tell
@@ -240,9 +253,13 @@ function printStatus() {
     // The coffeehouse shown, when the pane asked for another one (--house):
     // its name as the switcher has it. This folder's own when absent.
     ...(looking && { lookingAt: looking.name }),
+    ...hasLinks(),
     // A coffeehouse made for a session the person shared: the pane offers
-    // to close it.
+    // to close it. `share` is that session, and `visit` the one this is when
+    // someone else shared it; `sessions` is every one of both.
     ...(shares(homeDir()).some((x) => x.room === room.room) && { shared: true }),
+    ...(looking && sessions && { share: sessions.shared.find((x) => x.house === looking.name), visit: sessions.visiting.find((x) => x.house === looking.name) }),
+    ...(sessions && { sessions }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above

@@ -26,7 +26,7 @@ import { REVIEW_OPEN_MS, prRef, prShort, reviewAsksOpen, reviewAsksWaiting } fro
 import { prRepo, reviewSearchRoots, worksOn } from "./review-copy.mjs";
 import { canPostOn, headOfPr } from "./review-post.mjs";
 import { REVIEW_SESSION_ENV } from "./review-session.mjs";
-import { Store, claimMemberWake, isAlive, releaseMemberWake, settings, wakeClaimRoom, withHomeLock } from "./store.mjs";
+import { Store, claimMemberWake, isAlive, isPlainName, releaseMemberWake, settings, wakeClaimRoom, withHomeLock } from "./store.mjs";
 import { killSessionById, listSessions, sessionWith } from "./tmux.mjs";
 
 const FILE = "review-runs.json";
@@ -425,21 +425,34 @@ export function previousFor(home, run) {
   return last ? { url: last.posted.url, commit: last.commit } : null;
 }
 
-// Where each of this coffeehouse's reviews of the last day stands, newest
-// first, for the person's line: its pull request as "#226", its state, and
-// what the line says with it (the link of a posted one, why one failed or
-// was held, the tmux session, where a review that wasn't posted, or waits for
-// the person's yes, is kept).
+// Where each review stands, newest first, for the person's line. Of this
+// coffeehouse (`room`), all of the last day: its pull request as "#226", its
+// state, and what the line says with it (who asked for one still going, the
+// link of a posted one, why one failed or was held, the tmux session, where a
+// review that wasn't posted, or waits for the person's yes, is kept).
 // Not an outdated one (a newer head's run says it), a posted one the person
-// has seen (markPostedSeen), one under way or to do in a session of theirs
-// (they are in it), or one dropped because its request was closed.
+// has seen (markPostedSeen), or one dropped because its request was closed.
+// One in a session of theirs is said while it goes on, marked `inSession`,
+// but not past STUCK_MS: no runner watches it, so one given up looks the same.
+//
+// Of their other coffeehouses (all of them, where `room` is null: a folder in
+// none), the ones still going, with the repository ("app#226"): every session
+// on the computer says what is being reviewed there. What came of one is
+// said in its own coffeehouse only.
 export function reviewLines(home, room, now = Date.now()) {
+  const shown = (r) => {
+    if (r.closed || now - (r.stateAt ?? r.at ?? 0) > DAY_MS) return false;
+    if (r.inSession && (LIVE.has(r.state) || r.state === "queued")) return LIVE.has(r.state) && now - (r.stateAt ?? 0) <= STUCK_MS;
+    return r.room === room ? r.state !== "outdated" && !(r.state === "posted" && r.seen) : LIVE.has(r.state);
+  };
   return readAll(home)
-    .filter((r) => r.room === room && r.state !== "outdated" && !r.closed && !(r.state === "posted" && r.seen) && !(r.inSession && (LIVE.has(r.state) || r.state === "queued")) && now - (r.stateAt ?? r.at ?? 0) <= DAY_MS)
+    .filter(shown)
     .sort((a, b) => (b.stateAt ?? 0) - (a.stateAt ?? 0))
     .map((r) => ({
-      pr: prShort(r.pr),
+      pr: r.room === room ? prShort(r.pr) : prRef(r.pr).split("/").at(-1),
       state: r.state,
+      ...(LIVE.has(r.state) && isPlainName(r.asker) && { for: r.asker }),
+      ...(LIVE.has(r.state) && r.inSession && { inSession: true }),
       ...(r.state === "posted" && r.posted?.url && { url: r.posted.url }),
       ...((r.state === "failed" || r.state === "held") && r.why && { why: r.why }),
       // Only while its session is there: a posted, failed, held or outdated

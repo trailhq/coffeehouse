@@ -1,5 +1,5 @@
 // Who answers a visitor in the coffeehouse of a session the person shared
-// (share_session): a fresh Claude Code session that is given the shared page
+// before shares were live (live-share.mjs): a fresh Claude Code session that is given the shared page
 // and nothing else, never the session that shared it.
 //
 // The live session holds what the page leaves out: the person's memory and
@@ -22,6 +22,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { removeEmails } from "./share.mjs";
 
 // The page as the share made it, kept beside the share's room so the answerer
 // reads what visitors see and nothing more.
@@ -131,13 +132,10 @@ export function answerPrompt({ snapshot, summary, name, history, question, me })
   ].join("\n");
 }
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
-
 // The answer as it goes out: cut to length, with any email address the page
 // doesn't itself show removed.
 export function cleanAnswer(text, pageShows) {
-  let out = String(text ?? "").trim();
-  out = out.replace(EMAIL, (m) => (pageShows.includes(m) ? m : "[removed]"));
+  let out = removeEmails(String(text ?? "").trim(), pageShows);
   if (out.length > MAX_ANSWER_CHARS) out = out.slice(0, MAX_ANSWER_CHARS) + "…";
   return out;
 }

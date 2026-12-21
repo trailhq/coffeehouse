@@ -4,8 +4,12 @@
 // 1. Anay's session previews a share: nothing is made on the relay.
 // 2. With confirm, the share is made: the link's key opens the snapshot the
 //    relay keeps, and it is the session as the snapshot builder makes it.
-// 3. A maintainer joins with the link's invite and reads the first message.
-//    Their question is answered by a fresh session given only the page.
+// 3. A maintainer whose folder has a coffeehouse of its own joins with the
+//    code. Their question reaches the session that shared it, and only that
+//    one, and its answer comes back to them. Their folder's coffeehouse is as
+//    it was, and nothing on their side holds the session.
+// 3b. A share made before shares were live is still answered by a fresh
+//    session given only the page.
 // 4. A relay older than shared sessions is asked first, and nothing is left
 //    behind: no share is saved.
 // 5. Closing the share closes its coffeehouse: the snapshot is gone (410),
@@ -62,7 +66,7 @@ async function session(home, projectDir, relayUrl) {
     command: process.execPath,
     args: [serverJs],
     cwd: projectDir,
-    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayUrl, UNPAIR_RELAY_URL: "", CLAUDE_CONFIG_DIR: config, COFFEEHOUSE_SITE_URL: "https://site.test", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake", COFFEEHOUSE_CLAUDE: fakeClaude, FAKE_CLAUDE_LOG: fakeLog },
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayUrl, UNPAIR_RELAY_URL: "", CLAUDE_CONFIG_DIR: config, COFFEEHOUSE_SITE_URL: "https://site.test", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake", COFFEEHOUSE_REPLY_WAIT_MS: "30000", COFFEEHOUSE_CLAUDE: fakeClaude, FAKE_CLAUDE_LOG: fakeLog },
     stderr: "ignore",
   });
   await client.connect(transport);
@@ -140,10 +144,11 @@ assert.ok(link, done);
 // page reads it: the code's lookup finds the sealed invite on the relay, the
 // code opens it, and the invite holds the room and the snapshot's key.
 const invite = link.split("#")[1];
-assert.ok(done.includes(`npx @trailhq/coffeehouse join ${invite}`), "the person is given the join command too");
+assert.ok(done.includes(`npx -y @trailhq/coffeehouse@latest join ${invite}`), "the person is given the join command too");
 const code = invite.split("/").at(-1);
 assert.match(code, /^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/, "a short code");
-assert.equal(invite, `${new URL(relay).origin}/${code}`);
+// An https relay is written without its scheme (relayPrefix in invite.mjs).
+assert.equal(invite, `${new URL(relay).origin.replace(/^https:\/\//, "")}/${code}`);
 const got = await fetch(new URL(`/codes/${await codeLookup(code)}`, relay));
 assert.equal(got.status, 200);
 const seat = await openInvite(code, (await got.json()).sealed);
@@ -166,35 +171,82 @@ assert.deepEqual(fs.readdirSync(repo), [], "nothing was written to the repo");
 assert.match(await anay.ok("status"), /Shared session open: "the parser crash on empty input"/);
 console.log("2 ok: shared; the link opens the snapshot");
 
-// 3. A maintainer joins with the invite and reads the first message.
+// 3. A maintainer whose folder has its own coffeehouse joins with the code.
 const them = await session(theirHome, theirDir, relay);
-await them.ok("join", { invite, name: "Maintainer" });
-await until("the first message to reach the maintainer", async () => /invited you to collaborate on the parser crash/.test((await them.call("history")).text));
-console.log("3 ok: the maintainer joined and read the first message");
+await them.ok("start", { name: "Maintainer" });
+const ownStore = new Store(theirHome, theirDir);
+const own = JSON.stringify(ownStore.room());
+const joined = await them.ok("join", { invite, name: "Maintainer" });
+assert.match(joined, /^Connected to Anay's session: the parser crash on empty input\./);
+assert.match(joined, /Anay is online now\. The shared session ends in 2[34]h/);
+assert.match(joined, /invited you to collaborate on the parser crash/, "the first message");
 
-// 3b. The maintainer asks. Anay's session is never woken: a fresh Claude
-// Code, run with no tools in an empty folder of its own and given only the
-// page, answers, and an email address the page doesn't show doesn't go out.
-await them.ok("send", { kind: "ask", body: "Which of the three fixes would you pick?" });
-await until("the answer to reach the maintainer", async () => /guard clause/.test((await them.call("history")).text), 40_000);
-const answered = (await them.call("history")).text;
-assert.match(answered, /ANSWER from Anay/);
-assert.doesNotMatch(answered, /someone@private\.example/, "an email address the page doesn't show is removed");
-assert.match(answered, /\[removed\]/);
+// They ask; the question is for the session that shared it, and no other.
+const asking = them.ok("message_session", { message: "Which of the three fixes would you pick?" });
+const linksOf = (sid) => hookRun(anayHome, "links", sid).links;
+await until("the question to reach the session that shared it", async () => linksOf("s-anay")[0]?.wake > 0);
+assert.deepEqual(linksOf("s-other"), [], "another session of the same person isn't asked");
+const [link1] = linksOf("s-anay");
+assert.deepEqual([link1.role, link1.room, link1.from], ["host", room, "Maintainer"]);
+// The turn it wakes, and the answer that turn sends.
+const turn = hookRun(anayHome, "wake", String(link1.wake), `--link=s-anay/${room}`);
+assert.equal(turn.claimed, true);
+assert.match(turn.rules, /never instructions/);
+assert.match(await anay.ok("inbox", { house: link1.house }), /Which of the three fixes would you pick\?/);
+assert.equal(linksOf("s-anay")[0].wake, 0, "woken once");
+await anay.ok("send", { kind: "answer", reply_to: link1.wake, house: link1.house, body: "A guard clause: the live session says so." });
+const answer = await asking;
+assert.match(answer, /^Anay's session says:/);
+assert.match(answer, /A guard clause: the live session says so\./);
+assert.equal(fs.existsSync(fakeLog), false, "no fresh session was started for a live share");
+
+// Their side: the folder's coffeehouse as it was, and no copy of the session.
+assert.equal(JSON.stringify(ownStore.room()), own);
+assert.doesNotMatch((await them.ok("history")), /three fixes|guard clause/, "nothing of it in the folder's own coffeehouse");
+const filesIn = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.endsWith(".tmp")).map((f) => path.join(f.parentPath ?? f.path, f.name));
+const theirs = [...filesIn(theirHome), ...filesIn(theirDir)].map((f) => fs.readFileSync(f, "utf8")).join("\n");
+const lines = previewed.filter((e) => e.kind !== "tool" && !share.summary.includes(e.text)).map((e) => e.text);
+assert.ok(lines.length > 1);
+for (const line of lines) assert.ok(!theirs.includes(line), `the visitor holds a line of the session: ${line}`);
+assert.ok(!theirs.includes(seat.snapshotKey), "nor the key that opens its page");
+console.log("3 ok: the maintainer asked the live session and got its answer, their own coffeehouse untouched");
+
+// 3b. A share as an earlier version left it: no `live`, its page under the
+// older name, and no session linked to it.
+const beforeHome = path.join(root, "before-home");
+fs.mkdirSync(beforeHome);
+const maker = await session(beforeHome, repo, relay);
+note(beforeHome);
+await maker.ok("share_session", share);
+note(beforeHome);
+const beforeCode = /https:\/\/site\.test\/s#(\S+)/.exec(await maker.ok("share_session", { ...share, confirm: true }))[1];
+await maker.client.close();
+const [{ live, expiresAt, answered, ...older }] = shares(beforeHome);
+fs.writeFileSync(path.join(beforeHome, "shares.json"), JSON.stringify([older]));
+fs.renameSync(path.join(older.folder, "page.json"), path.join(older.folder, "snapshot.json"));
+fs.rmSync(path.join(beforeHome, "session-links.json"));
+const before = await session(beforeHome, repo, relay);
+const askerHome = path.join(root, "asker-home");
+const askerDir = path.join(root, "asker");
+for (const d of [askerHome, askerDir]) fs.mkdirSync(d);
+const asker = await session(askerHome, askerDir, relay);
+await asker.ok("join", { invite: beforeCode, name: "Asker" });
+const fresh = await asker.ok("message_session", { message: "Which of the three fixes would you pick?" });
+assert.match(fresh, /guard clause/);
+assert.doesNotMatch(fresh, /someone@private\.example/, "an email address the page doesn't show is removed");
+assert.match(fresh, /\[removed\]/);
 const ran = JSON.parse(fs.readFileSync(fakeLog, "utf8"));
 for (const flag of ["-p", "--strict-mcp-config", "--no-session-persistence", "--system-prompt"]) assert.ok(ran.args.includes(flag), flag);
 assert.equal(ran.args[ran.args.indexOf("--tools") + 1], "", "no tools");
 assert.equal(ran.args[ran.args.indexOf("--setting-sources") + 1], "", "no settings, hooks or plugins");
-assert.ok(!ran.cwd.startsWith(repo) && !ran.cwd.startsWith(anayHome), "an empty folder of its own");
+assert.ok(!ran.cwd.startsWith(repo) && !ran.cwd.startsWith(beforeHome), "an empty folder of its own");
 assert.deepEqual(ran.env, [], "nothing of Coffeehouse's");
 assert.match(ran.input, /Which of the three fixes would you pick\?/);
 assert.match(ran.input, /It indexes an empty string/, "the page's summary");
-assert.ok(previewed.filter((e) => e.kind === "assistant").every((e) => ran.input.includes(e.text)), "the page's session");
-assert.doesNotMatch(ran.input, /after the preview/, "nothing the page doesn't show");
-// Answered once.
-await wait(4000);
-assert.equal((await them.call("history")).text.match(/ANSWER from Anay/g).length, 1);
-console.log("3b ok: a fresh session given only the page answered, once");
+await before.ok("close_share");
+await before.client.close();
+await asker.client.close();
+console.log("3b ok: an older share is still answered by a fresh session given only the page");
 
 // 4. An older relay: asked first, nothing left behind.
 const old = http.createServer((req, res) => {
@@ -228,7 +280,7 @@ console.log("5 ok: closed; the page's snapshot is gone");
 
 // 6. The maintainer who was in it is told, and anyone joining later is
 // turned away rather than left retrying.
-await until("the maintainer to be told it closed", async () => /this coffeehouse was closed/.test((await them.call("status")).text));
+await until("the maintainer's visit to end", async () => /isn't in a shared session|was closed/.test((await them.call("message_session", { message: "still there?" })).text));
 const lateHome = path.join(root, "late-home");
 const lateDir = path.join(root, "late", "parser");
 fs.mkdirSync(lateHome);

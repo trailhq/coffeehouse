@@ -1,4 +1,4 @@
-import type { Ask, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Seat, SentForYou } from '../types'
+import type { Ask, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Seat, SentForYou, SharedHere, SharedSessions, VisitHere } from '../types'
 
 // The room pane's view of the room, apart from the engine so it can be tested
 // alone: who is here, what was said and what needs you. Each person is drawn
@@ -59,6 +59,7 @@ export type Status = {
   // What went out today without a question first, newest first (auto).
   // Absent from an older script.
   sentForYou?: SentForYou[]
+  sentForYouCount?: number
   work?: Record<string, PersonWork>
   needsYouCount?: number
   // What came in since I last pressed Mark all read.
@@ -98,11 +99,16 @@ export type Status = {
   // The person's other coffeehouses, quiet ones too (absent from older
   // scripts, and when there is none).
   // `home`: this folder's own, listed while the pane shows another.
-  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown }[]
+  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown; kind?: unknown }[]
   // The coffeehouse shown, when the pane asked for another one.
   lookingAt?: unknown
   // That coffeehouse is one made for a session the person shared.
   shared?: unknown
+  // That session, or the one of someone else's that coffeehouse is; and every
+  // session shared or visited.
+  share?: unknown
+  visit?: unknown
+  sessions?: { shared?: unknown; visiting?: unknown }
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -265,15 +271,51 @@ export function otherHouses(s: Pick<Status, 'houses'>): OtherHouse[] {
   const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
   return (Array.isArray(s.houses) ? s.houses : []).flatMap(h => {
     const name = text(h?.house, 60)
-    if (!name) return []
+    // A session the person shared is listed apart (sharedSessions).
+    if (!name || h.kind) return []
     const forMe = typeof h.forMe === 'number' && Number.isFinite(h.forMe) && h.forMe > 0 ? Math.floor(h.forMe) : 0
     const from = text(h.ask?.from, 40)
     return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null, ...(h.home === true ? { home: true } : {}) }]
   })
 }
 
+// "Closes in 23h": whole hours, then days past two, so it changes seldom.
+export function closesIn(expiresAt: unknown, now = Date.now()): string | null {
+  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null
+  const minutes = Math.max(0, Math.floor((expiresAt - now) / 60_000))
+  const hours = Math.floor(minutes / 60)
+  return `Closes in ${hours >= 48 ? `${Math.floor(hours / 24)}d` : hours ? `${hours}h` : minutes ? `${minutes}m` : 'under a minute'}`
+}
+
+// The sessions shared and visited, as the pane may show them: plain, short
+// text, whatever the script or whoever shared one wrote. Null when none.
+const words = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+type Raw = { house?: unknown; host?: unknown; topic?: unknown; expiresAt?: unknown; open?: unknown; link?: unknown; hostOpen?: unknown } | null | undefined
+function sharedOf(x: unknown): SharedHere[] {
+  const r = x as Raw
+  const house = words(r?.house, 60)
+  if (!r || !house) return []
+  return [{ house, topic: words(r.topic, 80) || house, left: closesIn(r.expiresAt), open: typeof r.open === 'number' && r.open > 0 ? Math.floor(r.open) : 0, link: typeof r.link === 'string' && r.link ? r.link : null }]
+}
+function visitOf(x: unknown): VisitHere[] {
+  const r = x as Raw
+  const house = words(r?.house, 60)
+  const host = words(r?.host, 40)
+  if (!r || !house || !host) return []
+  return [{ house, host, topic: words(r.topic, 80) || house, left: closesIn(r.expiresAt), hostOpen: r.hostOpen === true }]
+}
+export function sharedSessions(s: Pick<Status, 'sessions'>): SharedSessions | null {
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+  const shared = list(s.sessions?.shared).flatMap(sharedOf)
+  const visiting = list(s.sessions?.visiting).flatMap(visitOf)
+  return shared.length || visiting.length ? { shared, visiting } : null
+}
+
 export function roomView(s: Status): RoomView {
-  if (!s.inRoom) return { kind: 'outside' }
+  const sessions = sharedSessions(s)
+  if (!s.inRoom) return { kind: 'outside', ...(sessions ? { sessions } : {}) }
+  const [share] = sharedOf(s.share)
+  const [visit] = visitOf(s.visit)
   const people = s.people ?? []
   const asks = s.questions ?? []
   const asking = new Set(asks.map(a => a.from))
@@ -293,6 +335,9 @@ export function roomView(s: Status): RoomView {
     ...(s.houses?.length ? { houses: otherHouses(s) } : {}),
     ...(typeof s.lookingAt === 'string' && s.lookingAt.trim() ? { lookingAt: s.lookingAt.trim().slice(0, 60) } : {}),
     ...(s.shared === true ? { shared: true } : {}),
+    ...(sessions ? { sessions } : {}),
+    ...(share ? { share } : {}),
+    ...(visit ? { visit } : {}),
     members: (s.members ?? [])
       .filter(m => typeof m?.name === 'string')
       .map(m => ({
@@ -325,6 +370,8 @@ export function roomView(s: Status): RoomView {
     ...(typeof s.invitedBy === 'string' && s.invitedBy.trim() ? { invitedBy: s.invitedBy.trim().slice(0, 40) } : {}),
     moves: s.moves && Array.isArray(s.moves.yours) ? { yours: s.moves.yours, waiting: s.moves.waiting ?? [], closed: s.moves.closed ?? [], github: s.moves.github === 'on' ? 'on' : 'off' } : null,
     sentForYou: (Array.isArray(s.sentForYou) ? s.sentForYou : []).filter(m => typeof m?.seq === 'number' && typeof m.body === 'string').map(m => ({ seq: m.seq, to: (m.to ?? []).map(String), body: m.body, ago: String(m.ago ?? '') })),
+    // An older script sends no count: what it lists.
+    sentForYouCount: Math.max(s.sentForYouCount ?? 0, Array.isArray(s.sentForYou) ? s.sentForYou.length : 0),
     needsYouCount: s.needsYouCount ?? s.needsYou?.length ?? Math.max(s.needCount ?? (s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     // Every online teammate's seat, those asking me included, for People.

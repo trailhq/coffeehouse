@@ -104,13 +104,13 @@ async function joinPublished(target, { published, name, member }) {
 
 // Waits until the room's history has stopped arriving after a join (the
 // relay sends it all on sync), up to a few seconds.
-export async function historySettled(quietMs = 600, maxMs = 6000) {
+export async function historySettled(quietMs = 600, maxMs = 6000, of = null) {
   const start = Date.now();
-  let seen = store.state().lastSeq;
+  let seen = (of ?? store).state().lastSeq;
   let since = Date.now();
   while (Date.now() - start < maxMs) {
     await new Promise((r) => setTimeout(r, 150));
-    const now = store.state().lastSeq;
+    const now = (of ?? store).state().lastSeq;
     if (now !== seen) {
       seen = now;
       since = Date.now();

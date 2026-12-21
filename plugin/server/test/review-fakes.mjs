@@ -15,6 +15,8 @@ export const pr = (n) => `https://github.com/acme/app/pull/${n}`;
 export const LOGIN = "sam";
 // Claude Code's question whether to trust a review copy, as its screen had it.
 export const TRUST_SCREEN = fs.readFileSync(new URL("./fixtures/trust-question.txt", import.meta.url), "utf8");
+// The same of the folder the review is written in, given with --add-dir.
+export const ADDED_FOLDER_SCREEN = fs.readFileSync(new URL("./fixtures/trust-added-folder.txt", import.meta.url), "utf8");
 const ID_VAR = "COFFEEHOUSE_REVIEW_SESSION";
 
 // The folder is a checkout of acme/app, the repository of every request here
@@ -114,7 +116,7 @@ export function fakeGh({ head = COMMIT, reviews = [], headFails = false, got = n
 
 export const fakeCheckout = () => async () => ({ dir: tmp("coffeehouse-runs-copy-"), from: "f".repeat(40), files: "" });
 
-export const deps = (tmux, gh, extra = {}) => ({ claude: "claude", tmux: tmux.runner, gh: gh.runner, checkout: fakeCheckout(), configDir: tmp("coffeehouse-runs-config-"), pollMs: 10, ...extra });
+export const deps = (tmux, gh, extra = {}) => ({ claude: "claude", tmux: tmux.runner, gh: gh.runner, checkout: fakeCheckout(), configDir: tmp("coffeehouse-runs-config-"), claudeConfig: path.join(tmp("coffeehouse-runs-claude-"), ".claude.json"), pollMs: 10, ...extra });
 export const writeResult = (run, text = review(run.commit)) => {
   fs.mkdirSync(path.dirname(run.resultFile), { recursive: true });
   fs.writeFileSync(run.resultFile, text);

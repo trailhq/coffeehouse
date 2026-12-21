@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { TRUST_SCREEN } from "./review-fakes.mjs";
+import { ADDED_FOLDER_SCREEN, TRUST_SCREEN } from "./review-fakes.mjs";
 import { asksTrust, listSessions, paneText, sessionWith, killSessionById, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
 
 const recorder = (answer = () => ({ code: 0, stdout: "", stderr: "" })) => {
@@ -71,6 +71,13 @@ test("Claude Code's question to trust the folder is recognised, however it is wr
   assert.equal(asksTrust("To trust this folder, first make the window\ntaller"), true);
   assert.equal(asksTrust("● The docs say Claude Code asks whether you trust this folder.\n  Quick safety check: passed."), false);
   assert.equal(asksTrust(""), false);
+});
+
+test("Claude Code's question about a folder added to the session is recognised too, and talk of it isn't", () => {
+  assert.equal(asksTrust(ADDED_FOLDER_SCREEN), true);
+  assert.equal(asksTrust(ADDED_FOLDER_SCREEN.replace("a directory you created", "a directory\n you created")), true, "wrapped");
+  assert.equal(asksTrust(ADDED_FOLDER_SCREEN.replace("No, exit", "No, start without it")), true, "its other way to say no");
+  assert.equal(asksTrust("● Claude Code asks: Is this a directory you created or one you trust?"), false);
 });
 
 test("a session's own environment goes in an owner-only file, never as an argument", () => {

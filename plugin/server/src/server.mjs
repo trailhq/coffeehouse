@@ -16,9 +16,10 @@ import "./review-gate.mjs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { experimentalWakeDeclared } from "./agent.mjs";
 import { readInstall } from "./install.mjs";
-import { pruneSessions } from "./store.mjs";
+import { boundPluginRoot, boundPluginVersion, pruneSessions } from "./store.mjs";
+import { holdsNow, newerPlugin, settle } from "./swap.mjs";
 import { useEnvironmentProxy } from "./proxy.mjs";
-import { FEATURES, NO_FOLDER, connection, fail, followRequestSession, home, log, server, sessionDir, store } from "./context.mjs";
+import { FEATURES, HOST_PID, NO_FOLDER, PLUGIN_ROOT, VERSION, autoJoining, connection, drafted, fail, followRequestSession, home, log, server, sessionDir, signIn, standingCodeRun, store } from "./context.mjs";
 import { connect, markOffline, safeFollow } from "./connection.mjs";
 import { dropHouse, others } from "./houses.mjs";
 import { autoJoin } from "./joining.mjs";
@@ -32,8 +33,9 @@ import { registerReview } from "./tools/review.mjs";
 import { registerRooms } from "./tools/rooms.mjs";
 import { registerShare } from "./tools/share.mjs";
 import { registerSignIn } from "./tools/signin.mjs";
-import { registerStartJoin } from "./tools/start-join.mjs";
+import { pendingJoins, registerStartJoin } from "./tools/start-join.mjs";
 import { registerStatus } from "./tools/status.mjs";
+import { registerVisit } from "./tools/visit.mjs";
 
 export { welcomeBrief } from "./tools/start-join.mjs";
 
@@ -77,13 +79,13 @@ const tool = (name, config, handler) =>
 
 // The tools, in the order agents have always been given them. A tool that
 // isn't named here comes after these, so a new one needs no line here.
-const ORDER = ["start", "share_session", "close_share", "make_private", "hand_over", "hand_over_answer", "rotate", "invites", "invite", "join", "send", "react", "inbox", "review", "history", "status", "mode", "send_later", "auto_answer", "away", "stats", "feedback", "badge", "follow", "verify", "require_sign_in", "remove", "room", "leave"];
+const ORDER = ["start", "share_session", "close_share", "make_private", "hand_over", "hand_over_answer", "rotate", "invites", "invite", "join", "message_session", "send", "react", "inbox", "review", "history", "status", "mode", "send_later", "auto_answer", "away", "stats", "feedback", "badge", "follow", "verify", "require_sign_in", "remove", "room", "leave"];
 const defined = new Map();
 const define = (name, config, handler) => {
   if (defined.has(name)) throw new Error(`the tool ${name} is defined twice`);
   defined.set(name, [config, handler]);
 };
-for (const register of [registerStartJoin, registerShare, registerOwner, registerMessages, registerReview, registerStatus, registerMode, registerBadge, registerFeedback, registerSignIn, registerRooms]) register(define);
+for (const register of [registerStartJoin, registerShare, registerOwner, registerMessages, registerReview, registerStatus, registerMode, registerBadge, registerFeedback, registerSignIn, registerRooms, registerVisit]) register(define);
 const ordered = [...ORDER.filter((name) => defined.has(name)), ...[...defined.keys()].filter((name) => !ORDER.includes(name))];
 for (const name of ordered) tool(name, ...defined.get(name));
 
@@ -108,3 +110,39 @@ try {
 }
 // Once everything above is set up: a folder with no room joins its repo's.
 if (!store.room()) autoJoin();
+
+// Run by the supervisor (supervisor.mjs), which asks now and then whether
+// this session should move to a newer version of the plugin, installed
+// beside this one or over it (swap.mjs), and moves only when nothing waits
+// on this server. It is told when this server is ready: started, and
+// connected to its relay if the folder is in a room, so the new server is
+// in the room before the old one leaves it.
+const SWAP_SETTLE_MS = /^\d+$/.test(process.env.COFFEEHOUSE_SWAP_SETTLE_MS ?? "") ? Number(process.env.COFFEEHOUSE_SWAP_SETTLE_MS) : 10 * 1000;
+let swapSeen = null;
+let holdingSince = null;
+function swapAnswer(now = Date.now()) {
+  const hooks = FEATURES.serverWake ? {} : { version: boundPluginVersion(home, HOST_PID), root: boundPluginRoot(home, HOST_PID) };
+  let ready;
+  ({ seen: swapSeen, ready } = settle(swapSeen, newerPlugin({ version: VERSION, pluginRoot: PLUGIN_ROOT, hooks }), now, SWAP_SETTLE_MS));
+  let holds;
+  // Sends still waiting for the relay's answer, on this folder's connection
+  // and those to the person's other coffeehouses: only this process would
+  // hear whether they went.
+  const queued = [connection, ...[...others.values()].map((o) => o.conn)].reduce((n, c) => n + (c?.pending?.size ?? 0), 0);
+  ({ holds, since: holdingSince } = holdsNow({ drafted, signIn, pendingJoins, autoJoining, standingCodeRun, queued }, holdingSince, now));
+  return { type: "swap", to: ready, holds };
+}
+if (process.send) {
+  process.channel?.unref();
+  process.on("message", (m) => {
+    if (m?.type !== "swap?") return;
+    try {
+      process.send(swapAnswer(), () => {});
+    } catch (err) {
+      log(`coffeehouse: couldn't check for a newer version: ${err.message}`);
+    }
+  });
+  const until = Date.now() + 8000;
+  while (store.room() && !connection?.open && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  process.send({ type: "ready", version: VERSION }, () => {});
+}

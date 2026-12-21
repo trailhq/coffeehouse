@@ -258,3 +258,17 @@ test("an @mention by the full name makes a thread mine, as the room's own check 
   const m = movesOf({ messages: [root, named], me: "Karthik Ravi", now: NOW, names: ["Karthik Ravi", "Rushabh", "Prats"] });
   assert.deepEqual(m.yours.map((x) => x.who), ["Rushabh"]);
 });
+
+test("a review's item that opens my own message carries what Clear keeps, and a newer review is another", () => {
+  const mine = msg("Sam", ["Rushabh"], `Please merge ${REPO}/41`);
+  const key = "github.com/acme/app#41";
+  const at = (h) => new Date(mine.ts + h * HOUR).toISOString();
+  const reviewed = (...reviews) => moves([mine], { prs: { [key]: pr({ author: "sam-gh", reviews }) } }).yours[0];
+  const first = reviewed({ login: "rushabh-gh", state: "APPROVED", at: at(1) });
+  assert.deepEqual([first.seq, first.from], [mine.seq, "Sam"]);
+  assert.equal(typeof first.clear, "string");
+  const again = reviewed({ login: "rushabh-gh", state: "APPROVED", at: at(1) }, { login: "rushabh-gh", state: "CHANGES_REQUESTED", at: at(1.5) });
+  assert.notEqual(again.clear, first.clear);
+  // One that opens a teammate's message has their message to mark done.
+  assert.equal("clear" in moves([msg("Prats", ["Sam"], "Which relay first?")]).yours[0], false);
+});

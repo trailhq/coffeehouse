@@ -16,11 +16,27 @@
 //   Settings        faces, initials or characters, and your character
 //   New room, Add people  sheets at the foot, over the room
 // Every screen goes back with its ‹ and with Esc; nothing has a ✕.
+//
+// Which code draws the app, and which the terminal:
+//   house-app.tsx       the app (the desktop app, VS Code): appHome, appRooms,
+//                       appRoom, appMessage
+//   house-terminal.tsx  the terminal: terminalHome, terminalRooms,
+//                       terminalRoom, terminalMessage
+//   house-model.ts      what is on those screens and which actions, for both
+//   house-kit.tsx       the pieces both are made of, and the sections that
+//                       are the same on both (Sent for you, what closed)
+//   this file           the frame, and the screens not split yet (Who's
+//                       here, a person, Looking in, Settings, the guide, your
+//                       coffeehouses, the sheets). In them `graphic` is the
+//                       app's look and the other side is the terminal's.
+// `main`, near the end, is where a screen is handed to one or the other. A
+// screen that looks different on the two belongs in the first three files:
+// split it there rather than add another `graphic`.
 
 import type { RenderElement, RenderNode } from 'claude-code'
 import type { CharacterLook, FaceStyle } from '../types'
 import { LOOK_CHOICES, lookOf } from './face-art'
-import { agentWord, shortAgo } from './room-scene'
+import { agentWord } from './room-scene'
 import { pressing } from './pressed'
 import { inviteCode, inviteToPaste } from './room'
 import { COPY_SVG, cafeAlt, cafeSeatsAlt, cafeSvg, serifHeading } from './cafe-scene'
@@ -28,10 +44,11 @@ import type { CafeSeat } from './cafe-scene'
 import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
-import { INVITE_HOURS, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, timelineRow } from './house-model'
-import { terminalHome, terminalMessage, terminalRoom, terminalRow } from './house-terminal'
-import { appHome, appMessage, appRoom, appRow } from './house-app'
+import { INVITE_HOURS, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
+import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
+import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
+import { drawSessions, drawVisit, leaveSession, sessionsLine, visitModel } from './house-sessions'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, SURFACE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
 
 // The open screen's café reaches this many cells past the pane's margin at
@@ -75,6 +92,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const forYouAway = houses.reduce((n, o) => n + o.forMe, 0)
   const switching = screen.kind === 'houses'
   const looking = view.lookingAt ?? null
+  // A session someone shared, on screen: a conversation with it, and nothing
+  // of a team's (house-sessions.tsx).
+  const visit = view.visit ?? null
   const homeName = houses.find(o => o.home)?.name ?? "this folder's coffeehouse"
   // `tabs`: Activity and Rooms on this line too, in a short terminal pane.
   const houseRow = (tabs: RenderNode | null = null) => {
@@ -102,7 +122,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return (
     <Box key="house" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...edge}>
       <Box flexShrink={1} minWidth={0}>
-        {houses.length
+        {view.share
+          ? sharedHead()
+          : houses.length
           ? press('to-houses', open ? 'Close your coffeehouses' : `Your coffeehouses${forYouAway ? `, ${forYouAway} for you in the others` : ''}`, () => (open ? act.back() : act.go({ kind: 'houses' })), switcher)
           : brand}
       </Box>
@@ -128,7 +150,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         ) : (
           <Button key="invite-top" label="+ Invite" plain dimColor onPress={invite} />
         )}
-        {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={act.closeShare}><Text size="footnote">Close shared session</Text></Button> : null}
+        {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={() => act.closeShare()}><Text size="footnote">Close shared session</Text></Button> : null}
         {tucked ? morePress() : null}
         {moves && !looking && !tucked ? howToPress() : null}
         {moves && !tucked ? settingsPress() : null}
@@ -136,6 +158,33 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
     )
   }
+  // Over a session the person shared, in place of the switcher: the way back,
+  // what it is about, and its time.
+  const sharedHead = () => {
+    const back = leaveSession(act)
+    return (
+      <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
+        <Box flexShrink={0}>{press(back.id, back.label, back.run, <Text dimColor size="footnote">{back.name}</Text>)}</Box>
+        <Box flexShrink={1} minWidth={0}>{small('share-about', [view.share!.topic, view.share!.left].filter(Boolean).join(' · '))}</Box>
+      </Box>
+    )
+  }
+  // The way to the sessions they shared and visit, on the first screen of
+  // this folder's coffeehouse: one row, however many there are.
+  const sessionsRow = () =>
+    view.sessions && !looking && screen.kind === 'room' && !d.roomOpen
+      ? press('to-sessions', sessionsLine(view.sessions), () => act.go({ kind: 'sessions' }), (
+          <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} {...edge}>
+            <Text size="footnote" dimColor wrap="truncate-end">{`${sessionsLine(view.sessions)} ›`}</Text>
+          </Box>
+        ))
+      : null
+  const sessionsScreen = () => (
+    <Box key="sessions-screen" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge} {...(graphic ? {} : { overflowY: 'scroll' as const })}>
+      {backRow()}
+      {view.sessions ? drawSessions(el, graphic, view.sessions, act) : small('sessions-none', 'No shared session is open.')}
+    </Box>
+  )
   // What the header's menu holds, in the app: the café, the guide and
   // Settings, each where the terminal's header draws it as a short word.
   // The row then has the coffeehouse's name and + Invite, and this.
@@ -1070,79 +1119,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
 
-  // ------------------------------------------------------------ rooms
-
-  // Every room as a card, the one you're in darker: its name, what's new
-  // or how many are in it, and a press to open it (or look in, if not
-  // joined).
-  // The Rooms tab: every room as a card, with its newest message as a
-  // glimpse, the ones you're in first. A press opens the room (Back comes
-  // here); one you're not in is looked into before joining.
-  const roomsScreen = () => {
-    const people_ = people
-    const order = (r: { joined: boolean; here: boolean }) => (r.here || r.joined ? 0 : 1)
-    const rooms = view.list.map((r, i) => ({ r, i })).sort((a, b) => order(a.r) - order(b.r) || a.i - b.i).map(x => x.r)
-    return (
-      <Box key="rooms" flexDirection="column" gap={graphic ? 'sm' : 'xs'} flexGrow={1} minHeight={0} {...(graphic ? {} : { overflowY: 'scroll' as const })}>
-        {rooms.map(r => {
-          const k = `room-${keyOf(r.name)}`
-          const n = r.needsYou + r.unread
-          const extra = view.joinable.find(j => j.name === r.name)
-          const people = extra?.people ?? r.people ?? 0
-          const count_ = r.needsYou ? <Text size="footnote" color="claude" weight="semibold">{`${r.needsYou} for you`}</Text> : n ? <Text size="footnote" dimColor>{`${n} new`}</Text> : null
-          const said = r.last ? `${r.last.from === me ? 'You' : r.last.from}: “${r.last.quote}”` : null
-          const label = r.here ? `Open #${r.name}, the room you're in` : r.joined ? `Open #${r.name}` : `Look in #${r.name}`
-          const open = () => (r.here ? act.tab('room') : r.joined ? act.openRoom(r.name, true) : act.go({ kind: 'peek', name: r.name }))
-          if (!graphic) {
-            // A line each in a terminal: name, count, the glimpse cut short.
-            return (
-              <Box key={`${k}-at`} flexShrink={0}>
-                {press(k, label, open, (
-                  <Text wrap="truncate-end">
-                    <Text dimColor>#</Text>
-                    <Text weight={r.here ? 'semibold' : 'regular'} dimColor={!r.joined && !r.here}>{r.name}</Text>
-                    {r.needsYou ? <Text color="claude" weight="semibold">{` ${r.needsYou}`}</Text> : n ? <Text dimColor>{` ${n}`}</Text> : null}
-                    {said ? <Text dimColor>{`  ${said}`}</Text> : !r.joined && !r.here ? <Text dimColor>{'  '}<Text dimColor>{`${people} ${people === 1 ? 'person' : 'people'} · not joined`}</Text></Text> : null}
-                  </Text>
-                ))}
-              </Box>
-            )
-          }
-          return (
-            <Box key={`${k}-at`} flexDirection="column">
-              <Button key={pressedKey(k)} label={label} plain onPress={pressing(k, open)}>
-                <Box flexDirection="column" gap="xs" minWidth={0} paddingX="sm" paddingY="sm" {...round} backgroundColor="rgba(128,128,128,0.06)">
-                  <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
-                    <Text dimColor>#</Text>
-                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                      <Text weight="semibold" dimColor={!r.here && !r.joined} wrap="truncate-end">{r.name}</Text>
-                    </Box>
-                    {r.joined || r.here ? count_ : <Text size="footnote" dimColor>Join ›</Text>}
-                  </Box>
-                  {said ? (
-                    <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
-                      {/* Who said it, as their face. */}
-                      {Pic ? <Box flexShrink={0}>{face(`${k}-face`, seatOf(people_, r.last!.from) ?? { name: r.last!.from }, 20)}</Box> : null}
-                      <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                        <Text size="footnote" dimColor={!r.unread && !r.needsYou} maxLines={2} wrap="wrap">{said}</Text>
-                      </Box>
-                      {small(`${k}-ago`, shortAgo(r.last!.ago))}
-                    </Box>
-                  ) : small(`${k}-sub`, r.joined || r.here ? 'Nothing said yet' : `${people} ${people === 1 ? 'person' : 'people'} · not joined`)}
-                </Box>
-              </Button>
-            </Box>
-          )
-        })}
-        {looking ? null : (
-          <Box key="new-room-at" flexDirection="row" paddingTop="xs" {...edge}>
-            <Button key="new-room" label="+ New room" variant="secondary" onPress={() => (screen.kind === 'newroom' ? act.back() : act.go({ kind: 'newroom' }))} />
-          </Box>
-        )}
-      </Box>
-    )
-  }
-
   // ------------------------------------------------------------ coffeehouses
 
   // Your coffeehouses on this computer, from the name in the top row: the
@@ -1232,11 +1208,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const composer = (target: Target, bare = false) => {
     const asking = target.to ? seatOf(people, target.to) : null
     const toLabel = asking ? (asking.isAgent && asking.owner === me ? `your ${seatLabel(asking).toLowerCase()}` : asking.isAgent ? seatLabel(asking) : asking.name) : target.to
-    const placeholder = target.to ? `Ask ${toLabel}` : target.reply ? `Reply to ${target.reply.from}` : `Message #${room}`
+    const placeholder = visit ? `Message ${visit.host}'s session` : target.to ? `Ask ${toLabel}` : target.reply ? `Reply to ${target.reply.from}` : `Message #${room}`
     const long = d.longDraft
     return (
       <Box key="composer" flexDirection="column" gap="xs" {...edge}>
-        {target.to && !bare ? (
+        {target.to && !bare && !visit ? (
           <Box key="asking" flexDirection="row" alignItems="center" gap={1}>
             {asking ? face('asking-face', asking, 18) : null}
             <Box flexGrow={1} flexShrink={1} minWidth={0}>{small('asking-t', `Asking ${toLabel}`)}</Box>
@@ -1248,12 +1224,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           // send icon at its foot. The terminal keeps a worded Send.
           <Box key="say-at" flexDirection="row" alignItems="flex-end" gap="sm" minWidth={0}>
             <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-              <Input key="say" placeholder={placeholder} {...(d.drawnDraft === null ? {} : { value: d.drawnDraft })} rows={long ? 3 : graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.type(value)} onSubmit={value => act.send(value, target)} />
+              <Input key="say" placeholder={placeholder} {...(visit && can.ring ? { autoFocus: true as const } : {})} {...(d.drawnDraft === null ? {} : { value: d.drawnDraft })} rows={long ? 3 : graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.type(value)} onSubmit={value => act.send(value, target)} />
             </Box>
             {Pic ? sendIcon('say-send', d.hasDraft, () => act.sendTyped(target, 'foot')) : null}
           </Box>
         ) : null}
-        {looking ? small('looking-how', `Goes out in ${looking}. Claude in this folder stays in ${homeName}.`) : null}
+        {visit ? small('visit-how', 'Sent word for word, to that session only.') : looking ? small('looking-how', `Goes out in ${looking}. Claude in this folder stays in ${homeName}.`) : null}
       </Box>
     )
   }
@@ -1582,8 +1558,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       }
       case 'person':
         return personScreen(s.name)
-      case 'rooms':
-        return roomsScreen()
+      case 'rooms': {
+        const m = roomsModel(c, act)
+        return graphic ? appRooms(el, kit, m) : terminalRooms(el, kit, can, m)
+      }
       case 'peek':
         return peekScreen(s.name)
       case 'settings':
@@ -1592,6 +1570,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         return howToScreen()
       case 'houses':
         return housesScreen()
+      case 'sessions':
+        return sessionsScreen()
       default:
         return roomScreen()
     }
@@ -1619,13 +1599,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
   )
   const foot =
-    fs.kind === 'invite'
+    visit
+      ? composer({ to: visit.host })
+      : fs.kind === 'invite'
       // On the joined screen and the arrival the invite opens up in the
       // screen, where it was pressed, and the box stays at the foot.
       ? (joinedHome ? welcomeFoot() : addSheet())
       : fs.kind === 'newroom'
         ? newRoomSheet()
-        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'howto'
+        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'sessions' || fs.kind === 'howto'
           ? null
           : fs.kind === 'peek'
           ? peekBar(fs.name)
@@ -1648,6 +1630,13 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
   ) : (foot ?? keysHint)
 
+  if (visit)
+    return (
+      <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
+        {keep([drawVisit(el, kit, { graphic, short }, visitModel(c, act, visit)), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
+      </Box>
+    )
+
   return (
     // Desktop scrolls the whole pane (a scrolling Box is the terminal's
     // alone): the pane is at least as tall as its window, so the box sits
@@ -1655,7 +1644,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // A short terminal pane draws the tabs in the name's row and no blank
     // rows between the parts, so what is new and the box fit.
     <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null, tucked && d.moreOpen ? moreMenu() : null])}
+      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), sessionsRow(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null, tucked && d.moreOpen ? moreMenu() : null])}
     </Box>
   )
 }

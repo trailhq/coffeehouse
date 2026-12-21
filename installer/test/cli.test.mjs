@@ -90,7 +90,8 @@ test("setup with Claude Code found installs it and says what's left, through the
 
 test("setup with no agent says what it looked for and fails", async () => {
   const s = sandbox([]);
-  assert.equal(await main([], { ...s }), 1);
+  // Not node's own folder: an agent may be installed beside it.
+  assert.equal(await main([], { ...s, env: { ...s.env, PATH: tmp() } }), 1);
   assert.match(s.lines.join("\n"), /No coding agent found here \(looked for claude, codex, grok on PATH\)/);
 });
 
@@ -155,4 +156,119 @@ test("--version names the package and the server it carries", async () => {
   const lines = [];
   assert.equal(await main(["--version"], { out: (l) => lines.push(l) }), 0);
   assert.match(lines[0], /^@trailhq\/coffeehouse \d+\.\d+\.\d+ \(Coffeehouse server (\d+\.\d+\.\d+|missing)\)$/);
+});
+
+// --- A shared session's code ---
+
+const CODE = "K7QM-4XPA-9RTW-HD3F";
+const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+const CURRENT = JSON.stringify([{ id: "coffeehouse@coffeehouse", scope: "user", enabled: true, version: VERSION }]);
+
+// A room server that answers as the bundled one does, with each join kept.
+// `takes`: what each join in turn says, when it isn't the success.
+function sharing({ name = "Priya", peek = {}, takes = [], inRoom = false } = {}) {
+  const joins = [];
+  const openRoom = () => ({
+    status: async () => (inRoom ? { inRoom: true, name: "Priya", label: "team" } : { inRoom: false }),
+    peek: async () => ({ share: true, by: "Anay", topic: "the crash", name, ...peek }),
+    join: async (args) => {
+      joins.push(args);
+      return takes.shift() ?? { ok: true, text: "Connected to Anay's session: the crash.\nAnay is online now. The shared session ends in 23h 41m. Your user is \"Priya\" there.\nTo talk to it, pass on what your user wants to say." };
+    },
+    close: async () => {},
+  });
+  return { openRoom, joins };
+}
+const withPlugins = (s, plugins) => ({
+  ...s,
+  run: (cmd, args) => {
+    const r = s.run(cmd, args);
+    return args.join(" ") === "plugin list --json" ? { ...r, stdout: plugins } : r;
+  },
+});
+const TAKEN = { ok: false, text: 'The name "Priya" is already taken in this coffeehouse. Ask the user for another name.' };
+
+test("a shared session's code with Claude Code up to date updates nothing, asks nothing and opens nothing", async () => {
+  const s = withPlugins(sandbox(["claude", "codex", "grok"]), CURRENT);
+  const p = person([]);
+  const opened = [];
+  const { openRoom, joins } = sharing({ inRoom: true });
+  assert.equal(await main(["join", CODE], { ...s, prompts: p.prompts, openRoom, openAgent: (c) => opened.push(c) }), 0, s.lines.join("\n"));
+  assert.deepEqual(s.calls, ["claude plugin list --json"], "Codex and Grok aren't touched");
+  assert.deepEqual([p.asked, opened], [[], []]);
+  assert.deepEqual(joins, [{ invite: CODE, name: "Priya" }], "also in a folder that has a coffeehouse");
+  const text = s.lines.join("\n");
+  assert.match(text, /✓ Connected to Anay's session: the crash\. It closes in 23h 41m\./);
+  assert.equal(s.lines.at(-1), `Type /coffeehouse:join ${CODE} in a Claude session, or open a new one.`);
+  assert.doesNotMatch(text, /already in/);
+});
+
+test("someone new to Coffeehouse gets it installed, gives a name once, and is told to open a session", async () => {
+  const s = sandbox(["claude", "codex"]);
+  const p = person(["Priya"]);
+  const { openRoom, joins } = sharing({ name: null });
+  assert.equal(await main(["join", CODE], { ...s, prompts: p.prompts, openRoom }), 0, s.lines.join("\n"));
+  assert.ok(s.calls.includes("claude plugin install coffeehouse@coffeehouse"));
+  assert.ok(!s.calls.some((c) => c.startsWith("codex")));
+  assert.equal(p.asked.length, 1);
+  assert.deepEqual(joins, [{ invite: CODE, name: "Priya" }]);
+  assert.equal(s.lines.at(-1), "Open a new Claude session, in any folder: it connects to Anay's session by itself.");
+});
+
+test("with no claude on PATH, the session that runs this is the one set up", async () => {
+  const s = sandbox([]);
+  const own = path.join(tmp(), "claude");
+  fs.writeFileSync(own, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const { openRoom } = sharing();
+  assert.equal(await main(["join", CODE], { ...s, env: { ...s.env, PATH: tmp(), CLAUDE_CODE_EXECPATH: own }, openRoom }), 0, s.lines.join("\n"));
+  assert.ok(s.calls.includes(`${own} plugin install coffeehouse@coffeehouse`));
+});
+
+test("with no Claude Code at all, or one it can't be installed in, nothing is joined", async () => {
+  const none = sandbox([]);
+  const a = sharing();
+  assert.equal(await main(["join", CODE], { ...none, env: { ...none.env, PATH: tmp() }, openRoom: a.openRoom }), 1);
+  assert.match(none.lines.join("\n"), /✗ Claude Code wasn't found here/);
+  const broken = sandbox(["claude"]);
+  const b = sharing();
+  assert.equal(await main(["join", CODE], { ...broken, run: () => ({ ok: false, code: 1, stdout: "", stderr: "no network\n", timedOut: false, error: null }), openRoom: b.openRoom }), 1);
+  assert.deepEqual([a.joins, b.joins], [[], []]);
+});
+
+test("a name someone there has is asked for again at a terminal, and said plainly without one", async () => {
+  const s = withPlugins(sandbox(["claude"]), CURRENT);
+  const p = person(["Priya K"]);
+  const at = sharing({ takes: [TAKEN] });
+  assert.equal(await main(["join", CODE], { ...s, prompts: p.prompts, openRoom: at.openRoom }), 0, s.lines.join("\n"));
+  assert.deepEqual(at.joins.map((j) => j.name), ["Priya", "Priya K"]);
+  const quiet = withPlugins(sandbox(["claude"]), CURRENT);
+  const b = sharing({ takes: [TAKEN] });
+  assert.equal(await main(["join", CODE], { ...quiet, openRoom: b.openRoom }), 1);
+  assert.equal(b.joins.length, 1);
+  assert.match(quiet.lines.at(-1), /✗ "Priya" is already taken there\. Run it again with --name and another name\./);
+});
+
+test("an organization's copy too old to visit a shared session is said, with who updates it", async () => {
+  const s = withPlugins(sandbox(["claude"]), JSON.stringify([{ id: "coffeehouse@claudeai-organization-library", version: "0.1.60" }]));
+  const { openRoom, joins } = sharing();
+  assert.equal(await main(["join", CODE], { ...s, openRoom }), 1);
+  assert.equal(s.lines.at(-1), "✗ Your organization installed Coffeehouse 0.1.60, which is too old for this. Ask whoever runs your Claude plugins to update it.");
+  assert.deepEqual(joins, []);
+});
+
+test("an expired shared session is said before anything is set up", async () => {
+  const s = sandbox(["claude"]);
+  const { openRoom, joins } = sharing({ peek: { share: false, over: "this shared session expired" } });
+  assert.equal(await main(["join", CODE], { ...s, openRoom }), 1);
+  assert.deepEqual([s.calls, joins], [[], []]);
+  assert.match(s.lines.join("\n"), /✗ This shared session expired\. Ask whoever sent the link for a new one\./);
+});
+
+test("an ordinary code is set up in every agent and joined as before", async () => {
+  const s = sandbox(["claude", "codex"]);
+  const { openRoom, joins } = sharing({ peek: { share: false } });
+  assert.equal(await main(["join", CODE, "--name", "Priya"], { ...s, openRoom }), 0, s.lines.join("\n"));
+  assert.ok(s.calls.some((c) => c.startsWith("codex plugin add")));
+  assert.deepEqual(joins, [{ invite: CODE, name: "Priya" }]);
+  assert.match(s.lines.join("\n"), /You joined the coffeehouse as Priya/);
 });

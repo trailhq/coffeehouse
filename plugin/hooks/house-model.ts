@@ -8,7 +8,7 @@
 // principle 7).
 
 import type { Elements, UiPressArgument } from 'claude-code'
-import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
+import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou, SharedHere } from '../types'
 import { letters, preview, shortAgo } from './room-scene'
 import type { InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
@@ -38,6 +38,13 @@ export type Actions = {
   react: (m: { seq: number; from: string; room?: string }, what: 'done' | 'seen') => void
   // Done on a Waiting on item: hides it on this computer; nothing is sent.
   stopWaiting: (x: Move) => void
+  // Done on a For you item that opens your own message (`clear`): off the
+  // list, on this computer; nothing is sent. `after`: as for clearSent.
+  clearMove: (x: Move, after: string) => void
+  // Clear on a message Sent for you, or Clear all (`older`: every one up to
+  // it): off this list, on this computer; the message stays in the room.
+  // `after`: in a terminal, the control the ring goes to once it's gone.
+  clearSent: (seq: number, older: boolean, after: string) => void
   // ↗: work it in the chat; ✻ Draft: ask Claude there for a draft.
   chat: (m: HouseReply) => void
   draft: (m: HouseReply) => void
@@ -56,7 +63,9 @@ export type Actions = {
   openRoom: (name: string, joined: boolean) => void
   createRoom: (name: string) => void
   makeInvite: () => void
-  closeShare: () => void
+  // Close a session they shared: the one on screen, or the one named.
+  closeShare: (house?: string) => void
+  copyLink: (share: SharedHere, press: UiPressArgument) => void
   copyInvite: (press: UiPressArgument) => void
   // Generate an invite, and Generate another: shows the next invite and
   // copies it, in one press.
@@ -302,7 +311,10 @@ export type HomeModel = {
   joined: boolean
   yours: MoveItem[]
   waiting: MoveItem[]
-  sent: { seq: number; line: string; ago: string; open: Action }[]
+  sent: { seq: number; line: string; ago: string; open: Action; clear: Action }[]
+  // How many there are: "5", or "5 of 8" when the list holds only the newest.
+  sentCount: string
+  clearSent: Action | null
   closed: { toggle: Action | null; open: boolean; items: { key: string; line: string; why: string }[] }
 }
 
@@ -340,7 +352,9 @@ const FINISHED: Record<string, string> = { review: 'reviewed it', fix: 'fixed it
 const REVIEWED: Record<string, string> = { approved: 'approved', changes_requested: 'asked for changes', commented: 'commented' }
 
 // A move's own tools: Reply, On it, Done; on your own ask (Waiting on): add
-// to it, have your Claude draft a nudge, or stop waiting. `id`: the row's key.
+// to it, have your Claude draft a nudge, or stop waiting; on a review of your
+// pull request, which opens your own message: add to it, or clear it.
+// `id`: the row's key.
 function moveTools(c: Ctx, act: Actions, x: Move, id: string, waiting: boolean): Action[] {
   // An item from another room: Reply opens it there, where the message box
   // answers in that room; On it and Done react in that room.
@@ -362,11 +376,16 @@ function moveTools(c: Ctx, act: Actions, x: Move, id: string, waiting: boolean):
           action(`${id}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react(there, 'seen')),
           action(`${id}-t-done`, `Done: clear it from For you. Nothing is sent to ${m.from}`, 'Done', 'done', () => act.clearRoom(x)),
         ]
+      : x.clear
+      ? [
+          action(`${id}-t-re`, 'Add to your message', 'Reply', 'reply', () => reply(m)),
+          action(`${id}-t-done`, 'Done: take it off For you', 'Done', 'done', () => act.clearMove(x, 'tab-activity')),
+        ]
       : [
-        action(`${id}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
-        action(`${id}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react(there, 'seen')),
-        action(`${id}-t-done`, `Done: tell ${m.from} it's done`, 'Done', 'done', () => act.react(there, 'done')),
-      ]
+          action(`${id}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
+          action(`${id}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react(there, 'seen')),
+          action(`${id}-t-done`, `Done: tell ${m.from} it's done`, 'Done', 'done', () => act.react(there, 'done')),
+        ]
 }
 
 export function moveItem(c: Ctx, act: Actions, x: Move, waiting: boolean, first = false): MoveItem {
@@ -527,6 +546,13 @@ export function joinedOf(
 export function homeModel(c: Ctx, act: Actions): HomeModel {
   const { d, me, room } = c
   const mv = c.moves!
+  const sent = d.view.sentForYou ?? []
+  const sentAll = Math.max(d.view.sentForYouCount ?? 0, sent.length)
+  // Cleared, the ring goes to the next one's Clear, so a few go in a row.
+  const afterClear = (i: number) => {
+    const next = sent[i + 1] ?? sent[i - 1]
+    return next ? `mv-s-${next.seq}-clear` : 'tab-activity'
+  }
   return {
     reconnecting: !d.view.connected,
     alone: d.people.others.length === 0 && d.people.offline.length === 0,
@@ -536,12 +562,17 @@ export function homeModel(c: Ctx, act: Actions): HomeModel {
     waiting: mv.waiting.map(x => moveItem(c, act, x, true)),
     // In auto, what went out today without asking first: who it went to
     // and its first line. A press opens the whole message.
-    sent: (d.view.sentForYou ?? []).map(x => ({
+    // One line, however many the message has: a terminal draws each line
+    // break, and one long message would push the rest off the pane.
+    sent: sent.map((x, i) => ({
       seq: x.seq,
-      line: `${routeText(routeOf({ from: me ?? 'You', to: x.to }, me, room))}: ${preview(x.body)}`,
+      line: `${routeText(routeOf({ from: me ?? 'You', to: x.to }, me, room))}: ${preview(x.body).replace(/\s+/g, ' ').trim()}`,
       ago: x.ago,
       open: action(`mv-s-${x.seq}`, `Open the message sent to ${x.to.join(', ') || 'the room'}`, 'Open', undefined, () => act.go({ kind: 'message', seq: x.seq })),
+      clear: action(`mv-s-${x.seq}-clear`, `Clear: take the message sent to ${x.to.join(', ') || 'the room'} off this list`, 'Clear', undefined, () => act.clearSent(x.seq, false, afterClear(i))),
     })),
+    sentCount: sentAll > sent.length ? `${sent.length} of ${sentAll}` : String(sent.length),
+    clearSent: sent.length ? action('mv-sent-clear', 'Clear all: take every message off this list', 'Clear all', undefined, () => act.clearSent(Math.max(...sent.map(x => x.seq)), true, 'tab-activity')) : null,
     closed: {
       toggle: mv.closed.length ? action('mv-closed', d.closedOpen ? 'Hide what closed' : 'Show what closed on GitHub', `✓ ${mv.closed.length} closed on GitHub ${d.closedOpen ? '▴' : '▾'}`, undefined, act.toggleClosed) : null,
       open: d.closedOpen,
@@ -550,10 +581,58 @@ export function homeModel(c: Ctx, act: Actions): HomeModel {
   }
 }
 
+// ------------------------------------------------------------ rooms
+
+// The Rooms tab: every room, the ones you're in first. A press opens the
+// room (Back comes here); one you're not in is looked into before joining.
+export type RoomItem = {
+  k: string
+  name: string
+  here: boolean
+  // You're in it (the one on screen included).
+  joined: boolean
+  // At the right of its name: what is for you, how many are new, or Join.
+  news: { text: string; forYou: boolean } | null
+  // Its newest message, as a glimpse: who said it, with their face, and when.
+  // `lit`: there is something new in it.
+  said: { face: Faceable; text: string; ago: string; lit: boolean } | null
+  // With no glimpse to show, what to say in its place.
+  sub: string
+  open: Action
+}
+export type RoomsModel = { rooms: RoomItem[]; newRoom: Action | null }
+
+export function roomsModel(c: Ctx, act: Actions): RoomsModel {
+  const { d, me, screen } = c
+  const { view, people } = d
+  const order = (r: { joined: boolean; here: boolean }) => (r.here || r.joined ? 0 : 1)
+  const list = view.list.map((r, i) => ({ r, i })).sort((a, b) => order(a.r) - order(b.r) || a.i - b.i).map(x => x.r)
+  return {
+    rooms: list.map(r => {
+      const k = `room-${keyOf(r.name)}`
+      const joined = r.joined || r.here
+      const fresh = r.needsYou + r.unread
+      const n = view.joinable.find(j => j.name === r.name)?.people ?? r.people ?? 0
+      return {
+        k,
+        name: r.name,
+        here: r.here,
+        joined,
+        news: !joined ? { text: 'Join ›', forYou: false } : r.needsYou ? { text: `${r.needsYou} for you`, forYou: true } : fresh ? { text: `${fresh} new`, forYou: false } : null,
+        said: r.last ? { face: seatOf(people, r.last.from) ?? { name: r.last.from }, text: `${r.last.from === me ? 'You' : r.last.from}: “${r.last.quote}”`, ago: shortAgo(r.last.ago), lit: fresh > 0 } : null,
+        sub: joined ? 'Nothing said yet' : `${n} ${n === 1 ? 'person' : 'people'} · not joined`,
+        open: action(k, r.here ? `Open #${r.name}, the room you're in` : r.joined ? `Open #${r.name}` : `Look in #${r.name}`, 'Open', undefined, () => (r.here ? act.tab('room') : r.joined ? act.openRoom(r.name, true) : act.go({ kind: 'peek', name: r.name }))),
+      }
+    }),
+    // Not while another coffeehouse is on screen: it acts on this folder's.
+    newRoom: view.lookingAt ? null : action('new-room', '+ New room', '+ New room', undefined, () => (screen.kind === 'newroom' ? act.back() : act.go({ kind: 'newroom' }))),
+  }
+}
+
 // ------------------------------------------------------------ inside a message
 
 // ‹ Back, on every screen but the tabs: to the room, or the screen under it.
-export const backTo = (c: Ctx, s: Screen) => (s.kind === 'room' ? `#${c.room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : 'Back')
+export const backTo = (c: Ctx, s: Screen) => (s.kind === 'room' ? `#${c.room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : s.kind === 'sessions' ? 'Shared sessions' : 'Back')
 export const backAction = (c: Ctx, act: Actions): Action => action('back', `Back to ${backTo(c, c.under)}`, '‹ Back', undefined, act.back)
 
 // One message of an opened thread, the first or a reply.
@@ -595,10 +674,14 @@ export type OpenedModel = {
 // offered (the first message, with no draft held).
 function openedTools(c: Ctx, act: Actions, key: string, x: Msg, draft: boolean): Action[] | null {
   // Yours: only while you wait on someone for it, the same two as Waiting
-  // on: Nudge, or Done to stop waiting.
+  // on: Nudge, or Done to stop waiting. Or while a review of your pull
+  // request has it in For you: Done to clear that.
   if (x.from === c.me) {
     const w = c.moves?.waiting.find(v => (!v.room || v.room === c.room) && (v.seq === x.seq || v.key.startsWith(`seq:${x.seq}|`)))
-    if (!w) return null
+    if (!w) {
+      const y = clearable(c, x.seq)
+      return y ? [action(`${key}-clear`, 'Done: take it off For you', 'Done', 'done', () => act.clearMove(y, 'back'))] : null
+    }
     return [
       action(`${key}-nudge`, `Nudge ${w.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'ask' ? 'question' : 'message'} #${x.seq}${w.room ? ` in #${w.room}` : ''}, for ${w.who}`)),
       action(`${key}-stop`, `Done: you're not waiting on ${w.who} any more`, 'Done', 'done', () => act.stopWaiting(w)),
@@ -637,6 +720,9 @@ function openedActs(c: Ctx, act: Actions, m: Msg): { pr: string | null; main: Ac
 
 const waitingOn = (c: Ctx, seq: number) => Boolean(c.moves?.waiting.some(v => (!v.room || v.room === c.room) && (v.seq === seq || v.key.startsWith(`seq:${seq}|`))))
 
+// The For you item that opens this message of your own, in the room on screen.
+const clearable = (c: Ctx, seq: number): Move | undefined => c.moves?.yours.find(v => v.clear && v.seq === seq && (!v.room || v.room === c.room))
+
 // Opening any message opens its whole thread, as in Slack: the first
 // message on top, every reply under it in order.
 export function openedModel(c: Ctx, act: Actions, opened: number): OpenedModel {
@@ -660,7 +746,7 @@ export function openedModel(c: Ctx, act: Actions, opened: number): OpenedModel {
       body: m.body,
       reacted: reactionLine(m, me),
       tools: openedTools(c, act, 'msg-bar', m, !held),
-      hoverable: m.from !== me || waitingOn(c, m.seq),
+      hoverable: m.from !== me || waitingOn(c, m.seq) || Boolean(clearable(c, m.seq)),
       waiting: !held && m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done'),
       held: held ? heldDraft(act, 'msg', { seq: m.seq, from: m.from, kind: m.kind }, held, { after: 'back', foot: true }) : null,
       acts: openedActs(c, act, m),
@@ -676,7 +762,7 @@ export function openedModel(c: Ctx, act: Actions, opened: number): OpenedModel {
         body: r.body,
         reacted: reactionLine(r, me),
         tools: openedTools(c, act, `re-${r.seq}-bar`, find(r.seq) ?? r, false),
-        hoverable: r.from !== me || waitingOn(c, r.seq),
+        hoverable: r.from !== me || waitingOn(c, r.seq) || Boolean(clearable(c, r.seq)),
       }
     }),
   }

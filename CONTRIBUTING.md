@@ -40,6 +40,20 @@ cd plugin/server && node test/e2e.mjs http://localhost:8787
 
 Coffeehouse's panes draw on both, and every action the app has must work in the terminal by keyboard too (principle 7 in AGENTS.md). `plugin/tests/surface-parity.test.tsx` walks each pane's screens on `terminal` and on `desktop` with the same room and fails when the app shows an action the terminal doesn't. A test that mounts a pane only on `desktop` fails too, in `plugin/server/test/surface-coverage.test.mjs`, unless it is listed; and `plugin/scripts/check-surfaces.mjs` counts pictures, hover-only bars, `claude://` links and surface checks in `plugin/hooks` against `plugin/scripts/surface-baseline.json`. The exceptions are in `plugin/tests/surface-allowlist.ts`, each with its reason. Add an `appOnly` entry only for presentation (a picture, a hover look) or a link only the app can open, and say why in the pull request. A `gap` is a terminal way that is missing today: the lists of gaps and desktop-only tests only ever shrink, and an entry that no longer matches anything fails until it is removed.
 
+Which file draws what, in `plugin/hooks/`:
+
+| File | What it holds |
+| --- | --- |
+| `house-app.tsx` | How the app (the desktop app, VS Code) draws Activity, Rooms, a room and an opened message: cards, pictures, hover bars |
+| `house-terminal.tsx` | How a terminal draws the same four screens: rows of words |
+| `house-model.ts` | What is on those screens and which actions they have, once for both |
+| `house-kit.tsx` | The pieces both are made of, and the sections that are the same on both, such as Sent for you |
+| `house-screens.tsx` | The frame around them, and the screens not split in two yet (Who's here, a person, Settings, the guide and others). There `graphic` is the app's look, and the other side the terminal's |
+| `surface.ts` | The only place that turns a surface's name into what it can do |
+| `house.tsx` | Reading the room and acting; no drawing |
+
+To change how a screen looks, change both renderers, or say in the pull request why only one. To add an action, add it to the model: `plugin/tests/house-model.test.tsx` then fails until both renderers draw it.
+
 To try a change in a real session, load the plugin from your checkout:
 
 ```bash
