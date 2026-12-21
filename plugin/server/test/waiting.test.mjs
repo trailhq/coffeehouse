@@ -63,6 +63,33 @@ test("each session that waits is kept once, the longest waiting first, with its 
   assert.equal(fs.statSync(path.join(home, "waiting-sessions.json")).mode & 0o077, 0);
 });
 
+test("a tool that ran beside the prompt leaves the session waiting; the tool it asked for, or any tool where the message names none, takes it off", () => {
+  const home = tmp("coffeehouse-waiting-");
+  noteWaiting(home, { session: "s-1", kind: "permission", message: "Claude needs your permission to use Bash" }, 1000);
+  noteWaiting(home, { session: "s-2", kind: "permission", message: "Claude needs your permission to use mcp__github__create_issue" }, 2000);
+  noteWaiting(home, { session: "s-3", kind: "permission", message: "Claude needs your permission to use create_issue (github)" }, 3000);
+  noteWaiting(home, { session: "s-4", kind: "question", message: "Which one to use here?" }, 4000);
+  noteWaiting(home, { session: "s-5", kind: "permission", message: "" }, 5000);
+  const waits = () => waitingSessions(home, 6000).map((w) => w.session);
+  // Another tool, and one whose name only starts the same.
+  assert.equal(clearWaiting(home, "s-1", { tool: "Read" }), false);
+  assert.equal(clearWaiting(home, "s-1", { tool: "BashOutput" }), false);
+  assert.equal(clearWaiting(home, "s-2", { tool: "mcp__github__list_issues" }), false);
+  assert.equal(clearWaiting(home, "s-3", { tool: "Bash" }), false);
+  assert.deepEqual(waits(), ["s-1", "s-2", "s-3", "s-4", "s-5"]);
+  // The tool it asked for, an MCP tool by its whole name or its last part.
+  assert.equal(clearWaiting(home, "s-1", { tool: "Bash" }), true);
+  assert.equal(clearWaiting(home, "s-2", { tool: "mcp__github__create_issue" }), true);
+  assert.equal(clearWaiting(home, "s-3", { tool: "mcp__github__create_issue" }), true);
+  // A question, and a message that names no tool: any tool.
+  assert.equal(clearWaiting(home, "s-4", { tool: "Read" }), true);
+  assert.equal(clearWaiting(home, "s-5", { tool: "Read" }), true);
+  assert.deepEqual(waits(), []);
+  // A prompt, the end of a turn or a new start names no tool, and always does.
+  noteWaiting(home, { session: "s-1", kind: "permission", message: "Claude needs your permission to use Bash" }, 1000);
+  assert.equal(clearWaiting(home, "s-1"), true);
+});
+
 test("what can't be told plainly isn't kept: a bad session id, an unknown kind, a link that isn't the app's", () => {
   const home = tmp("coffeehouse-waiting-");
   assert.equal(noteWaiting(home, { session: "../x", kind: "permission", message: "m" }), false);
@@ -80,7 +107,7 @@ test("a session closed while it waited goes: its process is gone, or it has wait
   assert.deepEqual(waitingSessions(home, WAITING_MS + 20, (pid) => pid !== 99999).map((w) => w.session), ["here"]);
 });
 
-test("Claude Code's notification notes the session in or out of a coffeehouse, status lists it for the pane, and its next tool call takes it off", () => {
+test("Claude Code's notification notes the session in or out of a coffeehouse, status lists it for the pane, and the tool it asked for takes it off when it runs", () => {
   const home = tmp("coffeehouse-waiting-home-");
   const top = tmp("coffeehouse-waiting-");
   const here = joined(home, path.join(top, "todos"));
@@ -95,6 +122,10 @@ test("Claude Code's notification notes the session in or out of a coffeehouse, s
   assert.equal(status.agentsWaiting.length, 1);
   assert.deepEqual({ ...status.agentsWaiting[0], ago: undefined, at: undefined, minutes: undefined }, { session: "sess-a", kind: "permission", message: "Claude needs your permission to use Bash", folder: "scratch", path: status.agentsWaiting[0].path, chat: "local_def-456", ago: undefined, at: undefined, minutes: undefined });
   assert.equal(typeof status.agentsWaiting[0].ago, "string");
+  // Another tool ends while the prompt is still up (a parallel call, a
+  // subagent's): it still waits.
+  hook(home, elsewhere, ["tool", "--features=commands,wake"], { session_id: "sess-a", tool_name: "Read" });
+  assert.equal(hook(home, here.projectDir, ["status", "--pane"]).agentsWaiting.length, 1);
   // The permission is answered and the tool runs: off the list.
   hook(home, elsewhere, ["tool", "--features=commands,wake"], { session_id: "sess-a", tool_name: "Bash" });
   assert.equal(hook(home, here.projectDir, ["status", "--pane"]).agentsWaiting, undefined);

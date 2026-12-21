@@ -1968,6 +1968,34 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
+  // Two presses in the same moment. A second press that lands after the
+  // first is waiting to go but before the pane has redrawn can't be made
+  // here: a press in a test goes to what is drawn after the one before it.
+  test(`a second press on the same answer is the first one again: it goes once, and Undo still holds it (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    const { calls, toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const sent = () => calls.filter(c => c.tool === 'send')
+    const twice = async () => {
+      const first = (await ui.findAll({ type: 'Button' })).find(x => /^dec-o1(~\d+)?$/.test(String(x.key)))!
+      await Promise.all([ui.press({ key: String(first.key) }), ui.press({ key: String(first.key) })])
+    }
+    await pressKeyed(ui, 'tab-decisions')
+    await twice()
+    // Nothing has gone: it waits with Undo, as after one press.
+    expect(sent()).toEqual([])
+    expect(await texts(ui)).toContain(`Sending to Prats: “${HELD}”`)
+    await pressKeyed(ui, 'dec-undo')
+    expect(toasts).toContain('Undone: nothing was sent.')
+    await clock.advance(6000)
+    expect(sent()).toEqual([])
+    // Pressed twice again and left: one answer goes, not two.
+    await twice()
+    await clock.advance(6000)
+    expect(sent().map(c => c.args)).toEqual([{ kind: 'answer', reply_to: 150, body: HELD, room: 'general' }])
+    await ui.unmount()
+  })
+
   test(`Rules turn answering everyone and each teammate on and off, and Always allow from a decision adds one (${surface})`, async ($, on) => {
     const ran: string[][] = []
     const { toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { steps: ruleSteps(ran) })

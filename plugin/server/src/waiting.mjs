@@ -8,8 +8,9 @@
 // your permission to use Bash"), the session's folder and, in the desktop
 // app, the id that opens its chat: never anything from a teammate. Nothing is
 // answered from here. Claude Code asks in that session alone, so the pane
-// says where to answer it and opens the chat where it can; the session's next
-// tool call, prompt or end of turn takes it off the list.
+// says where to answer it and opens the chat where it can; the tool it asked
+// for running, the session's next prompt or its end of turn takes it off the
+// list.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -86,18 +87,44 @@ export function noteWaiting(home, { session, kind, message, folder, chat, pid },
   return true;
 }
 
+// Whether the tool that just ran can be the one a session waits on. Claude
+// Code's permission message names its tool ("... permission to use Bash"),
+// and a call that ran beside the prompt (a parallel call, a subagent's) is
+// usually another tool: that one leaves the session waiting. A question, or
+// a message that names no tool (an older Claude Code), can't say, so any tool
+// counts, as before. An MCP tool may be named in full or by its last part.
+function awaited(entry, tool) {
+  const said = String(entry?.message ?? "");
+  const name = String(tool ?? "");
+  if (!name || entry?.kind !== "permission" || !/\bto use\s+\S/i.test(said)) return true;
+  const named = (n) => n !== "" && new RegExp(`(^|[^A-Za-z0-9_])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9_])`, "i").test(said);
+  return named(name) || (name.startsWith("mcp__") && named(name.split("__").pop()));
+}
+
 // The session moved on (a tool ran, a prompt, its turn ended, it started
 // again): off the list. Read first, so a session that waits on nothing takes
-// no lock.
-export function clearWaiting(home, session) {
-  if (!SESSION.test(String(session ?? "")) || !Object.hasOwn(readAll(home), session)) return false;
+// no lock. `tool`: the tool that just ran, when that is what happened; one
+// the session's permission message doesn't name ran beside the prompt, and
+// the session still waits (see awaited).
+//
+// What this can't tell: a second call of the same tool, running beside the
+// prompt, still takes the session off the list when it ends. And a session
+// stays listed after its prompt is gone, until its turn ends or the person
+// types, when no tool of that name runs next: the person said no, or the
+// message names the tool some other way than the call does.
+export function clearWaiting(home, session, { tool } = {}) {
+  if (!SESSION.test(String(session ?? ""))) return false;
+  const moved = (all) => Object.hasOwn(all, session) && (tool === undefined || awaited(all[session], tool));
+  if (!moved(readAll(home))) return false;
+  let cleared = false;
   withHomeLock(home, LOCK, () => {
     const all = readAll(home);
-    if (!Object.hasOwn(all, session)) return;
+    if (!moved(all)) return;
     delete all[session];
     writeAll(home, all);
+    cleared = true;
   });
-  return true;
+  return cleared;
 }
 
 // Every session waiting now, the longest first: its id, what it asks, its

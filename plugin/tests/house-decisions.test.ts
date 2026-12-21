@@ -160,6 +160,26 @@ test('your own session says where it is and that it is answered there, offers it
   expect(hidden.agents.map(r => r.title)).toEqual(['Claude is waiting for your input'])
 })
 
+test('a review of your own pull request: Done takes it off For you and sends nothing, with no On it and no box for words to a teammate', () => {
+  const own = { key: 'github.com/acme/app#37|Prats', seq: 190, who: 'prats-gh', from: 'Shrish', kind: 'changes', line: 'Asked for changes on your PR 37', ago: '1d', pr: PR37, body: 'Could you review PR 37?', clear: 'pr37|prats-gh@1' }
+  const status = { ...STATUS, moves: { yours: [own], waiting: [], closed: [], github: 'on' }, agentsWaiting: [] } as unknown as Status
+  const { did, act } = recorder()
+  const f = decisionsModel(contextOf(data(status)), act).focused!
+  const labels = f.options.map(o => o.act.name)
+  expect(labels).toContain('Done')
+  expect(labels).not.toContain('On it')
+  expect(f.own).toBe(null)
+  expect(f.goesTo).toBe(null)
+  f.options.find(o => o.act.name === 'Done')!.act.run()
+  // Cleared on this computer, as Activity's Done does: no reaction goes to the room.
+  expect(did).toEqual([['clearMove', own, 'tab-decisions']])
+  // A teammate's review keeps On it, Done and the box.
+  const theirs = decisionsModel(contextOf(data()), act).focused!
+  expect(theirs.options.map(o => o.act.name)).toContain('On it')
+  expect(theirs.own).not.toBe(null)
+  expect(theirs.goesTo).toBe(`Your answer goes straight back to ${theirs.who}.`)
+})
+
 test('what was answered or is waiting to go is out of the queue; with nothing left it says so', () => {
   const act = recorder().act
   const m = decisionsModel(contextOf(data(STATUS, { decHidden: ['dc-seq_150_Prats#150'] })), act)

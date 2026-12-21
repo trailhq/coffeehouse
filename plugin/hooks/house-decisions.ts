@@ -162,8 +162,17 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
   } else if (question) {
     choices.push({ id: 'draft', label: 'Draft a reply with your Claude', reason: 'Starts in your prompt: your Claude drafts it, and nothing goes until you say so.', run: () => act.draft({ seq: x.seq, from, kind: 'ask' }) })
   }
-  choices.push({ id: 'seen', label: 'On it', reason: choices.length ? null : `Tells ${from} you're on it.`, run: () => act.decAnswer(hiddenAsked(x), x, 'seen', `On it, for ${from}`) })
-  choices.push({ id: 'done', label: 'Done', reason: null, run: () => act.decAnswer(hiddenAsked(x), x, 'done', `Done, for ${from}`) })
+  // A review of your own pull request opens your own message (`clear`), so
+  // there is nobody to tell: Done takes it off For you on this computer, as
+  // it does in Activity (house-model.ts's moveTools), and nothing is sent.
+  // Adding to your message is a press away, in the thread.
+  const yourOwn = Boolean(x.clear)
+  if (yourOwn) {
+    choices.push({ id: 'done', label: 'Done', reason: choices.length ? null : 'Takes it off For you. Nothing is sent.', run: () => act.clearMove(x, 'tab-decisions') })
+  } else {
+    choices.push({ id: 'seen', label: 'On it', reason: choices.length ? null : `Tells ${from} you're on it.`, run: () => act.decAnswer(hiddenAsked(x), x, 'seen', `On it, for ${from}`) })
+    choices.push({ id: 'done', label: 'Done', reason: null, run: () => act.decAnswer(hiddenAsked(x), x, 'done', `Done, for ${from}`) })
+  }
   const options = choices.slice(0, MAX_OPTIONS).map((ch, i) => ({ n: i + 1, recommended: i === 0, reason: i === 0 ? ch.reason : null, act: action(`dec-o${i + 1}`, `${i + 1}: ${ch.label}`, ch.label, undefined, ch.run) }))
   const pr = x.pr ? `${x.pr.repo} PR ${x.pr.number}${x.pr.title ? ` · ${x.pr.title}` : ''} · ${x.pr.state}` : null
   const title = question ? firstLine(x.body ?? x.line) : x.line
@@ -193,8 +202,8 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
     context,
     draft: question ? draft : null,
     options,
-    own: { placeholder: question ? `Or answer ${from} in your own words` : `Or reply to ${from} in your own words`, send: (typed?: string) => act.decSendTyped(hiddenAsked(x), x, typed) },
-    goesTo: `Your answer goes straight back to ${from}.`,
+    own: yourOwn ? null : { placeholder: question ? `Or answer ${from} in your own words` : `Or reply to ${from} in your own words`, send: (typed?: string) => act.decSendTyped(hiddenAsked(x), x, typed) },
+    goesTo: yourOwn ? null : `Your answer goes straight back to ${from}.`,
     stub: null,
     links: [action('dec-open', `Open the thread with ${from}`, 'Open the thread', undefined, () => act.openMove(x)), always].filter((a): a is Action => a !== null),
     chat: null,

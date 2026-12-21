@@ -835,6 +835,8 @@ const UNDO_MS = 5000
 type Answering = { token: number; key: string; typed: string | null; run: () => Promise<void> }
 let answering: Answering | null = null
 let answerToken = 0
+// The item a press is being taken for, until it is the one waiting to go.
+let answerStarting: string | null = null
 // What Decisions shows while it is the screen on top, for its keys: every
 // decision's key in the queue's order, the one at the top, the first control
 // of each, and the answers of the one at the top. Read by the ui.key hook,
@@ -885,7 +887,21 @@ async function logAnswer($: EngineInterface, text: string): Promise<void> {
 }
 
 async function decAnswer($: EngineInterface, key: string, x: Move, how: 'draft' | 'words' | 'seen' | 'done', text: string): Promise<void> {
-  await flushAnswer($)
+  // A second press on the same item (the key twice, a double click) is the
+  // first one again: without this it would send the first at once, with no
+  // Undo, and queue a copy. Checked before anything is awaited, so two
+  // presses in the same moment can't both pass.
+  if (answering?.key === key || answerStarting === key) return
+  answerStarting = key
+  try {
+    await flushAnswer($)
+    await holdAnswer($, key, x, how, text)
+  } finally {
+    if (answerStarting === key) answerStarting = null
+  }
+}
+
+async function holdAnswer($: EngineInterface, key: string, x: Move, how: 'draft' | 'words' | 'seen' | 'done', text: string): Promise<void> {
   const from = x.from ?? x.who
   const v = await read($, view)
   // Where it was asked, and the coffeehouse on screen, as they are now: the
