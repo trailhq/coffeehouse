@@ -31,7 +31,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { Store } from "../src/store.mjs";
+import { houseKey, Store } from "../src/store.mjs";
 import { inviteIn } from "./invite-of.mjs";
 
 const relaySite = process.argv[2] || "http://localhost:8791";
@@ -134,7 +134,9 @@ const assignName = path.basename(dirAssign);
 const status = hook(mine, "status", dirSite);
 assert.equal(status.inRoom, true);
 assert.equal(status.latestForMe, null, "nothing in site's own room to wake for");
-assert.deepEqual(status.otherHouses, [{ house: assignName, forMe: 1, ask: { from: "Rushabh", room: "main", quote: "Is the export job done?" } }]);
+const assignKey = houseKey(assignStore.room());
+const askedAt = assignStore.messages().find((m) => m.seq === askSeq).ts;
+assert.deepEqual(status.otherHouses, [{ house: assignName, key: assignKey, forMe: 1, fresh: 1, newestAt: askedAt, ask: { from: "Rushabh", room: "main", quote: "Is the export job done?" } }]);
 assert.ok(!(status.elsewhere ?? []).some((e) => e.name === assignName), "kept apart from this coffeehouse's own rooms");
 const prompt = hook(mine, "prompt", dirSite);
 assert.match(prompt.hookSpecificOutput.additionalContext, /"Rushabh" asked your user in the coffeehouse "assign"/);
@@ -149,7 +151,7 @@ assert.match(read, /Coffeehouse "assign"\. /);
 assert.match(read, /Is the export job done\?/);
 // Read there, it is no longer quoted, and For you keeps counting it until
 // it is answered.
-assert.deepEqual(hook(mine, "status", dirSite).otherHouses, [{ house: assignName, forMe: 1, ask: null }], "read there: counted, not quoted");
+assert.deepEqual(hook(mine, "status", dirSite).otherHouses, [{ house: assignName, key: assignKey, forMe: 1, fresh: 0, newestAt: 0, ask: null }], "read there: counted, not quoted");
 const answered = await site.ok("send", { kind: "answer", reply_to: askSeq, body: "Yes, it shipped this morning.", house: "assign" });
 assert.match(answered, /^Sent as #\d+ in the coffeehouse "assign" to Rushabh\./);
 await until("Rushabh to get the answer", async () => /shipped this morning/.test((await rushabh.ok("inbox")) ?? ""));

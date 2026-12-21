@@ -59501,6 +59501,16 @@ function houseKey(room) {
     return null;
   }
 }
+function strayWorktree(home2, folder, key) {
+  const clone2 = cloneFolderOf(folder);
+  if (!clone2) return false;
+  try {
+    const its = houseKey(new Store(home2, clone2).room());
+    return its !== null && its !== key;
+  } catch {
+    return false;
+  }
+}
 function yourHouses(home2) {
   const projects = path3.join(home2, "projects");
   let dirs;
@@ -59530,11 +59540,11 @@ function yourHouses(home2) {
     } catch {
     }
     const h = byKey.get(key) ?? { key, folders: [] };
-    h.folders.push({ folder, label, kept, typed });
+    h.folders.push({ folder, label, kept, typed, stray: strayWorktree(home2, folder, key) });
     byKey.set(key, h);
   }
   const houses = [...byKey.values()].map((h) => {
-    h.folders.sort((a, b) => a.folder.length - b.folder.length);
+    h.folders.sort((a, b) => a.stray - b.stray || a.folder.length - b.folder.length);
     const first = (field) => h.folders.find((f) => f[field])?.[field] ?? "";
     const folder = h.folders[0].folder;
     return { key: h.key, folder, entries: h.folders, bare: (first("label") || first("kept") || path3.basename(folder)).slice(0, 60) };
@@ -59679,7 +59689,9 @@ var Store = class _Store {
     return this.rooms().list.find((r) => r.id === this.rid)?.name ?? "a room";
   }
   // The rooms I follow other than this one, each with what is new for me
-  // there: [{ id, name, unread, forMe, ask }]. ask: the oldest question
+  // there: [{ id, name, unread, forMe, newest, newestForMe, ask }]. newest:
+  // the newest message there; newestForMe: the newest unread one for me, 0
+  // when there is none, both by number. ask: the oldest question
   // put to me there that nobody has answered, or null. id is null for main.
   elsewhere() {
     return this.followed({ except: this.rid ?? MAIN_ROOM });
@@ -59693,11 +59705,13 @@ var Store = class _Store {
     const followed = house.rooms().list.filter((r) => r.joined);
     const views = [{ id: null, name: MAIN_ROOM, store: house }, ...followed.map((r) => ({ id: r.id, name: r.name, store: house.inner(r.id) }))];
     return views.filter((v) => (v.id ?? MAIN_ROOM) !== except).map((v) => {
+      const newest = v.store.state().lastSeq;
       const unread = v.store.unread();
       const ctx = v.store.forMeContext();
       const open2 = new Set(v.store.pending().toAnswer);
       const ask2 = unread.find((m) => open2.has(m.seq)) ?? null;
-      return { id: v.id, name: v.name, unread: unread.length, forMe: unread.filter((m) => v.store.forMe(m, ctx)).length, ask: ask2 && { seq: ask2.seq, from: ask2.from, body: ask2.body } };
+      const mine = unread.filter((m) => v.store.forMe(m, ctx));
+      return { id: v.id, name: v.name, unread: unread.length, forMe: mine.length, newest, newestForMe: mine.at(-1)?.seq ?? 0, ask: ask2 && { seq: ask2.seq, from: ask2.from, body: ask2.body } };
     });
   }
   // What is new for me across the rooms I follow in this coffeehouse:
@@ -59778,18 +59792,31 @@ var Store = class _Store {
     }
     return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
   }
+  // Every session's server in this folder writes this one file, so a change is
+  // made under its lock, from what the file holds at that moment: without it,
+  // one that noted who is online put back the read mark another had just moved.
+  // As with updateHookState, pass a function of the current state that returns
+  // the change (or nothing) when the change depends on it.
   updateState(patch) {
-    if (this.rid) {
+    this.ensureDir();
+    let rest = {};
+    const next = this.withLock("state.lock", () => {
+      const current = this.state();
+      const change = typeof patch === "function" ? patch(current) : patch;
+      if (!change) return current;
+      if (!this.rid) {
+        const all = { ...current, ...change, updatedAt: Date.now() };
+        this.writeJson("state.json", all);
+        return all;
+      }
       const own2 = {};
-      const rest = {};
-      for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own2 : rest)[k] = v;
+      for (const [k, v] of Object.entries(change)) (ROOM_STATE.includes(k) ? own2 : rest)[k] = v;
       if (Object.keys(own2).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own2, updatedAt: Date.now() });
-      if (Object.keys(rest).length) this.house().updateState(rest);
-      return this.state();
-    }
-    const next = { ...this.state(), ...patch, updatedAt: Date.now() };
-    this.writeJson("state.json", next);
-    return next;
+      return null;
+    });
+    if (!this.rid) return next;
+    if (Object.keys(rest).length) this.house().updateState(rest);
+    return this.state();
   }
   // When a session in this project last had a turn with someone at the
   // keyboard, written by the hooks and reported to the relay by whichever
@@ -59914,7 +59941,7 @@ var Store = class _Store {
       if (isReaction ? this.readLines("reactions.jsonl").some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
       if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
       fs3.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
-      if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
+      if (message.seq > lastSeq) this.updateState((s) => message.seq > s.lastSeq ? { lastSeq: message.seq } : null);
       return true;
     });
   }
@@ -60051,9 +60078,10 @@ var Store = class _Store {
   // joined with a damaged invite (right room token, wrong key). Kept so the
   // room can say so instead of dropping them silently; newest 50, by seq.
   noteUnreadable({ seq, from, ts }) {
-    const list = this.state().unreadable ?? [];
-    if (list.some((u) => u.seq === seq)) return;
-    this.updateState({ unreadable: [...list, { seq, from, ts }].sort((a, b) => a.seq - b.seq).slice(-50) });
+    this.updateState((s) => {
+      const list = s.unreadable ?? [];
+      return list.some((u) => u.seq === seq) ? null : { unreadable: [...list, { seq, from, ts }].sort((a, b) => a.seq - b.seq).slice(-50) };
+    });
   }
   unreadable() {
     return this.state().unreadable ?? [];
@@ -60085,7 +60113,7 @@ var Store = class _Store {
     return out;
   }
   markRead(seq) {
-    if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
+    if (seq > this.state().readSeq) this.updateState((s) => seq > s.readSeq ? { readSeq: seq } : null);
   }
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
   // room's own store: forgets only that room's local copy.
@@ -62847,10 +62875,14 @@ var RelayConnection = class {
     }
     if (frame.type === "read") {
       if (!isPlainName(frame.name) || !Number.isInteger(frame.seq) || frame.seq < 0) return;
-      const reads = { ...store2.state().reads };
-      if ((reads[frame.name] ?? 0) >= frame.seq) return;
-      reads[frame.name] = frame.seq;
-      store2.updateState({ reads });
+      const mine = frame.name === this.room.name;
+      store2.updateState((s) => {
+        const change = {};
+        if (mine && frame.seq > s.readSeq) change.readSeq = frame.seq;
+        if (mine && frame.seq > (s.receiptSeq ?? 0)) change.receiptSeq = frame.seq;
+        if (frame.seq > (s.reads[frame.name] ?? 0)) change.reads = { ...s.reads, [frame.name]: frame.seq };
+        return Object.keys(change).length ? change : null;
+      });
       return;
     }
     if (frame.type !== "msg") return;
@@ -63096,7 +63128,7 @@ var RelayConnection = class {
   sendRead(seq, room = null) {
     const store2 = room ? this.store.inner(room) : this.store;
     if (seq <= (store2.state().receiptSeq ?? 0)) return;
-    store2.updateState({ receiptSeq: seq });
+    store2.updateState((s) => seq > (s.receiptSeq ?? 0) ? { receiptSeq: seq } : null);
     if (room && !this.roomsSupported) return;
     if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ type: "read", seq, ...room && { room } }));
   }

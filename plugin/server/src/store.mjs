@@ -1164,9 +1164,56 @@ export function houseKey(room) {
   }
 }
 
+// The other folders of this computer in the coffeehouse `store` is in, as the
+// same member, each as its store: what the person looked at or cleared in
+// one of them is so in all (hooks/check-inbox/marks.mjs).
+export function otherCopies(store) {
+  const house = store.house();
+  const room = house.room();
+  const key = houseKey(room);
+  if (!key) return [];
+  const projects = path.join(house.home, "projects");
+  const found = [];
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(projects);
+  } catch {
+    return [];
+  }
+  for (const d of dirs) {
+    const dir = path.join(projects, d);
+    if (dir === house.dir) continue;
+    try {
+      const other = JSON.parse(fs.readFileSync(path.join(dir, "room.json"), "utf8"));
+      if (houseKey(other) !== key || other.name !== room.name || typeof other.projectDir !== "string") continue;
+      const copy = new Store(house.home, other.projectDir);
+      // Only the folder whose state this is, as in yourHouses.
+      if (copy.dir === dir) found.push(copy);
+    } catch {
+      // Another folder's files are never worth failing this one's.
+    }
+  }
+  return found;
+}
+
+// Whether `folder`, in the coffeehouse `key`, is a linked worktree whose
+// clone is in another one: it joined this one from another repo, so it
+// neither names this coffeehouse nor stands for it.
+function strayWorktree(home, folder, key) {
+  const clone = cloneFolderOf(folder);
+  if (!clone) return false;
+  try {
+    const its = houseKey(new Store(home, clone).room());
+    return its !== null && its !== key;
+  } catch {
+    return false;
+  }
+}
+
 // The coffeehouses this person is in on this computer, from the room files
 // in <home>/projects: one per coffeehouse, however many folders joined it
-// (a repo's clones), the shortest path kept. A folder that is gone, or a
+// (a repo's clones), the shortest path kept, a worktree of a repo that is in
+// another coffeehouse only when there is no other. A folder that is gone, or a
 // spare one, holds none. Read from those files alone, never git: the hooks
 // ask on every poll. [{ key, name, aliases, folder, folders, kind, store }], by
 // name. folder: the shortest of its folders, whose store it comes with;
@@ -1212,11 +1259,11 @@ export function yourHouses(home) {
       // Not worked out yet for this folder.
     }
     const h = byKey.get(key) ?? { key, folders: [] };
-    h.folders.push({ folder, label, kept, typed });
+    h.folders.push({ folder, label, kept, typed, stray: strayWorktree(home, folder, key) });
     byKey.set(key, h);
   }
   const houses = [...byKey.values()].map((h) => {
-    h.folders.sort((a, b) => a.folder.length - b.folder.length);
+    h.folders.sort((a, b) => a.stray - b.stray || a.folder.length - b.folder.length);
     const first = (field) => h.folders.find((f) => f[field])?.[field] ?? "";
     const folder = h.folders[0].folder;
     return { key: h.key, folder, entries: h.folders, bare: (first("label") || first("kept") || path.basename(folder)).slice(0, 60) };
@@ -1419,7 +1466,9 @@ export class Store {
   }
 
   // The rooms I follow other than this one, each with what is new for me
-  // there: [{ id, name, unread, forMe, ask }]. ask: the oldest question
+  // there: [{ id, name, unread, forMe, newest, newestForMe, ask }]. newest:
+  // the newest message there; newestForMe: the newest unread one for me, 0
+  // when there is none, both by number. ask: the oldest question
   // put to me there that nobody has answered, or null. id is null for main.
   elsewhere() {
     return this.followed({ except: this.rid ?? MAIN_ROOM });
@@ -1436,11 +1485,14 @@ export class Store {
     return views
       .filter((v) => (v.id ?? MAIN_ROOM) !== except)
       .map((v) => {
+        // Before the messages: one that comes in between is then newer than it.
+        const newest = v.store.state().lastSeq;
         const unread = v.store.unread();
         const ctx = v.store.forMeContext();
         const open = new Set(v.store.pending().toAnswer);
         const ask = unread.find((m) => open.has(m.seq)) ?? null;
-        return { id: v.id, name: v.name, unread: unread.length, forMe: unread.filter((m) => v.store.forMe(m, ctx)).length, ask: ask && { seq: ask.seq, from: ask.from, body: ask.body } };
+        const mine = unread.filter((m) => v.store.forMe(m, ctx));
+        return { id: v.id, name: v.name, unread: unread.length, forMe: mine.length, newest, newestForMe: mine.at(-1)?.seq ?? 0, ask: ask && { seq: ask.seq, from: ask.from, body: ask.body } };
       });
   }
 
@@ -1538,18 +1590,31 @@ export class Store {
     return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
   }
 
+  // Every session's server in this folder writes this one file, so a change is
+  // made under its lock, from what the file holds at that moment: without it,
+  // one that noted who is online put back the read mark another had just moved.
+  // As with updateHookState, pass a function of the current state that returns
+  // the change (or nothing) when the change depends on it.
   updateState(patch) {
-    if (this.rid) {
+    this.ensureDir();
+    let rest = {};
+    const next = this.withLock("state.lock", () => {
+      const current = this.state();
+      const change = typeof patch === "function" ? patch(current) : patch;
+      if (!change) return current;
+      if (!this.rid) {
+        const all = { ...current, ...change, updatedAt: Date.now() };
+        this.writeJson("state.json", all);
+        return all;
+      }
       const own = {};
-      const rest = {};
-      for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own : rest)[k] = v;
+      for (const [k, v] of Object.entries(change)) (ROOM_STATE.includes(k) ? own : rest)[k] = v;
       if (Object.keys(own).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own, updatedAt: Date.now() });
-      if (Object.keys(rest).length) this.house().updateState(rest);
-      return this.state();
-    }
-    const next = { ...this.state(), ...patch, updatedAt: Date.now() };
-    this.writeJson("state.json", next);
-    return next;
+      return null;
+    });
+    if (!this.rid) return next;
+    if (Object.keys(rest).length) this.house().updateState(rest);
+    return this.state();
   }
 
   // When a session in this project last had a turn with someone at the
@@ -1704,7 +1769,7 @@ export class Store {
       // A reaction goes in a file of its own, which an older plugin sharing
       // this folder never reads, so it never shows one as a message.
       fs.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
-      if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
+      if (message.seq > lastSeq) this.updateState((s) => (message.seq > s.lastSeq ? { lastSeq: message.seq } : null));
       return true;
     });
   }
@@ -1879,9 +1944,10 @@ export class Store {
   // joined with a damaged invite (right room token, wrong key). Kept so the
   // room can say so instead of dropping them silently; newest 50, by seq.
   noteUnreadable({ seq, from, ts }) {
-    const list = this.state().unreadable ?? [];
-    if (list.some((u) => u.seq === seq)) return;
-    this.updateState({ unreadable: [...list, { seq, from, ts }].sort((a, b) => a.seq - b.seq).slice(-50) });
+    this.updateState((s) => {
+      const list = s.unreadable ?? [];
+      return list.some((u) => u.seq === seq) ? null : { unreadable: [...list, { seq, from, ts }].sort((a, b) => a.seq - b.seq).slice(-50) };
+    });
   }
 
   unreadable() {
@@ -1919,7 +1985,7 @@ export class Store {
   }
 
   markRead(seq) {
-    if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
+    if (seq > this.state().readSeq) this.updateState((s) => (seq > s.readSeq ? { readSeq: seq } : null));
   }
 
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
