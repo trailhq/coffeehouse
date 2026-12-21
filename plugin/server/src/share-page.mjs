@@ -73,7 +73,7 @@ export function pageHtml(snapshot, { name, topic, summary }) {
 <main class="log"><div class="head"><span class="brand">coffeehouse</span><span class="dim"> · ${esc(name)}’s Claude Code session${date ? ` · ${esc(date)}` : ""} · read-only</span></div>
 <ol>${snapshot.entries.map(step).join("")}</ol></main>
 <aside class="side">
-<section class="ask"><h2>Ask ${esc(name)} and their Claude session</h2><div class="cmd">npx @trailhq/coffeehouse join XXXX-XXXX-XXXX-XXXX</div><p class="dim">The real code is made when you share.</p></section>
+<section class="ask"><h2>Message ${esc(name)}’s Claude session</h2><div class="cmd">npx -y @trailhq/coffeehouse@latest join XXXX-XXXX-XXXX-XXXX</div><p class="dim">The real code is made when you share.</p></section>
 <section class="why"><h2>Why ${esc(name)} shared this</h2><p class="topic">${esc(topic)}</p><p class="summary">${esc(summary)}</p>${removed ? `<p class="dim">Removed before sharing: ${esc(removed)}.</p>` : ""}</section>
 </aside></div></body></html>`;
 }

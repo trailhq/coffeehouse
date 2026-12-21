@@ -17,6 +17,9 @@
 //    one server listens to assign. When that server dies without giving the
 //    claim up, the other takes it within a few seconds, and Rushabh's next
 //    question reaches assign's files once.
+// 8. The pane's switcher moves a session in a folder of no coffeehouse to
+//    assign: a message it sends with no house named reaches Rushabh there,
+//    and once moved back it is in no coffeehouse again.
 //
 // Usage: node test/other-houses-e2e.mjs [relayUrl] [secondRelayUrl]
 
@@ -144,10 +147,13 @@ assert.match(rooms, /Your other coffeehouses on this computer: "assign" \(1 for 
 const read = await site.ok("inbox", { house: "Assign" });
 assert.match(read, /Coffeehouse "assign"\. /);
 assert.match(read, /Is the export job done\?/);
-assert.equal(hook(mine, "status", dirSite).otherHouses, undefined, "read there: nothing left for Anirudh");
+// Read there, it is no longer quoted, and For you keeps counting it until
+// it is answered.
+assert.deepEqual(hook(mine, "status", dirSite).otherHouses, [{ house: assignName, forMe: 1, ask: null }], "read there: counted, not quoted");
 const answered = await site.ok("send", { kind: "answer", reply_to: askSeq, body: "Yes, it shipped this morning.", house: "assign" });
 assert.match(answered, /^Sent as #\d+ in the coffeehouse "assign" to Rushabh\./);
 await until("Rushabh to get the answer", async () => /shipped this morning/.test((await rushabh.ok("inbox")) ?? ""));
+assert.equal(hook(mine, "status", dirSite).otherHouses, undefined, "answered: nothing left for Anirudh");
 const pr = "https://github.com/acme/app/pull/162";
 const look = Number(/#(\d+)/.exec(await rushabh.ok("send", { kind: "ask", body: `${pr} is smaller now. Could you take another look?`, to: ["Anirudh"] }))[1]);
 await until("Rushabh's request to reach Anirudh's copy of assign", () => assignStore.messages().some((m) => m.seq === look));
@@ -206,6 +212,29 @@ await wait(2500);
 assert.equal(assignStore.readLines("messages.jsonl").filter((m) => m.seq === againSeq).length, 1, "written to assign's files once");
 assert.equal(holder()?.pid, notes.pid, "and the claim stays with the new listener");
 console.log("7 ok: the new listener got Rushabh's next question, once");
+
+// 8. The pane's switcher moves the notes session (a folder of no
+// coffeehouse) to assign: its server follows, so a message sent with no
+// house goes to assign and Rushabh reads it. Moved back, it is in none.
+// The servers here are this script's children, so this script is the
+// "Claude Code" process their session files are kept under.
+const pid = String(process.pid);
+const paneHook = (args) =>
+  JSON.parse(
+    execFileSync(process.execPath, [hookJs, ...args], { env: { ...process.env, COFFEEHOUSE_HOME: mine, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: dirNotes, CLAUDE_PID: pid } }).toString() || "{}",
+  );
+assert.deepEqual(paneHook(["focus", "--house=assign"]), { focused: "assign" });
+const movedStatus = paneHook(["status", "--pane"]);
+assert.equal(movedStatus.roomName, "assign");
+assert.equal(movedStatus.moved, true);
+assert.equal(movedStatus.ownHouse, undefined, "the notes folder is in no coffeehouse");
+assert.match(await notes.ok("send", { kind: "tell", body: "Moved here from the pane" }), /^Sent as #\d+/);
+await until("Rushabh to read the message sent from the moved session", async () => /Moved here from the pane/.test((await rushabh.ok("inbox")) ?? ""));
+assert.deepEqual(paneHook(["focus", "--house="]), { focused: null });
+const back = await notes.call("send", { kind: "tell", body: "Should not go anywhere" });
+assert.equal(back.isError, true);
+assert.match(back.text, /isn't in a coffeehouse/);
+console.log("8 ok: the switcher moved the session to assign and back, and its server followed");
 
 await site.client.close().catch(() => {});
 await notes.client.close();

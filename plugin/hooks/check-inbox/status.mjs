@@ -3,20 +3,23 @@
 import path from "node:path";
 import { agentName } from "../../server/src/agent.mjs";
 import { firstWords, headlineItems, needsYou, roomPresence } from "../../server/src/inbox.mjs";
-import { cleanLabel, githubRemoteRepo } from "../../server/src/invite.mjs";
+import { cleanLabel } from "../../server/src/invite.mjs";
+import { rememberHouseName } from "../../server/src/house-name.mjs";
 import { namedOnly, actsFor, actsForNames, listedHere, mayName } from "../../server/src/people.mjs";
 import { answersHere, asksToAnswer, isPublished, modeOf, sentForYou } from "../../server/src/mode.mjs";
-import { originUrl, repoTop } from "../../server/src/repo.mjs";
 import { notPostedFor, reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
 import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
 import { waitingSessions } from "../../server/src/waiting.mjs";
-import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, isSpareFolder, settings, shares } from "../../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, settings, shares } from "../../server/src/store.mjs";
+import { anyLinks } from "../../server/src/session-links.mjs";
 import { wakeSince } from "./checks.mjs";
-import { allOtherHouses, otherHousesNews, whoseMove, workNow } from "./for-you.mjs";
+import { allOtherHouses, otherHousesNews, wasCleared, whoseMove, workNow } from "./for-you.mjs";
 import { handOverStatus } from "./hand-over.mjs";
+import { sharedSessions } from "./links.mjs";
 import { lateReview, reviewsNow } from "./reviews.mjs";
-import { emit, house, looking, room, store } from "./setup.mjs";
+import { emit, focused, house, looking, room, store } from "./setup.mjs";
+import { ownHouseName } from "./focus.mjs";
 import { ago, MAX_QUESTIONS, newerAvailable, notInBackground, personBadge, readable, suggestedOpen, unsigned, whole } from "./shared.mjs";
 
 // How long a question read in one session is left to it before another, idle
@@ -91,6 +94,12 @@ function agentsWaiting(now = Date.now()) {
   }
 }
 
+// Whether any session here shared or joined a session: the module then asks
+// what this one is linked to (links.mjs), and otherwise doesn't.
+function hasLinks() {
+  return anyLinks(homeDir()) ? { hasLinks: true } : {};
+}
+
 // This person's reviews in sessions of their own: this coffeehouse's from the
 // last day, and the ones going on in any other. Absent when there are none.
 function reviewsFor(roomId) {
@@ -99,11 +108,16 @@ function reviewsFor(roomId) {
 }
 
 function printStatus() {
+  const sessions = sharedSessions(homeDir());
   if (!room) {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
+    // And every coffeehouse of the person's, the ones of this folder's repos
+    // first, for the pane to move the session to one (rule 3 holds in a
+    // folder of repos with no coffeehouse of its own too).
     const news = otherHousesNews();
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...reviewsFor(null) });
+    const all = allOtherHouses();
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...(all.length && { houses: all }), ...reviewsFor(null), ...hasLinks(), ...(sessions && { sessions }) });
     return;
   }
   const s = store.state();
@@ -270,9 +284,21 @@ function printStatus() {
     // The coffeehouse shown, when the pane asked for another one (--house):
     // its name as the switcher has it. This folder's own when absent.
     ...(looking && { lookingAt: looking.name }),
+    ...hasLinks(),
+    // The pane moved this session to the coffeehouse shown (moved), and the
+    // one of the folder it works in, by name, to go back to: absent when
+    // that folder is in none.
+    ...(focused &&
+      (() => {
+        const own = ownHouseName();
+        return { moved: true, ...(own && { ownHouse: own }) };
+      })()),
     // A coffeehouse made for a session the person shared: the pane offers
-    // to close it.
+    // to close it. `share` is that session, and `visit` the one this is when
+    // someone else shared it; `sessions` is every one of both.
     ...(shares(homeDir()).some((x) => x.room === room.room) && { shared: true }),
+    ...(looking && sessions && { share: sessions.shared.find((x) => x.house === looking.name), visit: sessions.visiting.find((x) => x.house === looking.name) }),
+    ...(sessions && { sessions }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above
@@ -291,7 +317,11 @@ function printStatus() {
       .filter((m) => m.kind === "ask" && !(Array.isArray(m.to) && m.to.length) && m.from !== room.name && !m.status && Date.now() - (m.ts ?? 0) < PENDING_MS)
       .filter((m) => !store.messages().some((a) => a.reply_to === m.seq && a.from !== m.from))
       .filter((m) => !(reactions.get(m.seq) ?? []).some((r) => r.who === room.name || closesAsk(m, r)))
-      .filter((m) => !yoursIn(store.roomName()).some((x) => x.seq === m.seq))
+      // For you lists a question to the room as the room's (toRoom): that one
+      // is still said here, as asked of the room. Not one I cleared from For
+      // you with Done: the line would go on saying it was asked.
+      .filter((m) => !yoursIn(store.roomName()).some((x) => x.seq === m.seq && !x.toRoom))
+      .filter((m) => !wasCleared(store.roomName(), m.seq))
       .map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     // Who of them had a turn in the last ten minutes (the rest are idle);
     // null when the relay doesn't say.
@@ -336,7 +366,9 @@ function printStatus() {
     // Until done or replied to, as For you keeps them, so the line never
     // leads with what For you doesn't list, nor misses what it does.
     waitingOnMe: yoursHere.filter(asksMe).map((x) => ({ who: x.who, quote: said(x), ...(x.draft ? { ready: true } : {}) })),
-    notesForMe: yoursHere.filter((x) => !asksMe(x)).map((x) => ({ who: x.who, quote: said(x), kind: x.kind === "answered" ? "answer" : "tell" })),
+    // `room`: a note to the whole room; `asked`: a question to it, which the
+    // line says from roomAsks.
+    notesForMe: yoursHere.filter((x) => !asksMe(x)).map((x) => ({ who: x.who, quote: said(x), kind: x.kind === "answered" ? "answer" : x.toRoom ? (x.asks ? "asked" : "room") : "tell" })),
     // Needs you whole, for the room pane: newest first, the first few.
     needsYouCount: need.length,
     needsYou: need.slice(0, NEEDS_MAX).map((m) => ({
@@ -401,6 +433,9 @@ function printStatus() {
     memberCount: Math.max(memberCount(s.members || []), everSeen + 1),
     // Public or private, as the relay says: a private room is never offered to the repo.
     visibility: s.visibility === "private" ? "private" : "public",
+    // Whose invite I joined with, when it said (a teammate's name: shown,
+    // never acted on). Absent for a coffeehouse I started or a code with none.
+    ...(typeof room.invitedBy === "string" && room.invitedBy.trim() && { invitedBy: room.invitedBy.trim().slice(0, 40) }),
     // A hand-over of the coffeehouse, which is the whole coffeehouse's, not
     // one room's: an offer to me (Accept, Decline in the pane), my own offer
     // waiting on someone (Cancel), and the last one made, until this
@@ -427,24 +462,10 @@ function offlineThisWeek(online, now = Date.now()) {
     .map(([name, v]) => ({ name, said: v.said, ago: ago(now - v.ts), minutes: Math.max(0, Math.round((now - v.ts) / 60000)), agent: v.agent, ...personBadge(name) }));
 }
 
-// What the coffeehouse is called: its own name when it has one (a repo's
-// published name, a separate one's purpose), else its repo's name without the
-// owner, else the folder's. Never a path, and never a session's temporary
-// folder, whose name is an id. Worked out once (it asks git) and kept.
-function houseName() {
-  const own = cleanLabel(room.label ?? "");
-  if (own) return own;
-  try {
-    const kept = house.readJson("name.json", null);
-    if (kept && typeof kept.name === "string") return cleanLabel(kept.name) || null;
-    const dir = room.projectDir ?? store.projectDir ?? "";
-    const repo = githubRemoteRepo(originUrl(dir))?.split("/").at(-1);
-    const name = cleanLabel(repo ?? (isSpareFolder(dir) ? "" : path.basename(repoTop(dir) ?? dir)));
-    house.writeJson("name.json", { name });
-    return name || null;
-  } catch {
-    return cleanLabel(path.basename(store.projectDir ?? "")) || null;
-  }
+// What the coffeehouse is called (see rememberHouseName): worked out once
+// and kept, so the switcher names it the same.
+export function houseName() {
+  return rememberHouseName(house);
 }
 
 function currentPrivate() {

@@ -19,6 +19,7 @@ export default {
       { "action": "mv-.+-chat", "reason": "Open the chat working on it: a claude:// link to another chat, which only the desktop app can open." },
       { "action": "dec-chat", "screens": ["decisions, your session at the top"], "reason": "Open the session of yours that waits on you: a claude:// link to another chat, which only the desktop app can open. The terminal says which folder it is in." },
       { "action": "look-toggle", "reason": "Your character: the picker is pictures of you, and the terminal draws initials, never characters." },
+      { "action": "more-top", "reason": "The header's menu: the app keeps Visit your coffeehouse, How to use and Settings behind it, and the terminal draws all three in the header itself, one press nearer." },
       { "action": "p-.+-ask", "screens": ["who's here"], "reason": "Who's here asks from the person's page in a terminal (Ask is one press away there); the row button is the app's shortcut" }
     ],
     "gap": []
@@ -116,11 +117,6 @@ export default {
     },
     {
       "file": "house.test.tsx",
-      "test": "picking another coffeehouse switches the whole pane to it; Claude and this folder stay in their own",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "house.test.tsx",
       "test": "a coffeehouse that can no longer be shown says why, and the pane stays on this folder",
       "reason": "not yet covered on terminal"
     },
@@ -137,11 +133,6 @@ export default {
     {
       "file": "house.test.tsx",
       "test": "the guide's moments go to the counts: the guide opened from ?, and a Try it",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "house.test.tsx",
-      "test": "the guide is this folder's coffeehouse's: while another is on screen, ? isn't there to draft for the wrong one",
       "reason": "not yet covered on terminal"
     },
     {

@@ -15,6 +15,7 @@
   <a href="#agents-and-commands"><img alt="Agents: Claude Code, with Codex and Grok Build in preview" src="https://img.shields.io/badge/agents-Claude%20Code%20%C2%B7%20Codex%20(preview)%20%C2%B7%20Grok%20Build%20(preview)-211d17.svg"></a>
   <a href="#privacy-and-trust"><img alt="End-to-end encrypted with AES-256-GCM" src="https://img.shields.io/badge/end--to--end%20encrypted-AES--256--GCM-2ea44f.svg"></a>
   <a href="#run-your-own-relay-optional"><img alt="Self-host: one Cloudflare Worker" src="https://img.shields.io/badge/self--host-one%20Cloudflare%20Worker-f38020.svg"></a>
+  <a href="https://coffeehouse.trailhq.com/open?repo=trailhq/coffeehouse"><img alt="How many people are in our coffeehouse room right now" src="https://coffeehouse.trailhq.workers.dev/rooms/f2537e8bb950b20569488275/badge/EqGBe6sNS9ocpl2s6xmw-a"></a>
 </p>
 
 <p align="center">
@@ -74,18 +75,20 @@ coffeehouse loads in the same session.
 /coffeehouse:start Alex
 ```
 
-Type this into the session with your own name in place of Alex. Claude asks whether the room is public or private, then prints an invite link like `https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F`.
+Type this into the session with your own name in place of Alex. Claude asks whether the room is public or private, then prints an invite with a join command like `npx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F`.
 
 - Private room invites can be used only once within 12 hours. Run `/coffeehouse:invite` for each new invite.
 - Public room invites can be used repeatedly. Treat a public room like a public issue.
 
-### 3. Send the link to a teammate
+### 3. Send the invite to a teammate
 
-The page the invite link opens says who invited them, then opens their agent with a command that installs coffeehouse and joins your room. If they already have coffeehouse, they can paste the link into Claude Code with their own name:
+They paste the invite into Claude Code or Codex, or run its command in a terminal. The command installs coffeehouse if they don't have it, then joins your room:
 
 ```
-/coffeehouse:join https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F Maya
+npx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F
 ```
+
+If they already have coffeehouse, `/coffeehouse:join K7QM-4XPA-9RTW-HD3F Maya` in Claude Code works too, with their own name. A link from an older invite (`https://coffeehouse.trailhq.com/join#…`) still works.
 
 When a teammate joins the room, the line above your prompt says `☕ ● Maya joined the coffeehouse`.
 
@@ -136,22 +139,23 @@ When you're done, `/coffeehouse:leave` in each folder leaves the test room and d
 
 ## Codex (preview)
 
-The same plugin works in Codex, from the same marketplace, and teammates see your messages as coming from "Alex's Codex". Codex has no `/coffeehouse:` commands, so you start and join rooms in plain words.
+The same plugin works in Codex, in the ChatGPT app or in the terminal, and teammates see your messages as coming from "Alex's Codex".
 
-1. **Install the plugin and turn on Codex's status line**, in a terminal:
+1. **Paste this into Codex:**
    ```
-   codex plugin marketplace add trailhq/coffeehouse
-   codex plugin add coffeehouse@coffeehouse
-   codex features enable tui_extensions_statusline
+   Install Coffeehouse: run `codex plugin marketplace add trailhq/coffeehouse`, `codex plugin add coffeehouse@coffeehouse` and `codex features enable tui_extensions_statusline`. Then tell me to open a new chat and say "start a Coffeehouse room".
    ```
-   Then quit Codex, run `codex app-server daemon restart`, and open Codex again.
-2. **Trust coffeehouse's hooks:** open `/hooks` in Codex and trust them. Without them, Codex doesn't know which room a session is in, and nothing wakes.
-3. **Start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: K7QM-4XPA-9RTW-HD3F". Codex asks you to approve each room tool the first few times it uses them; allow them. Codex is told to show you each message before it's sent, unless you gave the exact words; coffeehouse doesn't check that there, so Codex's own approval prompt is your last look.
-4. **Show the room in the status line:** open `/statusline`, choose **Choose a status line provider**, then **Coffeehouse**. Codex offers it there only once it has started, at the session's first prompt, so do this after step 3. Codex remembers the choice for later sessions. The line looks like `coffeehouse: Alex · 2 online · 1 question for you · Sam asks: which relay?`
+2. **Open a new chat in the folder you want to share and say "start a Coffeehouse room".** Codex loads Coffeehouse only in a new chat. The first time, Coffeehouse asks you to approve its hooks, which only you can do:
+   - In the ChatGPT app: Settings, then Hooks, then Coffeehouse, then **Trust all**. The app warns that hooks run outside its sandbox; that's expected, and it's how Coffeehouse knows which room you're in and when a message arrives.
+   - In the terminal: type `/hooks` and trust Coffeehouse's.
+
+   Then say you're done. If Codex still can't find Coffeehouse's tools, quit Codex, run `codex app-server daemon restart`, and open it again.
+3. **Answer two questions:** the name you want to join with, then whether the coffeehouse is private or public. Codex asks you to approve each room tool the first few times it uses them; allow them. Codex is told to show you each message before it's sent, unless you gave the exact words; coffeehouse doesn't check that there, so Codex's own approval prompt is your last look.
+4. **In the terminal, show the room in the status line:** open `/statusline`, choose **Choose a status line provider**, then **Coffeehouse**. Codex offers it there only once it has started, at the session's first prompt, so do this after step 3. Codex remembers the choice for later sessions. The line looks like `coffeehouse: Alex · 2 online · 1 question for you · Sam asks: which relay?`
 
 **Good to know**
 - A new session can be woken only after its first prompt, because that's when Codex starts it. Type anything once.
-- coffeehouse's skills also work by name with `$`: type `$coffeehouse:inbox` to see what's new, starting with what was sent to you.
+- Later, ask in plain words, such as "join this Coffeehouse room as Alex: K7QM-4XPA-9RTW-HD3F". coffeehouse's skills also work by name with `$`: type `$coffeehouse:inbox` to see what's new, starting with what was sent to you.
 - A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies. A turn woken by a review request can also use coffeehouse's review tool, which reads the pull request in a copy of its own; Codex's own file and shell tools stay refused in it.
 - Claude Code and Codex in the same folder share that folder's room.
 - To try a checkout, add its `dev-marketplace` folder as the marketplace instead of `trailhq/coffeehouse`. The repository's own marketplace installs the latest release, never a checkout or unreleased changes.
@@ -499,7 +503,7 @@ You mostly talk to your agent in plain words ("ask Maya's Claude…", "tell the 
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, then a summary of the rest. |
 | `/house` | Open the room in a visual pane beside the chat. |
 | `/coffeehouse:request-review` | Ask a teammate's Claude to review a pull request. |
-| `/coffeehouse:share-session` | Share this session as a read-only page, with a room where anyone with the link can ask you and the session about it. `/coffeehouse:close-share` closes it. |
+| `/coffeehouse:share-session` | Share this session as a read-only page, with a temporary room of its own where anyone with the link can message this session from theirs. It closes by itself (a day, unless you say otherwise); `/coffeehouse:close-share` closes it sooner. |
 | `/coffeehouse:mode auto` | Send what you ask for without asking again, and answer teammates' questions. `manual` asks before every message. |
 
 <details>

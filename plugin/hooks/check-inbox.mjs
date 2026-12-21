@@ -46,6 +46,14 @@
 //   welcomed -> the person pressed Welcome on the line above the prompt, or
 //               wrote a prompt (their agent offers the welcome then): the
 //               "joined the coffeehouse" notice leaves the line
+//   visit-check JSON, visit-allow ROOM -> before message_session sends: which
+//               shared session it is for and what the person said about
+//               sending there; and their "Always allow" for it
+//   links SESSION -> the shared sessions that session shared or joined: what
+//               each is, and the message it should have a turn for. wake,
+//               answerable, sendcheck, sent, answered and suggest take
+//               --link=SESSION/ROOM to be about one of them instead of this
+//               folder's coffeehouse (check-inbox/links.mjs)
 //   inside PATH -> print whether PATH is inside this project's review copies,
 //               after following links, for the module's hold on a woken
 //               review turn
@@ -86,6 +94,7 @@
 //   for-you.mjs        For you, other coffeehouses, pull requests (prs,
 //                      work, started, notify)
 //   reviews.mjs        reviews in the background
+//   links.mjs          the shared sessions a session shared or joined
 //   hand-over.mjs      a hand-over, as the pane shows it
 //   pane.mjs           the room pane's other buttons
 // Each module that answers steps from the module and the panes lists
@@ -100,16 +109,21 @@ import * as forYou from "./check-inbox/for-you.mjs";
 import * as pane from "./check-inbox/pane.mjs";
 import * as history from "./check-inbox/history.mjs";
 import * as wakes from "./check-inbox/wakes.mjs";
+import * as links from "./check-inbox/links.mjs";
 import * as handOver from "./check-inbox/hand-over.mjs";
+import * as focus from "./check-inbox/focus.mjs";
 import { denyTool, gateTool } from "./check-inbox/checks.mjs";
 import { onNotify } from "./check-inbox/for-you.mjs";
 import { noRoom } from "./check-inbox/no-room.mjs";
 import { promptNotes, quietPrompt } from "./check-inbox/prompt.mjs";
 import { sessionStart } from "./check-inbox/session-start.mjs";
-import { event, FEATURES, readRoom, room, session, setUp } from "./check-inbox/setup.mjs";
+import { event, FEATURES, input, readRoom, room, session, setUp } from "./check-inbox/setup.mjs";
 import { afterStop, afterTool, quietStop } from "./check-inbox/tool-and-stop.mjs";
 import { noteThisTurn, noteWaitingSession, quiet, readNews, startHookEvent } from "./check-inbox/turn.mjs";
 import { onEnd } from "./check-inbox/wakes.mjs";
+import { endLinkTurn, inLinkTurn } from "../server/src/session-links.mjs";
+import { homeDir } from "../server/src/store.mjs";
+import { isLinkWake } from "../server/src/wake.mjs";
 
 await setUp();
 if (FEATURES.serverWake && event === "pretool") {
@@ -123,7 +137,7 @@ if (FEATURES.serverWake && event === "pretool") {
 readRoom();
 
 // The module's and the panes' steps, each answered by its area's module.
-const ON = { ...checks.events, ...reviews.events, ...status.events, ...forYou.events, ...pane.events, ...history.events, ...wakes.events, ...handOver.events };
+const ON = { ...checks.events, ...reviews.events, ...status.events, ...forYou.events, ...pane.events, ...history.events, ...wakes.events, ...handOver.events, ...links.events, ...focus.events };
 if (Object.hasOwn(ON, event)) {
   await ON[event]();
   process.exit(0);
@@ -132,6 +146,21 @@ if (Object.hasOwn(ON, event)) {
 if (session && event === "end") {
   onEnd();
   process.exit(0);
+}
+
+// A turn started for a shared session (links.mjs) is told that turn's rules
+// alone, at its prompt and until it ends.
+if (event === "prompt" && isLinkWake(input.prompt)) {
+  links.linkPrompt();
+  process.exit(0);
+}
+// A session that stopped in the middle of one and is open again isn't in it.
+// One that compacts still is: its own coffeehouse's news would reach a turn
+// that answers a stranger.
+if (event === "session" && input.source !== "compact") endLinkTurn(homeDir(), input.session_id);
+if (inLinkTurn(homeDir(), input.session_id)) {
+  if (event === "prompt" || event === "stop") endLinkTurn(homeDir(), input.session_id);
+  if (event !== "prompt") process.exit(0);
 }
 
 // An agent's own hook events (session, prompt, tool, stop, notify, ...).

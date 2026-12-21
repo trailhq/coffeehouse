@@ -172,6 +172,29 @@ export function installText(repository) {
   ].join("\n");
 }
 
+// The reply for a just-started coffeehouse: says the person is in and what
+// they started, then the invite (and, with no invite link, the install
+// command a teammate without Coffeehouse needs).
+export function startedReply(youreIn, message, { isPrivate, install = null }) {
+  // A link, or the npx join, which installs Coffeehouse itself: the whole
+  // message to paste, with no install command to go with it.
+  const isLink = isWholeInvite(message);
+  return [
+    "The coffeehouse is started. Show the user only what is below, as it is, each command or invite in its own code block. Nothing added: no other rooms or coffeehouses, no messages waiting.",
+    "",
+    youreIn,
+    "",
+    `To bring someone in, send them this ${isLink ? "invite" : "join command"} by DM:`,
+    "",
+    "```text",
+    String(message).trim(),
+    "```",
+    ...(install && !isLink ? ["", "If they don't have Coffeehouse yet, they install it first:", "", "```text", install, "```"] : []),
+    // A private invite's own text already says it works once.
+    ...(isPrivate && /works once/.test(String(message)) ? [] : [isPrivate ? "It's for one person: it works once, within 12 hours." : "Anyone with it can join and read the coffeehouse."]),
+  ].join("\n");
+}
+
 // The tool reply around an invite, short enough to scan: what was done, the
 // join command in a code block (the desktop app gives it a copy button, a
 // terminal sets it apart), the install command in another for a teammate
@@ -179,9 +202,9 @@ export function installText(repository) {
 // last line of each message; neither has backticks, so a fence can't break.
 export function inviteReply(lead, install, message, caveat = "Send it by DM: anyone with it can read the coffeehouse.") {
   const last = (text) => String(text).trim().split("\n").filter((l) => !/^It's just for you/.test(l)).at(-1);
-  // An invite link goes as the whole message, ready to paste: the page it
-  // opens shows a newcomer how to get Coffeehouse, so no install command.
-  if (/^https?:\/\/\S+$/m.test(String(message))) {
+  // An npx join goes as the whole message, ready to paste: it installs
+  // Coffeehouse itself, so no install command.
+  if (isWholeInvite(message)) {
     return [
       `${lead} Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.`,
       "",
@@ -217,25 +240,33 @@ export function isPlaceholderName(name) {
 }
 
 export function placeholderNameAnswer(name) {
-  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user "What name do you want to join with?", then call this again with it.`;
 }
 
-// With a link (the site's /join page, the code after #), the link is what
-// is sent: the page says who it's from and where, and opens the teammate's
-// agent with the join already typed. The join tool takes the link as well.
-export function inviteText(invite, { code = null, oneTime = false, link = null } = {}) {
-  if (code && link) {
-    return [
-      "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.",
-      link,
-      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
-    ].join("\n");
-  }
+// The command that installs Coffeehouse where it's missing and joins, in one
+// step: what an invite with a code carries.
+export const JOIN_COMMAND = "npx @trailhq/coffeehouse join";
+
+// Whether an invite is the whole message to paste (an npx join, or a link to
+// the site's /join page from plugins before it), with no install command to
+// go with it.
+export function isWholeInvite(message) {
+  return /^(https?:\/\/\S+|npx @trailhq\/coffeehouse join \S+)$/m.test(String(message));
+}
+
+// With a code, the invite is the npx join: a teammate pastes it into any
+// agent, with or without Coffeehouse, or runs it in a terminal, and it
+// installs Coffeehouse if it's missing, then joins. A link (`link`) is no
+// longer sent: an agent without Coffeehouse can't read the code after its #.
+// It names the coffeehouse where it has a name (`house`, already cleaned by
+// the caller), and is two lines: what to do, and the command. That a
+// one-time invite works once, within 12 hours, is said to the person who
+// sends it (the caveat under the invite), not in the message.
+export function inviteText(invite, { code = null, house = "" } = {}) {
   if (code) {
     return [
-      `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
-      `/coffeehouse:join ${code} ${PLACEHOLDER_NAME}`,
-      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
+      `Join ${String(house).trim() || "my coffeehouse"} so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:`,
+      `${JOIN_COMMAND} ${code}`,
     ].join("\n");
   }
   return [

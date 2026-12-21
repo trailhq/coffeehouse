@@ -45,14 +45,16 @@ const DEAD_AFTER = 2;
 // the room's owner.
 // `visibility`: "public" or "private", as the person chose; a relay from
 // before private rooms ignores it.
-export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch, kind = null) {
+// `hours`: how long a shared session's room stays open; the answer then says
+// when it ends (expiresAt). Only for a relay whose /config has shareHours.
+export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch, kind = null, { hours } = {}) {
   const res = await relayFetch(
     relayUrl,
     "/rooms",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }), ...(kind && { kind }) }),
+      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }), ...(kind && { kind }), ...(hours && { hours }) }),
     },
     fetchImpl,
   );

@@ -1,5 +1,7 @@
 // Tool: status, and the status line resource.
 
+import { timeLeft } from "../live-share.mjs";
+import { sessionOpen } from "../session-links.mjs";
 import path from "node:path";
 import { okays } from "../mode.mjs";
 import { presenceLine, statusLine } from "../inbox.mjs";
@@ -26,9 +28,11 @@ function formatReceipt({ name, read, unreadMine }) {
 
 // The sessions this person shared and hasn't closed, for status.
 function shareLines() {
-  return shares(home).map(
-    (s) =>
-      `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path.basename(s.folder)}"), ${s.link}. A fresh session given only the page answers visitors there while Coffeehouse runs on this computer. Close it with ${hint(FEATURES, "close-share", "ask to close it")}.`,
+  const close = `Close it with ${hint(FEATURES, "close-share", "ask to close it")}.`;
+  return shares(home).map((s) =>
+    s.live === true
+      ? `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path.basename(s.folder)}"), ${s.link}. ${s.expiresAt ? `It closes by itself in ${timeLeft(s.expiresAt - Date.now())}.` : "It stays open until you close it."} ${sessionOpen(home, s.room) ? "The session that shared it is open and answers visitors by itself." : "The session that shared it isn't open here, so visitors' questions wait until it is."} ${close}`
+      : `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path.basename(s.folder)}"), ${s.link}. A fresh session given only the page answers visitors there while Coffeehouse runs on this computer. ${close}`,
   );
 }
 

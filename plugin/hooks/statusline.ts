@@ -4,13 +4,15 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson, askedToPost } from './one-yes'
+import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, NOBODY_TYPED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson, askedOrSeen, askedToPost } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import { noteWindow } from './pane-rows'
 import { handedOverIn } from './room-scene'
 import { hasDesktop } from './surface'
+import type { LinkTurn, Links, VisitCheck } from './links'
+import { ALWAYS_SHARE, LINK_SHORT, MESSAGE_TOOL, NO_LINK, firstMessage, isPending, linkFlag, linkRefusal, linkToasts, messageInput, notAnswerable } from './links'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -56,6 +58,8 @@ type OtherHouse = { house: string; forMe: number; ask?: (AskThere & { room?: str
 
 type Status = {
   inRoom: boolean
+  // Whether a session on this computer shared or joined one (links.ts).
+  hasLinks?: boolean
   // A review session (see server/src/review-session.mjs): Coffeehouse does
   // nothing there, so no line is drawn.
   reviewSession?: boolean
@@ -286,10 +290,10 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 // `otherHouses`: the same, per other coffeehouse of mine.
 // `archived` / `handedOverAt`: the archived room and the hand-over already
 // said this session, so a mark that fails to save doesn't say it every poll.
-export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number }
+export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number; links: Set<string> }
 
 export function freshSeen(): Seen {
-  return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true }
+  return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true, links: new Set() }
 }
 
 // The room a status is for: main when the script doesn't say.
@@ -302,7 +306,7 @@ function roomKey(s: Status): string {
 // is at this session: one in a terminal, or one an app draws on (the desktop
 // app runs a session without a terminal, so isInteractive alone misses it),
 // and not a -p run or a script.
-export type Session = { busy: boolean; typing: boolean; interactive: boolean; terminal?: boolean; usedAt?: number }
+export type Session = { busy: boolean; typing: boolean; interactive: boolean; terminal?: boolean; startedAt?: number; usedAt?: number; hasLinks?: boolean }
 
 // Whether the main turn now running is one Coffeehouse started for a message, and
 // what it may send: `draft` (the default) or `answer` (auto-answer is on).
@@ -314,9 +318,13 @@ type Mode = 'draft' | 'answer' | null
 // `rulesDue`: the rules of the wake just submitted, kept until the prompt
 // hook is seen to have given them to the agent (`at`: when the wake was
 // submitted).
+// `linkNext`, `link`: the same for a turn started for a shared session, which
+// is held to that session's own room (linkCall).
+// `linkHeld`: one that was pending when the person typed. Its prompt may
+// still be queued, so its turn is held too when it comes.
 // `wakeNext`, `wakeNow`: the message a wake was claimed for, pending and in
 // its turn, by which the hook script knows where that turn starts.
-type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null }
+type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null; linkNext?: LinkTurn | null; linkHeld?: LinkTurn | null; link?: LinkTurn | null }
 
 // The only tools a woken turn may call: Coffeehouse's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
@@ -529,7 +537,8 @@ export function headline(s: Status): Headline | undefined {
   const replies = s.replies ?? []
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
-  const notes4me = s.notesForMe ?? []
+  // A question to the whole room is said further down, as asked of the room.
+  const notes4me = (s.notesForMe ?? []).filter(n => n.kind !== 'asked')
   // A script with Needs you: the line says what needs the person, and counts
   // nothing new. Before it, what's new is counted.
   const counts = s.needsYouCount !== undefined
@@ -633,11 +642,16 @@ export function headline(s: Status): Headline | undefined {
         : { lead: `${replies.length} replies: ${someNames(replies.map(r => r.who))}` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
-  if (notes4me.length) {
-    const senders = [...new Set(notes4me.map(n => n.who))]
+  // A note said to me, or a reply to me. One said to the whole room waits
+  // below: it is nobody's in particular, so it doesn't lead over a hello to
+  // someone who just arrived, a question put to the room, or who joined.
+  const direct = notes4me.filter(n => n.kind !== 'room')
+  const toRoom = notes4me.filter(n => n.kind === 'room')
+  if (direct.length) {
+    const senders = [...new Set(direct.map(n => n.who))]
     const main =
-      notes4me.length === 1
-        ? { lead: `${senders[0]} ${notes4me[0]!.kind === 'answer' ? 'replied to you' : 'sent you a note'}`, quote: notes4me[0]!.quote }
+      direct.length === 1
+        ? { lead: `${senders[0]} ${direct[0]!.kind === 'answer' ? 'replied to you' : 'sent you a note'}`, quote: direct[0]!.quote }
         : { lead: `${someNames(senders)} sent you notes` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
@@ -662,6 +676,12 @@ export function headline(s: Status): Headline | undefined {
   if (joined.length) {
     const action = joined.length === 1 ? `Welcome ${joined[0]}` : 'Welcome them'
     return { ...rest, icon: '●', lead: `${someNames(joined)} joined the coffeehouse`, tone: 'news', notes: below('answered', 'waiting'), action, welcome: joined }
+  }
+  // What was said to the whole room in the last day (For you lists it).
+  if (toRoom.length) {
+    const senders = [...new Set(toRoom.map(n => n.who))]
+    const main = toRoom.length === 1 ? { lead: `${senders[0]} told the room`, quote: toRoom[0]!.quote } : { lead: `${someNames(senders)} told the room` }
+    return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
   // The reviews under way: one with how to watch it; with several, the
   // command opens the tmux server they are all on.
@@ -1145,12 +1165,30 @@ async function runNode($: EngineInterface, args: string[], init: Parameters<Engi
   return ran
 }
 
+// This session's Claude Code process id, as its hooks get it, or '' where the
+// engine can't say (2.1.325 throws on the call). With it, check-inbox reads
+// the coffeehouse the session is in, the one the pane's switcher moved it to
+// included, which is where Coffeehouse's server sends. The pane (house.tsx)
+// asks the same in this module, so naming the call here loads nowhere it
+// didn't already.
+async function sessionPid($: EngineInterface): Promise<string> {
+  try {
+    const pid = (await $.process.hookEnv()).CLAUDE_PID
+    return typeof pid === 'string' && /^\d+$/.test(pid) ? pid : ''
+  } catch {
+    return ''
+  }
+}
+
 // The script finds the room from CLAUDE_PROJECT_DIR, which the engine's own
-// environment lacks; the session's folder stands in for it. No engine is asked
-// for the hook environment: 2.1.325 throws on that call, and 2.1.309 refuses
-// to load a module that names it at all, which drops the whole headline.
+// environment lacks; the session's folder stands in for it.
 async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
-  const env = { CLAUDE_PROJECT_DIR: await $.session.cwd() }
+  // The session's process, which only the hooks' environment names: a
+  // session the pane moved reads the coffeehouse it was moved to
+  // (focusSession), and a visit waits for the Claude that joined it
+  // (session-links.mjs).
+  const pid = await sessionPid($)
+  const env = { CLAUDE_PROJECT_DIR: await $.session.cwd(), ...(pid ? { CLAUDE_PID: pid } : {}) }
   const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
     env,
     timeoutMs: 5000,
@@ -1182,6 +1220,10 @@ function sentSeq(sent: ToolCallResult): number {
   return Number(/Sent as #(\d+)/.exec(said)?.[1] ?? 0)
 }
 
+// Whether a dialog failed because Claude Code can't draw one here, and not
+// because the person closed it.
+const cantAsk = (err: unknown) => /not a function|not supported|unavailable|-p run|no surface|nobody/i.test(err instanceof Error ? err.message : String(err))
+
 // The dialog of a first send: what they picked, or why nothing was. Where
 // Claude Code can't draw it, undefined: its own prompt asks instead.
 // `names`: the people it may offer to always allow, when the message goes to
@@ -1196,8 +1238,7 @@ async function firstChoice($: EngineInterface, question: string, names: string[]
   try {
     said = await $.ui.ask(question, { options: choicesFor(names), header: 'Coffeehouse' })
   } catch (err) {
-    const why = err instanceof Error ? err.message : String(err)
-    return /not a function|not supported|unavailable|-p run|no surface|nobody/i.test(why) ? undefined : { deny: DISMISSED }
+    return cantAsk(err) ? undefined : { deny: DISMISSED }
   }
   if (said === DONT) return { deny: DIDNT_SEND }
   if (said === ONCE) return { picked: 'once' }
@@ -1284,6 +1325,42 @@ async function sendFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallI
   return sent
 }
 
+// A message to a shared session the person visits (message_session): with no
+// question in auto or where they always allow that one, else by their choice
+// here. What looks like a key, and anything that can't be judged, is left to
+// the permission check that follows (register.ts), which asks.
+async function messageFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>): Promise<ToolCallResult> {
+  if (!sentByPerson((e as { agentId?: unknown }).agentId)) return { deny: NOBODY_TYPED }
+  const input = messageInput(e)
+  const check = (await inbox($, ['visit-check', JSON.stringify(input)]).catch(() => null)) as VisitCheck | null
+  if (!check || check.visit === undefined) return next(e)
+  if (check.visit === null) return { deny: `coffeehouse: ${check.why ?? "not sent. Your user isn't in a shared session."}` }
+  if (check.secret) return next(e)
+  // In auto, only what they asked for: anyone with the link can read that room.
+  if (!check.allow && !(check.mode === 'auto' && askedOrSeen(String(input.message ?? ''), check.visit.host))) {
+    let said: string
+    try {
+      said = await $.ui.ask(firstMessage(check.visit, input.message), { options: [ALWAYS_SHARE, ONCE, DONT], header: 'Coffeehouse' })
+    } catch (err) {
+      return cantAsk(err) ? next(e) : { deny: DISMISSED }
+    }
+    if (said === DONT) return { deny: DIDNT_SEND }
+    if (said !== ALWAYS_SHARE && said !== ONCE) return { deny: saidInstead(said) }
+    if (said === ALWAYS_SHARE) {
+      const kept = await inbox($, ['visit-allow', check.visit.room])
+        .then(r => (r as { ok?: unknown } | null)?.ok === true)
+        .catch(() => false)
+      if (!kept) $.ui.toast("Coffeehouse couldn't keep that choice, so it will ask again.", { timeoutMs: 8000 })
+    }
+  }
+  grantSend(input)
+  try {
+    return await next(e)
+  } finally {
+    dropGrant()
+  }
+}
+
 // What the transcript says of a message that went once it was ready.
 export function sentAsAsked(e: { to?: unknown; body?: unknown }): string {
   const to = Array.isArray(e.to) && e.to.length ? e.to.map(String).join(', ') : 'the room'
@@ -1302,6 +1379,7 @@ function show($: EngineInterface, shown: Shown, next: Headline | undefined): voi
 
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   let s = (await inbox($, ['status'])) as Status
+  session.hasLinks = s.hasLinks === true
   session.interactive ||= await inDesktopApp($)
   // A review request goes to a review session of its own and never to this
   // one, unless that can't be done (no tmux, or a run that failed): then it
@@ -1329,6 +1407,9 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
     if (unattended.waited?.seq !== target) unattended.waited = { seq: target, polls: 0 }
     if (unattended.waited.polls++ < HEAD_START_POLLS) return
   }
+  // A turn for a shared session is about to start: this waits for the next
+  // read of the room.
+  if (isPending(unattended.linkNext)) return
   const seq = wakeFor(s, seen, { ...session, typing })
   seen.isFirstPoll = false
   if (seq === undefined) return
@@ -1357,6 +1438,82 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (entered.drop !== undefined) unattended.reviewNext = false
   if (entered.drop !== undefined) unattended.wakeNext = null
   if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
+}
+
+// A shared session joined just now (roomActions.visit): /house opens on it.
+const connectedLine = (host: string): Headline => ({ icon: CUP, lead: `Connected to ${host}'s session`, action: 'Open it', tone: 'news', notes: {}, unread: 0 })
+
+// The shared sessions this session shared or visits (links.ts), whether or
+// not its folder is in a coffeehouse. Read while a turn runs too: that is how
+// visitors' questions know the session is open.
+async function readLinks($: EngineInterface, sid: string, said: Set<string>, session?: Omit<Session, 'typing'>): Promise<Links> {
+  const since = Math.max(session?.startedAt ?? 0, session?.usedAt ?? 0)
+  const now = (await inbox($, ['links', sid, String(since)])) as Links
+  const joined = now.links.find(l => l.isNew && l.role === 'visitor')
+  if (joined) {
+    roomActions.visit = { house: joined.house, host: joined.host }
+    $.ui.invalidate('ui.render')
+    await roomActions.visitJoined().catch(() => undefined)
+  }
+  for (const toast of linkToasts(now, said)) $.ui.toast(toast, { timeoutMs: 8000 })
+  return now
+}
+
+// Starts a turn for the visitor's question, or the reply, that waits longest.
+// The hook script writes the turn's line and rules as it claims the message.
+async function pollLinks($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, unattended: Unattended): Promise<void> {
+  if (!session.hasLinks) return
+  const sid = await sessionId($)
+  if (!sid) return
+  const { links } = await readLinks($, sid, seen.links, session)
+  const l = links.find(x => x.wake > 0)
+  if (!l || !session.interactive || session.busy || unattended.next || isPending(unattended.linkNext)) return
+  if ((await $.prompt.read()).text.trim() !== '') return
+  const flag = linkFlag(sid, l.room)
+  const claimed = (await inbox($, ['wake', String(l.wake), '', sid, flag])) as { claimed?: boolean; line?: string; rules?: string }
+  if (claimed.claimed !== true || !claimed.line || !claimed.rules) return
+  unattended.linkNext = { room: l.room, house: l.house, role: l.role, flag, at: Date.now() }
+  unattended.next = l.role === 'host' ? 'answer' : 'draft'
+  unattended.reviewNext = false
+  unattended.wakeNext = null
+  unattended.rulesDue = { text: claimed.rules, at: Date.now() }
+  const entered = await $.prompt.submit({ text: claimed.line })
+  if (entered.drop === undefined) return
+  unattended.next = null
+  unattended.linkNext = null
+  unattended.rulesDue = null
+  $.ui.toast(`Coffeehouse couldn't start a turn for your shared session: ${entered.drop}`, { timeoutMs: 8000 })
+}
+
+// A call in a turn started for a shared session: reading and answering there,
+// and nothing else. The hook script has the last word on each answer, from
+// what is in that room; with no word from it nothing is sent.
+async function linkCall($: EngineInterface, e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>, turn: LinkTurn, unattended: Unattended, seen: Seen): Promise<ToolCallResult> {
+  const sid = await sessionId($)
+  if (unattended.rulesDue) {
+    const due = unattended.rulesDue
+    unattended.rulesDue = null
+    const now = await readLinks($, sid, seen.links).catch(() => null)
+    if ((now?.links.find(l => l.room === turn.room)?.wakeRulesAt ?? 0) < due.at) return { deny: `coffeehouse: read this first, then make the call again. ${due.text}` }
+  }
+  const refused = linkRefusal(turn, e)
+  if (refused) return { deny: refused }
+  if (INBOX_TOOL.test(e.tool)) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
+  if (!SEND_TOOL.test(e.tool)) return next(e)
+  const { reply_to, to } = e as { reply_to?: unknown; to?: unknown }
+  const check = (await inbox($, ['sendcheck', JSON.stringify(sendInput(e)), sid, turn.flag]).catch(() => null)) as SendCheck | null
+  if (!check || check.mode === undefined) return { deny: "coffeehouse: not sent. Coffeehouse couldn't check this answer, and nobody is at the keyboard. The question stays open." }
+  if (check.secret) return { deny: LOOKS_SECRET }
+  if (check.passedOn) return { deny: PASSED_ON }
+  const verdict = (await inbox($, ['answerable', String(reply_to), JSON.stringify(to ?? []), turn.flag]).catch(() => null)) as { ok?: unknown; why?: unknown } | null
+  if (verdict?.ok !== true) return { deny: notAnswerable(verdict?.why, reply_to) }
+  const sent = await next(e)
+  if (sent.deny === undefined && sent.isError !== true) {
+    await inbox($, ['sent', String(sentSeq(sent)), turn.flag]).catch(() => undefined)
+    $.ui.log(sentWithoutYou(e as { reply_to?: unknown; body?: unknown }))
+    await inbox($, ['answered', String(reply_to), turn.flag]).catch(() => undefined)
+  }
+  return sent
 }
 
 // The hand-over said here, shared by key with the room pane (house.tsx),
@@ -1443,6 +1600,8 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
   } catch (err) {
     show($, shown, unavailable(err))
   }
+  // Tried again at the next read; the headline is about the room.
+  await pollLinks($, seen, session, unattended).catch(() => undefined)
 }
 
 // `hidden`: the folders the person hid the outside-a-room line for.
@@ -1461,7 +1620,7 @@ async function loadHidden($: EngineInterface, hidden: Set<string>): Promise<void
 function freshState(): HeadlineState {
   return {
     seen: freshSeen(),
-    session: { busy: false, interactive: false },
+    session: { busy: false, interactive: false, startedAt: Date.now() },
     shown: { current: undefined, answered: 0 },
     unattended: { next: null, now: null, reviewNext: false, reviewNow: false },
     hidden: new Set(),
@@ -1553,7 +1712,7 @@ export const headlineHooks: Hooks = on => {
     // first draws (pane-rows.ts); only a pane above a terminal's prompt
     // asks for rows by it.
     noteWindow(e.viewport?.rows)
-    const headline = shown.current
+    const headline = roomActions.visit ? connectedLine(roomActions.visit.host) : shown.current
     // A newer engine gives each plugin a row of its own and names whose this
     // is; 2.1.309 has one band and names nobody, so an unnamed row is ours.
     const owner = (e as { plugin?: string }).plugin
@@ -1673,8 +1832,17 @@ export const headlineHooks: Hooks = on => {
         unattended.reviewNext = false
         unattended.wakeNow = unattended.wakeNext ?? null
         unattended.wakeNext = null
+        unattended.link = unattended.linkNext ?? null
+        unattended.linkNext = null
+      } else if (typeof e.text === 'string' && e.text.includes(LINK_SHORT)) {
+        unattended.link = unattended.linkHeld ?? NO_LINK
+        unattended.linkHeld = null
+        unattended.now = unattended.link.role === 'host' ? 'answer' : 'draft'
+        unattended.reviewNow = false
+        unattended.wakeNow = null
       } else {
         unattended.now = null
+        unattended.link = null
         unattended.reviewNow = false
         unattended.wakeNow = null
       }
@@ -1685,6 +1853,7 @@ export const headlineHooks: Hooks = on => {
     if (e.agentId === undefined) {
       session.busy = false
       unattended.now = null
+      unattended.link = null
       unattended.reviewNow = false
       unattended.wakeNow = null
     }
@@ -1705,8 +1874,15 @@ export const headlineHooks: Hooks = on => {
     await noteAttendance($, e, attendance)
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
       session.usedAt = Date.now()
+      if (roomActions.visit) {
+        roomActions.visit = null
+        $.ui.invalidate('ui.render')
+      }
       unattended.now = null
       unattended.next = null
+      unattended.link = null
+      unattended.linkHeld = unattended.linkNext ?? unattended.linkHeld
+      unattended.linkNext = null
       unattended.reviewNow = false
       unattended.reviewNext = false
       unattended.wakeNow = null
@@ -1776,7 +1952,9 @@ export const headlineHooks: Hooks = on => {
       return next(e)
     }
     if (!unattended.now && (SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool))) return sendFor($, e, next)
+    if (!unattended.now && MESSAGE_TOOL.test(e.tool)) return messageFor($, e, next)
     if (!unattended.now) return next(e)
+    if (unattended.link) return linkCall($, e, next, unattended.link, unattended, seen)
     // A woken turn runs on the one line alone unless the prompt hook gave the
     // agent its rules. At the turn's first tool call, check that it did; if
     // not (hooks turned off, the script failing), that one call is refused

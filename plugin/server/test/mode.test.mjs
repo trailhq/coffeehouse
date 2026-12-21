@@ -13,7 +13,7 @@ import { newKey } from "../src/crypto.mjs";
 import { needsYou } from "../src/inbox.mjs";
 import { encodeInvite } from "../src/invite.mjs";
 import { addOkay, answersHere, asksToAnswer, clearSentForYou, decides, decisionWaiting, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, returnOkay, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
-import { Store, settings, updateSettings } from "../src/store.mjs";
+import { Store, saveShare, settings, updateSettings } from "../src/store.mjs";
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "check-inbox.mjs");
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -341,4 +341,23 @@ test("Clear takes a review of my pull request off For you and its counts, sends 
   github(review("APPROVED", 1), review("CHANGES_REQUESTED", 2));
   assert.deepEqual(hook(r, "status").moves.yours.map((x) => x.kind), ["changes"]);
   assert.deepEqual(hook(r, "clear-move", []), { ok: false });
+});
+
+test("a live share is answered whatever the mode, a visit never is", () => {
+  const home = path.join(tmp("coffeehouse-mode-home-"), ".coffeehouse");
+  const open = (under, id) => {
+    const folder = path.join(home, under, id);
+    fs.mkdirSync(folder, { recursive: true });
+    const store = new Store(home, folder);
+    store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: id, token: "t", key: newKey(), name: "Alex", member: "m" });
+    return { store, folder };
+  };
+  const live = open("shares", "live1");
+  saveShare(home, { room: "live1", folder: live.folder, topic: "x", link: "l", createdAt: 1, live: true, expiresAt: Date.now() + DAY, answered: [] });
+  const visit = open("visits", "visit1");
+  for (const mode of ["manual", "auto"]) {
+    setMode(home, mode);
+    assert.equal(answersHere(settings(home), live.store), true, mode);
+    assert.equal(answersHere(settings(home), visit.store), false, mode);
+  }
 });

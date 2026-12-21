@@ -232,12 +232,13 @@ test("inviteText with a code shows the code and no up1", () => {
   const text = inviteText("up1.abcdefghijklmnopqrstuvwxyz", { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
   assert.match(text, /K7QM-4XPA-9RTW-HD3F/);
   assert.doesNotMatch(text, /up1\./);
-  // The command a teammate runs is a line of its own, ready to paste.
-  assert.ok(text.split("\n").includes("/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name"), text);
+  // The command a teammate runs is a line of its own, ready to paste: the npx
+  // join, which installs Coffeehouse where it's missing.
+  assert.ok(text.split("\n").includes("npx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F"), text);
   assert.doesNotMatch(text, /or later/);
 });
 
-test("inviteReply is short enough to scan: the join command, the install command under its label, one caveat", async () => {
+test("inviteReply is short enough to scan: the npx join sent whole, one caveat; a long invite with the install command under its label", async () => {
   const { inviteReply, installText } = await import("../src/agent.mjs");
   const install = installText("https://github.com/acme/coffeehouse");
   const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
@@ -245,10 +246,16 @@ test("inviteReply is short enough to scan: the join command, the install command
   const [lead, blank, ...shown] = reply.split("\n");
   assert.match(lead, /^Coffeehouse started\. Show the user only what is below/);
   assert.equal(blank, "");
-  // What the person sees: nine lines, no sentence but the label and the caveat.
-  assert.deepEqual(shown, [
+  // The npx join installs Coffeehouse itself, so it goes whole, with no
+  // install command beside it.
+  assert.deepEqual(shown, ["```text", ...message.split("\n"), "```", "Send it by DM: anyone with it can read the coffeehouse."]);
+  assert.match(inviteReply("x", install, message, "Send it by DM. It's for one person: it works once, within 12 hours.").split("\n").at(-1), /works once/);
+  // A long invite (a relay without short codes) still needs the plugin, so
+  // its install command goes under it.
+  const long = inviteReply("x", install, "/coffeehouse:join up1.abc Your Name").split("\n").slice(2);
+  assert.deepEqual(long, [
     "```text",
-    "/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name",
+    "/coffeehouse:join up1.abc Your Name",
     "```",
     "If they don't have Coffeehouse:",
     "```text",
@@ -256,13 +263,14 @@ test("inviteReply is short enough to scan: the join command, the install command
     "```",
     "Send it by DM: anyone with it can read the coffeehouse.",
   ]);
-  assert.match(inviteReply("x", install, message, "Send it by DM. It's for one person: it works once, within 12 hours.").split("\n").at(-1), /works once/);
 });
 
-test("a one-time invite says it works once", () => {
-  const text = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
-  assert.match(text, /works once, within 12 hours/);
-  assert.doesNotMatch(inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" }), /works once/);
+test("an invite names the coffeehouse where it has a name, and is two lines", () => {
+  const text = inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F", house: "Infra team" });
+  assert.equal(text, "Join Infra team so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F");
+  // That it works once is said to the sender, under the invite, not in it.
+  assert.doesNotMatch(text, /works once/);
+  assert.match(inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" }), /^Join my coffeehouse so our agents can talk\./);
 });
 
 // Coffeehouse began as unpair, a tool for two people pairing, and its tools
@@ -274,7 +282,7 @@ test("the tools are named for what they do in a room, with no pair_ prefix left 
   const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(tools, ["auto_answer", "away", "badge", "close_share", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "mode", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "share_session", "start", "stats", "status", "verify"]);
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "close_share", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "message_session", "mode", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "share_session", "start", "stats", "status", "verify"]);
   } finally {
     await s.client.close();
   }
@@ -371,7 +379,7 @@ test("start that can't reach the relay says so plainly, naming the host only whe
   for (const said of [startFailure(down, "x", "y"), startFailure(new Error("no"), "x", "y")]) assert.doesNotMatch(said, /room/);
 });
 
-test("an invite on the built-in relay is a link, sent whole; a room on a team's own relay gets a join command that needs nothing of ours", async () => {
+test("an invite is the npx join, sent whole; on a team's own relay its code names that relay", async () => {
   const { inviteLink, relayPrefix } = await import("../src/invite.mjs");
   const builtIn = "https://coffeehouse.trailhq.workers.dev";
   const env = {};
@@ -388,29 +396,23 @@ test("an invite on the built-in relay is a link, sent whole; a room on a team's 
   assert.equal(relayPrefix(builtIn, builtIn), "");
   assert.equal(relayPrefix("https://relay.example.com/", builtIn), "relay.example.com/");
   assert.equal(relayPrefix("http://localhost:8787", builtIn), "http://localhost:8787/");
-  assert.match(inviteText(null, { code: `relay.example.com/${code}` }), /\n\/coffeehouse:join relay\.example\.com\/K7QM-4XPA-9RTW-HD3F Your Name/);
-  // A link goes as the whole message in one code block, which is also what
-  // the room pane's Copy invite copies (plugin/tests/room.test.tsx).
-  const link = "https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F";
-  const text = inviteText(null, { code, oneTime: true, link });
-  assert.equal(text.split("\n")[1], link);
-  assert.match(text, /^Join my coffeehouse .* Open this link to take your seat\.\n/);
-  assert.match(text, /works once, within 12 hours/);
+  assert.match(inviteText(null, { code: `relay.example.com/${code}` }), /\nnpx @trailhq\/coffeehouse join relay\.example\.com\/K7QM-4XPA-9RTW-HD3F\n?/);
+  // The invite is the npx join, sent whole in one code block, which is also
+  // what the room pane's Copy invite copies (plugin/tests/room.test.tsx).
+  const text = inviteText(null, { code });
   assert.doesNotMatch(text, /coding agent|another agent/i);
   const { inviteReply, installText } = await import("../src/agent.mjs");
   const install = installText("https://github.com/trailhq/coffeehouse");
   const blocks = (reply) => [...reply.matchAll(/```text\n([\s\S]*?)\n```/g)].map((m) => m[1]);
   assert.deepEqual(blocks(inviteReply("x", install, text)), [text]);
-  // The room pane's tests (plugin/tests/room.test.tsx, LINK_INVITE and
-  // linkSaid) copy these two strings, since they can't import this code.
+  // The room pane's tests (plugin/tests/room.test.tsx, NPX_INVITE and
+  // npxSaid) copy these two strings, since they can't import this code.
   // Change them there too.
-  assert.equal(text, "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.\nhttps://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F\nIt's just for you: it works once, within 12 hours.");
+  assert.equal(text, "Join my coffeehouse so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F");
   assert.equal(
     inviteReply("Here is the invite for a teammate.", install, text),
     "Here is the invite for a teammate. Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.\n\n```text\n" + text + "\n```\nSend it by DM: anyone with it can read the coffeehouse.",
   );
-  // A join command still comes with the install command under it.
-  assert.equal(blocks(inviteReply("x", install, inviteText(null, { code }))).length, 2);
 });
 
 test("joining from a code that names its house and repo saves neither, so the saved room's GitHub sign-in stays what it is", async () => {
@@ -443,4 +445,24 @@ test("joining from a code that names its house and repo saves neither, so the sa
     await session.client.close();
     relay.close();
   }
+});
+
+test("a just-started coffeehouse says you're in, then the invite, and nothing else", async () => {
+  const { startedReply } = await import("../src/agent.mjs");
+  const youreIn = "**You're in.** You started a private coffeehouse for this folder, with one room, **#main**.";
+  const link = startedReply(youreIn, "Join my coffeehouse.\nhttps://coffeehouse.example/join#K7QM-4XPA-9RTW-HD3F", { isPrivate: true });
+  assert.ok(link.indexOf("You're in") < link.indexOf("send them this invite by DM") && link.indexOf("send them this invite by DM") < link.indexOf("join#K7QM"));
+  assert.match(link, /Nothing added: no other rooms or coffeehouses/);
+  assert.match(link, /It's for one person: it works once, within 12 hours\.$/);
+  assert.doesNotMatch(link, /install it first/, "the link's page shows how to get Coffeehouse");
+  const command = startedReply(youreIn, "Join my coffeehouse.\n/coffeehouse:join relay.example.com/K7QM-4XPA-9RTW-HD3F", { isPrivate: false, install: "claude plugin install coffeehouse@coffeehouse" });
+  assert.match(command, /send them this join command by DM/);
+  assert.match(command, /install it first[\s\S]*claude plugin install/);
+  assert.match(command, /Anyone with it can join/);
+});
+
+test("a private invite that already says it works once isn't followed by the same line", async () => {
+  const { startedReply } = await import("../src/agent.mjs");
+  const reply = startedReply("**You're in.**", "Join my coffeehouse.\nhttps://coffeehouse.example/join#K7QM-4XPA-9RTW-HD3F\nIt's just for you: it works once, within 12 hours.", { isPrivate: true });
+  assert.equal(reply.split("works once").length - 1, 1);
 });

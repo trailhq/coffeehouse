@@ -59,6 +59,10 @@ export type Move = {
   body?: string
   why?: string
   others?: string[]
+  // A message to the whole room, naming nobody: For you lists it for
+  // everyone else, a day. `asks`: it is a question. Absent from an older script.
+  toRoom?: boolean
+  asks?: boolean
   // What has been done about it: handed to Claude here, On it or Done by
   // someone, replies. Absent from an older script, or when nothing was.
   acted?: Acted[]
@@ -93,10 +97,20 @@ export type Fresh = Badge & { seq: number; from: string; kind: string; to: strin
 // What the pane draws: outside a room, the room itself, or why it can't be read.
 // Another coffeehouse of the person's: its name, how much is for them
 // there, and the newest open question to them, if any. `home`: this
-// folder's own, listed while the pane shows another.
-export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean }
+// folder's own, listed while the pane shows another. `here`: a repo in the
+// folder this session works in, listed first.
+export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean; here?: boolean }
+// Sessions shared through Coffeehouse, apart from the person's coffeehouses:
+// the ones they shared, with how many questions wait there and the link, and
+// the ones of others they joined, and whether that session can answer now.
+// `left`: "Closes in 23h"; null for one with no end.
+export type SharedHere = { house: string; topic: string; left: string | null; open: number; link: string | null }
+export type VisitHere = { house: string; host: string; topic: string; left: string | null; hostOpen: boolean }
+export type SharedSessions = { shared: SharedHere[]; visiting: VisitHere[] }
 export type RoomView =
-  | { kind: 'outside' }
+  // Outside a coffeehouse: the person's coffeehouses, this folder's repos'
+  // first, to move this session to one. Absent when there is none.
+  | { kind: 'outside'; houses?: OtherHouse[]; sessions?: SharedSessions }
   | { kind: 'error'; why: string }
   | {
       kind: 'room'
@@ -123,6 +137,17 @@ export type RoomView =
       // The coffeehouse shown is one made for a session the person shared
       // (share_session): the pane offers to close it.
       shared?: boolean
+      // Every one of those, and every one of others' the person visits;
+      // and, with one of them on screen, which it is.
+      sessions?: SharedSessions
+      share?: SharedHere
+      visit?: VisitHere
+      // The switcher moved this session here: the name of the folder's own
+      // coffeehouse, to go back to.
+      ownHouse?: string
+      // The switcher moved this session here, from a folder in this
+      // coffeehouse's ownHouse or, without one, in none.
+      moved?: boolean
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]
@@ -185,6 +210,16 @@ export type RoomView =
       // What each teammate is good for and doing now, by name, from their
       // pull requests. Empty from an older script.
       work: Record<string, PersonWork>
+      // Teammates who came into the coffeehouse for the first time a little
+      // while ago, by name, until the person welcomes them or next writes.
+      // Absent when there are none, and from an older script.
+      arrived?: string[]
+      // When the first of them was seen (ms): a message in the room since
+      // then ends the arrival screen. Absent with `arrived`.
+      arrivedAt?: number
+      // Whose invite the person joined with, when the invite said. A
+      // teammate's name: shown, never acted on.
+      invitedBy?: string
       // A hand-over of the coffeehouse: an offer to me (Accept, Decline), my
       // own offer waiting on someone (Cancel), and the last one made, until
       // this folder's pane has said it. Null when there is none.
@@ -211,6 +246,8 @@ export type Said = {
   to: string[]
   ago: string
   minutes: number
+  // When it was said (ms); absent from an older script.
+  at?: number
   body: string
   answered?: boolean
   agent?: string
@@ -289,7 +326,7 @@ export type OpenRoom = Place & { file: string; here: boolean; invite?: string }
 export type ListedRoom = { index: number; label: string; visibility: 'public' | 'private'; joinable: boolean; ask: string[]; members?: number }
 export type RoomsHere = {
   // asked: this folder's room is listed for its repo with only whom to ask.
-  here: Place & { noFolder: boolean; repo: boolean; published: boolean; asked?: boolean }
+  here: Place & { noFolder: boolean; repo: boolean; github?: boolean; published: boolean; asked?: boolean }
   name: string | null
   // The rooms the relay lists for this folder's repo, as the last start
   // found them (none until then): by their number in that list.
@@ -300,7 +337,13 @@ export type RoomsHere = {
 // The invite made from the room pane in a room of one: the two messages a
 // teammate is sent (install steps, then the invite), and whether the code is
 // for one person (a private room's).
-export type MadeInvite = { install: string; join: string; oneTime: boolean }
+// An invite that another was generated after: n is its number, counted in
+// this pane from 1; madeAt is when.
+export type SentInvite = { n: number; madeAt: number; install: string; join: string; oneTime: boolean }
+// n and madeAt as above, for the invite on show; sent: the earlier ones,
+// newest first. shown: false for the one made as a private coffeehouse
+// opens, which waits out of sight until Generate an invite is pressed.
+export type MadeInvite = { install: string; join: string; oneTime: boolean; n?: number; madeAt?: number; sent?: SentInvite[]; shown?: boolean }
 // The message a reply in the new pane's message box answers.
 export type HouseReply = { seq: number; from: string; kind: string }
 // A screen of the new room pane (house.tsx), with what it shows: the room,
@@ -320,6 +363,8 @@ export type HouseScreen =
   | { kind: 'howto' }
   // The person's coffeehouses, from the name in the top row.
   | { kind: 'houses' }
+  // The sessions they shared, and the ones they visit.
+  | { kind: 'sessions' }
   // Decisions, the first tab: what waits on the person's answer, from
   // teammates and from their own sessions; and its two pages, the rules
   // that answer for them and what was answered today.
@@ -348,6 +393,10 @@ declare module 'claude-code' {
       houseHeard: Shaped<Heard[] | null>
       houseShown: number
       houseOffline: boolean
+      // Show was pressed on the earlier invites still open.
+      houseEarlierOpen: boolean
+      // The header's menu (Visit, How to use, Settings) is open, in the app.
+      houseMoreOpen: boolean
       houseMaking: boolean
       houseInvite: Shaped<MadeInvite | null>
       houseCopied: boolean
@@ -397,6 +446,19 @@ declare module 'claude-code' {
       houseJoining: Shaped<OpenRoom | null>
       houseSetupName: string | null
       houseStartError: string | null
+      // The start screen's steps: Set up open, the coffeehouse's name as
+      // typed (null: its repo's), the relay older than private coffeehouses
+      // (so this one will be public), the invite field open, and every other
+      // coffeehouse listed (See more).
+      houseSettingUp: boolean
+      houseNameTyped: string | null
+      houseAsPublic: boolean
+      housePasting: boolean
+      houseSeat: { invite: string; house: string | null } | null
+      // When the person joined this folder's coffeehouse in this session,
+      // for the "You're in" screen; null once they send something or leave.
+      houseJoinedAt: number | null
+      houseAllOthers: boolean
       // The message last marked ✓ done in the room pane, for its Undo line
       // (with the kept replied copy it took off, to put back);
       // and the replies whose original is opened whole.

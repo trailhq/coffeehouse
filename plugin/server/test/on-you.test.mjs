@@ -50,7 +50,8 @@ test("another coffeehouse is counted by what its For you lists, read or not, and
   const told = () => JSON.stringify(hook(here, ["prompt"]));
 
   // A message to everyone, a question you marked done, and one you answered
-  // from another session: all unread, none of them yours to do.
+  // from another session: all unread. The two questions are dealt with; the
+  // message to everyone is For you's to list, for a day, as one to the room.
   say(there, { from: "Prathamesh", kind: "tell", body: "Results from the memory benchmark are up." });
   const done = say(there, { from: "Karan", kind: "ask", body: "Can you look at the draft?", to: ["Me"] });
   say(there, { from: "Me", kind: "react", body: "done", reply_to: done.seq, to: ["Karan"] });
@@ -58,15 +59,15 @@ test("another coffeehouse is counted by what its For you lists, read or not, and
   say(there, { from: "Me", kind: "answer", body: "Yes, it went out.", reply_to: asked.seq, to: ["Shubhra"] });
   // Unread and for you as messages, which is what the switcher used to count.
   assert.equal(there.news().forMe, 3);
-  assert.deepEqual(listed(), []);
-  assert.deepEqual([count().forMe, count().ask], [0, null]);
-  assert.equal(hook(here, ["status", "--pane"]).otherHouses, undefined);
+  assert.deepEqual(listed().map((x) => [x.who, x.kind, x.toRoom]), [["Prathamesh", "note", true]]);
+  assert.deepEqual([count().forMe, count().ask], [1, null]);
+  // It asks nothing of the person, so the agent isn't told of it.
   assert.doesNotMatch(told(), /opencore/);
 
   // A question to you: counted, quoted while unread, and the agent hears of it.
   say(there, { from: "Prathamesh", kind: "ask", body: "What are you thinking for the next memory bench?", to: ["Me"] });
-  assert.equal(listed().length, 1);
-  assert.equal(count().forMe, 1);
+  assert.equal(listed().length, 2);
+  assert.equal(count().forMe, 2);
   assert.deepEqual([count().ask.from, count().ask.room], ["Prathamesh", "main"]);
   assert.match(count().ask.quote, /^What are you thinking/);
   assert.match(told(), /\\"Prathamesh\\" asked your user in the coffeehouse \\"opencore\\"/);
@@ -74,8 +75,8 @@ test("another coffeehouse is counted by what its For you lists, read or not, and
   // Read but not answered: still on you, as For you keeps it; no longer
   // quoted as new, and the agent isn't told again.
   there.markRead(seq);
-  assert.equal(listed().length, 1);
-  assert.deepEqual([count().forMe, count().ask], [1, null]);
+  assert.equal(listed().length, 2);
+  assert.deepEqual([count().forMe, count().ask], [2, null]);
   assert.doesNotMatch(told(), /opencore/);
 
   // An answer to your own question, read: For you lists it until you reply
@@ -85,9 +86,9 @@ test("another coffeehouse is counted by what its For you lists, read or not, and
   there.markRead(seq);
   assert.deepEqual(
     listed().map((x) => x.kind),
-    ["answered", "answer"],
+    ["answered", "answer", "note"],
   );
-  assert.equal(count().forMe, 2);
+  assert.equal(count().forMe, 3);
 });
 
 test("this coffeehouse's line leads with what For you lists here, and counts each other room by it", () => {
@@ -103,8 +104,8 @@ test("this coffeehouse's line leads with what For you lists here, and counts eac
   // For you, and never in Needs you: the answer to your own question.
   const mine = say(here, { from: "Me", kind: "ask", body: "Is staging on the new relay?", to: ["Sam"] });
   say(here, { from: "Sam", kind: "answer", body: "Since this morning.", reply_to: mine.seq, to: ["Me"] });
-  // Another room you follow, of two people: a note to everyone (for you as
-  // a message, not in For you) and a question to you by name.
+  // Another room you follow, of two people: a note to everyone (For you
+  // lists it, as one to the room) and a question to you by name.
   const PRICING = "0123456789abcdef";
   here.saveRooms([{ id: PRICING, name: "pricing", visibility: "public", joined: true, members: ["Me", "Priya"], lastSeq: 2, lastTs: Date.now(), createdBy: "Priya" }]);
   const pricing = here.inner(PRICING);
@@ -119,17 +120,20 @@ test("this coffeehouse's line leads with what For you lists here, and counts eac
     s.roomAsks.map((a) => a.who),
     ["Sam"],
   );
-  // What For you lists in this room is what the line leads with.
+  // What For you lists in this room is what the line leads with. Sam's
+  // question to the room is among it, marked as asked of the room: the line
+  // says that one from roomAsks.
   assert.deepEqual(
     s.notesForMe.map((n) => [n.who, n.kind]),
     [
       ["Sam", "answer"],
       ["Priya", "tell"],
+      ["Sam", "asked"],
     ],
   );
-  // pricing is counted by its For you: the question, not the note.
+  // pricing is counted by its For you: the question, and the note to everyone.
   const room = s.elsewhere.find((e) => e.name === "pricing");
-  assert.equal(room.forYou, 1);
+  assert.equal(room.forYou, 2);
   assert.equal(room.forMe, 2);
   assert.equal(room.ask.from, "Priya");
   // Everything For you lists is on the line: here, or in another room's count.
@@ -139,5 +143,32 @@ test("this coffeehouse's line leads with what For you lists here, and counts eac
   // Marked done in pricing: gone from For you, and from the count.
   pricing.appendMessage({ seq: 3, id: "p3", ts: Date.now(), from: "Me", kind: "react", body: "done", reply_to: 2, to: ["Priya"] });
   const after = hook(here, ["status", "--pane"]).elsewhere.find((e) => e.name === "pricing");
-  assert.deepEqual([after.forYou, after.ask], [0, null]);
+  assert.deepEqual([after.forYou, after.ask], [1, null]);
+});
+
+// Done on a message to the whole room is the person's own note, kept by the
+// real hook: in "main" too (which isn't a room name by isRoomName), and
+// for a question to the room the line stops saying it was asked.
+test("Done on a message to the whole room clears it from For you and the line, in main too", () => {
+  seq = 0;
+  const home = tmp("coffeehouse-cleared-home-");
+  const here = joined(home, path.join(tmp("coffeehouse-cleared-"), "todos"), { id: "t1" });
+  here.updateState({ members: ["Me", "Alice"], presenceKnown: true });
+  const note = say(here, { from: "Alice", kind: "tell", body: "Lunch is here." });
+  const ask = say(here, { from: "Alice", kind: "ask", body: "Who has the keys?" });
+  const status = () => hook(here, ["status", "--pane"]);
+  const yours = () => status().moves.yours.map((x) => x.seq).sort();
+  assert.deepEqual(yours(), [note.seq, ask.seq]);
+  assert.equal(status().roomAsks.length, 1);
+
+  assert.deepEqual(hook(here, ["cleared", "main", String(note.seq)]), { ok: true });
+  assert.deepEqual(yours(), [ask.seq]);
+  assert.deepEqual(hook(here, ["cleared", "main", String(ask.seq)]), { ok: true });
+  assert.deepEqual(yours(), []);
+  assert.deepEqual(status().roomAsks, []);
+  // Nothing was sent: no reaction is in the room for anyone else to see.
+  assert.equal(here.messages().some((m) => m.kind === "react"), false);
+  // What can't be kept says why, so the pane can tell the person.
+  assert.equal(typeof hook(here, ["cleared", "Not A Room", "1"]).why, "string");
+  assert.equal(typeof hook(here, ["cleared", "main", "x"]).why, "string");
 });

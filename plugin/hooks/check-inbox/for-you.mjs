@@ -8,10 +8,12 @@ import { firstWords } from "../../server/src/inbox.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../../server/src/pr-state.mjs";
+import { passedOn } from "../../server/src/mode.mjs";
+import { isStuck } from "../../server/src/session-links.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../../server/src/moves.mjs";
 import { WAKE_MARK, isShortWake } from "../../server/src/wake.mjs";
-import { MAIN_ROOM, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
-import { args, emit, event, folderHouse, house, input, looking, room, SCRIPT, store } from "./setup.mjs";
+import { MAIN_ROOM, houseKey, isWithin, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
+import { AGENT, args, emit, event, focused, folderHouse, house, input, looking, ownHouse, room, SCRIPT, store } from "./setup.mjs";
 import { ago, suggestedOpen, whole } from "./shared.mjs";
 
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
@@ -58,8 +60,47 @@ function onStarted() {
   }
 }
 
+// Messages to a whole room that the person cleared from For you with Done,
+// kept on this machine (cleared.json, "<room>#<seq>": when). Nothing is
+// sent: the sender isn't told, and a question to the room stays open for
+// everyone else.
+function clearedIn(h) {
+  try {
+    const kept = h.readJson("cleared.json", {});
+    return kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+  } catch {
+    return {};
+  }
+}
+
+// Whether the person cleared this message of this coffeehouse's room.
+export function wasCleared(roomName, seq) {
+  return Object.hasOwn(clearedIn(house), `${roomName}#${seq}`);
+}
+
+// `cleared <room> <seq>`: Done, pressed on a room message's row in the pane.
+// Answers { ok: true } once it is kept, or { why } when it couldn't be, so
+// the pane can say so: a row that stays with nothing said looks broken.
+function onCleared() {
+  if (!room) return emit({ why: "this folder isn't in a coffeehouse" });
+  try {
+    const [, where, seqText] = args;
+    const seq = Number(seqText);
+    // The first room is "main", which isRoomName leaves out (it names the
+    // rooms started inside a coffeehouse).
+    if (!(where === MAIN_ROOM || isRoomName(where ?? "")) || !Number.isInteger(seq) || seq <= 0) return emit({ why: "that message couldn't be found" });
+    const kept = clearedIn(house);
+    kept[`${where}#${seq}`] = Date.now();
+    const newest = Object.entries(kept).filter(([, at]) => Number.isFinite(at)).sort((a, b) => b[1] - a[1]).slice(0, 500);
+    house.writeJson("cleared.json", Object.fromEntries(newest));
+    emit({ ok: true });
+  } catch (err) {
+    emit({ why: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { prs: onPrs, work: onWork, started: onStarted, "clear-move": onClearMove };
+export const events = { prs: onPrs, work: onWork, started: onStarted, cleared: onCleared, "clear-move": onClearMove };
 
 // Claude waiting on the person in a chat working on an ask (a permission
 // question, or a question for them): For you says Needs input.
@@ -119,21 +160,32 @@ export function trackAsks() {
 }
 
 // Every other coffeehouse of the person's on this computer, with its For you
-// (forYouIn): [{ name, home, yours }]. Read once per run (otherHousesRead):
-// the status names them twice. While the pane shows another one (--house),
-// this folder's own coffeehouse is among them, marked `home`.
+// (forYouIn): [{ name, here, home, yours }]. Read once per run
+// (otherHousesRead): the status names them twice. Those of the repos in the
+// folder this session works in are marked `here` (one of their folders is in
+// it, or it is in one of theirs). While the pane shows another one (--house),
+// or the session was moved to another one, this folder's own coffeehouse is
+// among them, marked `home`.
 function otherHousesForYou() {
   if (otherHousesRead) return otherHousesRead;
   try {
     const cache = readPrCache(homeDir());
-    otherHousesRead = otherHouses(homeDir(), room ? store : null).map((h) => {
+    const ownKey = focused && ownHouse.room() ? houseKey(ownHouse.room()) : null;
+    const mine = ownHouse.projectDir;
+    const inThisFolder = (h) => (h.folders ?? [h.folder]).some((f) => isWithin(f, mine) || isWithin(mine, f));
+    otherHousesRead = otherHouses(homeDir(), room ? store : null).filter((h) => h.kind !== "visit").map((h) => {
       let yours = [];
       try {
         yours = forYouIn(h.store, cache);
+        // In a live share its own session answers; the person is told of
+        // what it passed to them, and of what it couldn't answer. A visit is told of only where it is shown
+        // (links.mjs).
+        if (h.store.sharedKind() === "live") yours = yours.filter((x) => !isAskMove(x) || passedOn(h.store, x.seq) || isStuck(homeDir(), h.store.room()?.room, x.seq));
       } catch {
         // One coffeehouse's files are never worth failing the others'.
       }
-      return { name: cleanLabel(h.name) || "another coffeehouse", home: Boolean(looking && h.store.dir === folderHouse.dir), yours };
+      const home = (looking && h.store.dir === folderHouse.dir) || (!looking && focused && h.key === ownKey);
+      return { name: cleanLabel(h.name) || "another coffeehouse", here: inThisFolder(h), home: Boolean(home), kind: h.kind, yours };
     });
   } catch {
     // Another coffeehouse's files are never worth failing this one's status.
@@ -150,19 +202,24 @@ function askAmong(items) {
 }
 
 // Every other coffeehouse of the person's on this computer, quiet ones too,
-// with what is for them there: the pane's switcher lists them all. By name.
+// with what is for them there: the pane's switcher lists them all. Those of
+// the repos in the folder this session works in come first, marked `here`,
+// then the rest, each by name.
 // `forMe` is how many items that coffeehouse's For you lists, so the count
 // beside its name and on the line above the prompt is what the person finds
 // when they open it. `ask` is a question among them they haven't read yet:
 // the line and a toast quote it until it is read, the count stays until it
 // is answered or done, as For you keeps it.
 export function allOtherHouses() {
-  return otherHousesForYou().map((h) => ({
+  const all = otherHousesForYou().map((h) => ({
+    ...(h.here && { here: true }),
     house: h.name,
     forMe: h.yours.length,
     ask: askAmong(h.yours.filter((x) => x.unread)),
     ...(h.home && { home: true }),
+    ...(h.kind && { kind: h.kind }),
   }));
+  return [...all.filter((h) => h.here), ...all.filter((h) => !h.here)];
 }
 
 // What is for the person in their other coffeehouses on this computer (see
@@ -185,13 +242,16 @@ export function otherHousesNews() {
 export function otherHousesLine() {
   const news = otherHousesForYou()
     .map((h) => {
-      const fresh = h.yours.filter((x) => x.unread);
+      // Not a message to a whole room there: For you lists it and the
+      // person's own counts have it, but it asks nothing of them, so the
+      // agent isn't told of it on a prompt about something else.
+      const fresh = h.yours.filter((x) => x.unread && !x.toRoom);
       return { house: h.name, forMe: fresh.length, ask: askAmong(fresh) };
     })
     .filter((n) => n.forMe > 0);
   if (!news.length) return "";
   const said = news.map((n) => (n.ask ? `${JSON.stringify(n.ask.from)} asked your user in the coffeehouse "${n.house}"${n.ask.room !== MAIN_ROOM ? ` (room "${n.ask.room}")` : ""}` : `${n.forMe} message(s) for your user in the coffeehouse "${n.house}"`));
-  return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise mention them in a line.`;
+  return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise ${AGENT === "codex" ? "don't mention them unless your user asks: Codex shows nothing else of Coffeehouse's, so the line would read as noise" : "mention them in a line"}.`;
 }
 
 // Every room of this coffeehouse the person is in, each with its own store:
@@ -235,12 +295,20 @@ function onClearMove() {
   emit({ ok });
 }
 
+// A room's messages as For you reads them. In a live share a visitor's
+// question names nobody, and is still the sharer's (forMe in store.mjs).
+function asAsked(st, me) {
+  if (st.sharedKind() !== "live") return st.messages();
+  return st.messages().map((m) => (m.kind === "ask" && m.from !== me && !m.to?.length ? { ...m, to: [me] } : m));
+}
+
 // movesOf for each of `stores` (roomStoresOf), as `me`, less what was
-// `cleared` (clearedMoves), with each room's
+// `cleared` (clearedMoves) and the messages to the whole room in
+// `clearedHere` (clearedIn), with each room's
 // reactions and the pull request state in `cache`: [{ name, st, found }].
 // A room that can't be read is left out. whoseMove and forYouIn both read
 // it, so what For you lists and what is counted for you are one rule.
-function movesByRoom(stores, me, names, cache, cleared) {
+function movesByRoom(stores, me, names, cache, cleared, clearedHere = {}) {
   const signedIn = Boolean(cache.hosts?.length);
   const out = [];
   for (const { name, st } of stores) {
@@ -255,7 +323,10 @@ function movesByRoom(stores, me, names, cache, cleared) {
         }
       }
       const drafts = suggestedOpen(st.pending().toAnswer, st);
-      const found = movesOf({ messages: st.messages(), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
+      // The messages to the whole room the person cleared in this room
+      // (clearedIn), by message number.
+      const clearedSeqs = new Set(Object.keys(clearedHere).filter((k) => k.startsWith(`${name}#`)).map((k) => Number(k.slice(name.length + 1))));
+      const found = movesOf({ messages: asAsked(st, me), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, cleared: clearedSeqs, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
       out.push({ name, st, found: { ...found, yours: found.yours.filter((x) => !x.clear || !cleared.includes(x.clear)) } });
     } catch {
       continue;
@@ -271,7 +342,7 @@ function forYouIn(h, cache) {
   const me = h.room()?.name;
   if (!me) return [];
   const others = (h.state().members || []).filter((m) => m !== me && isPlainName(m));
-  return movesByRoom(roomStoresOf(h), me, [me, ...others], cache, clearedMoves(h)).flatMap(({ name, st, found }) => {
+  return movesByRoom(roomStoresOf(h), me, [me, ...others], cache, clearedMoves(h), clearedIn(h)).flatMap(({ name, st, found }) => {
     const unread = new Set(st.unread().map((m) => m.seq));
     return found.yours.map((x) => ({ ...x, room: name, unread: unread.has(x.seq) }));
   });
@@ -293,7 +364,7 @@ export function whoseMove(names) {
   const cache = readPrCache(homeDir());
   const signedIn = Boolean(cache.hosts?.length);
   const all = { yours: [], waiting: [], closed: [] };
-  for (const { name, st, found } of movesByRoom(roomStores(), room.name, names, cache, clearedMoves(house))) {
+  for (const { name, st, found } of movesByRoom(roomStores(), room.name, names, cache, clearedMoves(house), clearedIn(house))) {
     const acted = actedOn(st, name);
     for (const k of ["yours", "waiting", "closed"]) all[k].push(...found[k].map((x) => ({ ...x, room: name, ...(k !== "closed" && acted(x) ? { acted: acted(x) } : {}) })));
   }

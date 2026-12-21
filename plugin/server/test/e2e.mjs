@@ -72,7 +72,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["auto_answer", "away", "badge", "close_share", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "mode", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "share_session", "start", "stats", "status", "verify"]);
+assert.deepEqual(tools, ["auto_answer", "away", "badge", "close_share", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "message_session", "mode", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "share_session", "start", "stats", "status", "verify"]);
 
 const started = await a.call("start", { name: "Prathamesh", visibility: "public" });
 const invite = inviteIn(started);
@@ -135,9 +135,9 @@ const statusOf = (dir, ...args) =>
       env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "" },
     }).toString(),
   );
-// Shrish asked the whole room, not Prathamesh by name, so For you doesn't
-// list it and neither does "asked you" (#230): the line says Shrish asked
-// the room.
+// Shrish asked the whole room, not Prathamesh by name, so it isn't said as
+// "asked you" (#230): For you lists it as one to the room, and the line says
+// Shrish asked the room.
 const askedRoom = statusOf(dirA);
 assert.deepEqual(askedRoom.waitingOnMe, []);
 assert.deepEqual(askedRoom.roomAsks, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);

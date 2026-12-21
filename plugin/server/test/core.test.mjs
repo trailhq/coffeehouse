@@ -759,7 +759,7 @@ test("a session in a repo that publishes its room is offered it, and asked befor
   const out = JSON.parse(sessionHook(home, repo)).hookSpecificOutput.additionalContext;
   assert.match(out, /This repo has a coffeehouse/);
   assert.match(out, /don't join unless they say yes/);
-  assert.match(out, /Ask what name/);
+  assert.match(out, /What name do you want to join with\?/);
   // No room published: no offer to join; that Coffeehouse is installed, and
   // to help invite teammates, is said in every session until there's a room
   // (see invite-by-default.test.mjs).

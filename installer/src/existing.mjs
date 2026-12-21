@@ -24,7 +24,7 @@ function readJson(file) {
   }
 }
 
-function dirs(dir) {
+export function dirs(dir) {
   try {
     return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(dir, d.name));
   } catch {

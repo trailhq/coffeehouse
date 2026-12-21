@@ -29,14 +29,17 @@ export function parseStatus(text) {
   return { inRoom: true, name: m[1], room: m[2], relayUrl: m[3], label, connected, notConnected };
 }
 
-// The text blocks of an invite answer: [install steps, invite] (agent.mjs,
-// inviteReply), and the code or up1. invite inside the second.
+// The text blocks of an invite answer (agent.mjs, inviteReply): the invite,
+// after install steps where an older server still gives them, and the code
+// or up1. invite inside it.
 export function parseInvite(text) {
   const blocks = [...text.matchAll(/```text\n([\s\S]*?)\n```/g)].map((m) => m[1]);
   // The invite is the block with the code in it, wherever it comes.
   const invite = blocks.find((b) => /\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b|\bup1\./.test(b)) ?? blocks.at(-1) ?? null;
   const code = invite?.match(/\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b/)?.[0] ?? invite?.match(/\bup1\.[A-Za-z0-9_.-]+/)?.[0] ?? null;
-  return { blocks, code, oneTime: /works once/.test(invite ?? "") };
+  // That it works once is said beside the invite now, not inside it (an
+  // older server said it in the invite itself): either way it is one-time.
+  return { blocks, code, oneTime: /works once/.test(invite ?? "") || /works once/.test(text) };
 }
 
 // "No room was started: this repo already has one…" (server.mjs,
@@ -61,6 +64,21 @@ export class Room {
   async status() {
     const { text, isError } = await this.server.call("status");
     return isError ? { inRoom: false, error: text } : { ...parseStatus(text), text };
+  }
+
+  // What a code opens, joining nothing: { share: true, by, topic, name } for a
+  // shared session, name being one this person is known by here, or null;
+  // { share: false } for anything else, with `over` when it was one that has
+  // ended, in the server's words.
+  async peek(invite) {
+    const { text, isError } = await this.server.call("join", { invite, peek: true }, 30_000);
+    if (isError) return { share: false, ...(/^this (shared session expired|coffeehouse was closed)$/.test(text.trim()) && { over: text.trim() }) };
+    try {
+      const { share, by, topic, name } = JSON.parse(text);
+      return share === true ? { share, by, topic, name } : { share: false };
+    } catch {
+      return { share: false };
+    }
   }
 
   // { ok, text } with the server's own words on failure.
