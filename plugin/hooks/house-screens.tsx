@@ -879,6 +879,36 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
   }
+  // The same people on Decisions, where what waits on you comes first: one
+  // row of faces with a name under each, then how many more there are. A
+  // press opens that person, with Ask on their page.
+  const STRIP = 6
+  const stripCell = (k: string, label: string, run: () => void, top: RenderNode, under: string) => (
+    <Box key={`${k}-cell`} width="16%" flexShrink={0} minWidth={0} flexDirection="column">
+      <Button key={pressedKey(k)} label={label} plain onPress={pressing(k, run)} hover={{ color: 'text' }}>
+        <Box flexDirection="column" alignItems="center" gap="xs" minWidth={0} paddingY="xs" borderStyle="round" borderColor={CLEAR}>
+          {top}
+          <Box minWidth={0} width="100%" justifyContent="center"><Text size="caption" dimColor wrap="truncate-end">{under}</Text></Box>
+        </Box>
+      </Button>
+    </Box>
+  )
+  const peopleStrip = () => {
+    const order = ranked()
+    const off = people.offline.length
+    const fits = order.length <= STRIP && !off
+    const shown = fits ? order : order.slice(0, STRIP - 1)
+    const more = order.length - shown.length
+    return (
+      <Box key="happening" flexDirection="row" alignItems="flex-start" {...edge}>
+        {shown.map(s => {
+          const k = `pc-${keyOf(s.name)}`
+          return stripCell(k, `Open ${s.me ? 'you' : s.name}${s.state === 'idle' ? ', idle' : ''}`, () => act.go({ kind: 'person', name: s.name }), face(`${k}-face`, s, 32, s.state, 'characters'), s.me ? 'You' : s.name)
+        })}
+        {fits ? null : stripCell('pc-sum', `Everyone: ${more ? `${more} more online, ` : ''}${off} offline`, () => act.go({ kind: 'people' }), <Box height={2} alignItems="center" justifyContent="center"><Text weight="semibold">{more ? `+${more}` : String(off)}</Text></Box>, more ? 'more' : 'offline')}
+      </Box>
+    )
+  }
   // The page Show all opens: everyone, the same cards, then who's offline.
   const everyoneScreen = () => {
     const order = ranked()
@@ -927,7 +957,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
   }
-  const happening = () => joined?.length ? joinedBlock(joined) : arriving ? arrivalBlock(arriving) : !graphic && !alone ? peopleLine() : Pic && !alone ? peopleGrid() : (
+  const happening = () => joined?.length ? joinedBlock(joined) : arriving ? arrivalBlock(arriving) : !graphic && !alone ? peopleLine() : Pic && !alone ? (d.allTabs ? peopleGrid() : peopleStrip()) : (
     <Box key="happening" flexDirection="column" gap="xs">
       {alone ? null : sectionHead('happening-h', "Here's what's up", 0, false)}
       {alone ? (

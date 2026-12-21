@@ -2932,6 +2932,25 @@ const linkSteps = (links: string[]) => (argv: readonly string[]) => {
   return {}
 }
 
+test("who's here is one row of faces on Decisions, five and how many more, and either opens (desktop)", async ($, on) => {
+  const names = ['Anay', 'Bela', 'Chetan', 'Divya', 'Esha', 'Farid', 'Gita', 'Hari', 'Isha']
+  const crowd = { ...FED, members: [{ name: 'Shrish', me: true, state: 'active' }, ...names.map(name => ({ name, state: 'active' }))], memberCount: 10 } as unknown as Status
+  await house($, on, 'desktop', true, crowd, { ...FIRST_TIME })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const faces = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, '')).filter(k => /^pc-/.test(k) && k !== 'pc-sum' && !k.endsWith('-ping'))
+  expect(await faces()).toHaveLength(5)
+  const t = await texts(ui)
+  expect(t).toContain('You')
+  const more = t.find(x => /^\+\d+$/.test(x))
+  expect(more).toBeTruthy()
+  await pressKeyed(ui, 'pc-sum')
+  expect((await faces()).length).toBe(5 + Number(more!.slice(1)))
+  await pressKeyed(ui, 'back')
+  await pressKeyed(ui, (await faces())[1]!)
+  expect((await ui.findAll({ type: 'Button' })).some(b => String(b.key).startsWith('back'))).toBe(true)
+  await ui.unmount()
+})
+
 for (const surface of ['desktop', 'terminal'] as const) {
   test(`the pane opens on Decisions, with who's here on it, and its only tabs are Todos and Decisions (${surface})`, async ($, on) => {
     await house($, on, surface, true, FED, { ...FIRST_TIME })
