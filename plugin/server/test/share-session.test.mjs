@@ -175,18 +175,30 @@ test("the fresh session gets no tools, no settings and nothing of Coffeehouse's,
   await assert.rejects(askFresh({ prompt: "p", system: "s", env: { ...process.env, COFFEEHOUSE_CLAUDE: "/no/such/claude" } }));
 });
 
-test("the share's preview page shows the session, escaped, and is only the person's", async () => {
+test("the share's preview page reads as visitors would read it, escaped, and is only the person's", async () => {
   const { writePreviewPage } = await import("../src/share-page.mjs");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ch-preview-"));
-  const url = writePreviewPage(home, "k".repeat(43), { entries: [{ kind: "user", text: "<script>x</script> why?" }, { kind: "tool", tool: "Read", input: { file_path: "src/a.js" }, result: "1\n2\n3\n4\n5" }], removed: { secrets: 1 } }, { name: "Anay", topic: "the crash", summary: "three fixes" });
+  const entries = [
+    { kind: "user", text: "<script>x</script> why?" },
+    { kind: "tool", tool: "Read", input: { file_path: "src/<b>.js" }, result: "what came back" },
+    { kind: "assistant", text: "**Because** of `<i>`.\n\n[x](https://e.example/\"onclick=)\n\n- one <img src=x>" },
+    { kind: "user", text: "fix it then" },
+  ];
+  const url = writePreviewPage(home, "k".repeat(43), { entries, removed: { secrets: 1 } }, { name: "Anay", topic: "the crash", summary: "three fixes" });
   const file = new URL(url).pathname;
   const html = fs.readFileSync(file, "utf8");
   assert.ok(file.startsWith(home));
   assert.equal(fs.statSync(file).mode & 0o077, 0);
   assert.match(html, /&lt;script&gt;x&lt;\/script&gt; why\?/);
-  assert.doesNotMatch(html, /<script\b/i);
-  assert.match(html, /Read\(src\/a\.js\)/);
-  assert.match(html, /\+2 lines/);
+  assert.doesNotMatch(html, /<script\b|<img\b|<b>|<i>|"onclick/i);
+  assert.match(html, /<strong>Because<\/strong> of <code>&lt;i&gt;<\/code>/);
+  assert.match(html, /Worked through 1 step</);
+  assert.match(html, /Read src\/&lt;b&gt;\.js/);
+  assert.doesNotMatch(html, /what came back/);
+  assert.equal(html.match(/Directly ask Anay’s Claude session/g).length, 2, "beside the session and at its end");
+  assert.equal(html.match(/npx -y @trailhq\/coffeehouse@latest join X/g).length, 2);
+  assert.equal(html.match(/\/coffeehouse:join X/g).length, 2);
+  assert.match(html, /href="#ask-2">fix it then</);
   assert.match(html, /1 thing that looked like a key or password/);
   assert.match(html, /Nothing is shared yet/);
 });

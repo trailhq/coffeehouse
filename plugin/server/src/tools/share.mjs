@@ -46,7 +46,7 @@ export function registerShare(tool) {
         topic: z.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on …" (e.g. "the parser crash on empty input")'),
         summary: z.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),
         name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
-        drop_outside: z.boolean().optional().describe("Only when the user chose to leave out the steps that read files outside the repo, as the preview listed them"),
+        drop_outside: z.boolean().optional().describe("Only when the user chose to leave out the steps on files outside the repo, as the preview listed them"),
         hours: z.number().int().min(1).max(MAX_HOURS).optional().describe(`How long the share stays open, in hours, when the user said; left out, ${DEFAULT_HOURS}`),
         confirm: z.boolean().optional().describe("Only after the user said yes to the preview, in a later message"),
       },
@@ -129,8 +129,9 @@ export function registerShare(tool) {
       let sealed;
       try {
         // The page names who shared it and says why (by, summary): the
-        // snapshot is all it has.
-        sealed = await sealSnapshot({ ...snapshot, by: name, summary });
+        // snapshot is all it has. The files flagged for the person stay here.
+        const { outside, ...page } = snapshot;
+        sealed = await sealSnapshot({ ...page, by: name, summary });
         const put = await uploadSnapshot(room, sealed.data);
         if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
         if (put === "too big") return undo("This session is too long to share (a shared page holds about 1.9 MB, sealed).");

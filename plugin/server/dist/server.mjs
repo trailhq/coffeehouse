@@ -3064,15 +3064,15 @@ var require_compile = __commonJS({
       var _a3;
       if (((_a3 = parsedRef.fragment) === null || _a3 === void 0 ? void 0 : _a3[0]) !== "/")
         return;
-      for (const part of parsedRef.fragment.slice(1).split("/")) {
+      for (const part2 of parsedRef.fragment.slice(1).split("/")) {
         if (typeof schema === "boolean")
           return;
-        const partSchema = schema[(0, util_1.unescapeFragment)(part)];
+        const partSchema = schema[(0, util_1.unescapeFragment)(part2)];
         if (partSchema === void 0)
           return;
         schema = partSchema;
         const schId = typeof schema === "object" && schema[this.opts.schemaId];
-        if (!PREVENT_SCOPE_CHANGE.has(part) && schId) {
+        if (!PREVENT_SCOPE_CHANGE.has(part2) && schId) {
           baseId = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schId);
         }
       }
@@ -3212,15 +3212,15 @@ var require_utils = __commonJS({
       const parts = left.concat(right);
       let hextetCount = 0;
       for (let i = 0; i < parts.length; i++) {
-        const part = parts[i];
-        if (part === "") return void 0;
-        if (part.indexOf(".") !== -1) {
-          if (i !== parts.length - 1 || compression !== -1 && right.length === 0 || !isIPv4(part)) return void 0;
+        const part2 = parts[i];
+        if (part2 === "") return void 0;
+        if (part2.indexOf(".") !== -1) {
+          if (i !== parts.length - 1 || compression !== -1 && right.length === 0 || !isIPv4(part2)) return void 0;
           hextetCount += 2;
           continue;
         }
-        if (!isHextet(part)) return void 0;
-        parts[i] = parseInt(part, 16).toString(16);
+        if (!isHextet(part2)) return void 0;
+        parts[i] = parseInt(part2, 16).toString(16);
         hextetCount++;
       }
       if (compression === -1) {
@@ -12525,11 +12525,11 @@ Content-Type: ${value.type || "application/octet-stream"}\r
         }
         source = object3;
         action = async function* () {
-          for (const part of blobParts) {
-            if (part.stream) {
-              yield* part.stream();
+          for (const part2 of blobParts) {
+            if (part2.stream) {
+              yield* part2.stream();
             } else {
-              yield part;
+              yield part2;
             }
           }
         };
@@ -23299,11 +23299,11 @@ var require_util7 = __commonJS({
       if (cookie.sameSite) {
         out.push(`SameSite=${cookie.sameSite}`);
       }
-      for (const part of cookie.unparsed) {
-        if (!part.includes("=")) {
+      for (const part2 of cookie.unparsed) {
+        if (!part2.includes("=")) {
           throw new Error("Invalid unparsed");
         }
-        const [key, ...value] = part.split("=");
+        const [key, ...value] = part2.split("=");
         const trimmedKey = key.trim();
         const joinedValue = value.join("=");
         validateCookieName(trimmedKey);
@@ -31409,12 +31409,12 @@ ZodString.create = (params) => {
     ...processCreateParams(params)
   });
 };
-function floatSafeRemainder(val, step2) {
+function floatSafeRemainder(val, step) {
   const valDecCount = (val.toString().split(".")[1] || "").length;
-  const stepDecCount = (step2.toString().split(".")[1] || "").length;
+  const stepDecCount = (step.toString().split(".")[1] || "").length;
   const decCount = valDecCount > stepDecCount ? valDecCount : stepDecCount;
   const valInt = Number.parseInt(val.toFixed(decCount).replace(".", ""));
-  const stepInt = Number.parseInt(step2.toFixed(decCount).replace(".", ""));
+  const stepInt = Number.parseInt(step.toFixed(decCount).replace(".", ""));
   return valInt % stepInt / 10 ** decCount;
 }
 var ZodNumber = class _ZodNumber extends ZodType {
@@ -34296,8 +34296,8 @@ function cleanRegex(source) {
   const end = source.endsWith("$") ? source.length - 1 : source.length;
   return source.slice(start, end);
 }
-function floatSafeRemainder2(val, step2) {
-  const ratio = val / step2;
+function floatSafeRemainder2(val, step) {
+  const ratio = val / step;
   const roundedRatio = Math.round(ratio);
   const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(ratio), 1);
   if (Math.abs(ratio - roundedRatio) < tolerance)
@@ -38458,17 +38458,17 @@ function partPattern(schema) {
 var $ZodTemplateLiteral = /* @__PURE__ */ $constructor("$ZodTemplateLiteral", (inst, def) => {
   $ZodType.init(inst, def);
   const regexParts = [];
-  for (const part of def.parts) {
-    if (typeof part === "object" && part !== null) {
-      const source = partPattern(part);
+  for (const part2 of def.parts) {
+    if (typeof part2 === "object" && part2 !== null) {
+      const source = partPattern(part2);
       if (!source) {
-        throw new Error(`Invalid template literal part, no pattern found: ${[...part._zod.traits].shift()}`);
+        throw new Error(`Invalid template literal part, no pattern found: ${[...part2._zod.traits].shift()}`);
       }
       regexParts.push(cleanRegex(source));
-    } else if (part === null || primitiveTypes.has(typeof part)) {
-      regexParts.push(escapeRegex(`${part}`));
+    } else if (part2 === null || primitiveTypes.has(typeof part2)) {
+      regexParts.push(escapeRegex(`${part2}`));
     } else {
-      throw new Error(`Invalid template literal part: ${part}`);
+      throw new Error(`Invalid template literal part: ${part2}`);
     }
   }
   inst._zod.pattern = new RegExp(`^${regexParts.join("")}$`);
@@ -49440,11 +49440,11 @@ function foldObjects(members2) {
         continue;
       const parts = [];
       for (const other of objects) {
-        const part = other.properties?.[key] ?? undeclaredConstraint(other);
-        if (part === null || part === void 0)
+        const part2 = other.properties?.[key] ?? undeclaredConstraint(other);
+        if (part2 === null || part2 === void 0)
           continue;
-        if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part)))
-          parts.push(part);
+        if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part2)))
+          parts.push(part2);
       }
       const merged = parts.length === 1 ? parts[0] : foldObjects(parts) ?? { allOf: parts };
       assignProp(properties, key, merged);
@@ -58896,9 +58896,9 @@ var ASKED_HOLD_MS = 6e4;
 var KINDS = ["tell", "ask", "answer"];
 var REACT = "react";
 var REACTIONS = ["done", "seen", "none"];
-function closesAsk(ask, r) {
-  if (r.what !== "done" || r.who === ask.from) return false;
-  const to = Array.isArray(ask.to) ? ask.to : [];
+function closesAsk(ask2, r) {
+  if (r.what !== "done" || r.who === ask2.from) return false;
+  const to = Array.isArray(ask2.to) ? ask2.to : [];
   return to.length === 0 || to.includes(r.who);
 }
 var PENDING_MS = 8 * 60 * 60 * 1e3;
@@ -59692,8 +59692,8 @@ var Store = class _Store {
       const unread = v.store.unread();
       const ctx = v.store.forMeContext();
       const open2 = new Set(v.store.pending().toAnswer);
-      const ask = unread.find((m) => open2.has(m.seq)) ?? null;
-      return { id: v.id, name: v.name, unread: unread.length, forMe: unread.filter((m) => v.store.forMe(m, ctx)).length, ask: ask && { seq: ask.seq, from: ask.from, body: ask.body } };
+      const ask2 = unread.find((m) => open2.has(m.seq)) ?? null;
+      return { id: v.id, name: v.name, unread: unread.length, forMe: unread.filter((m) => v.store.forMe(m, ctx)).length, ask: ask2 && { seq: ask2.seq, from: ask2.from, body: ask2.body } };
     });
   }
   // What is new for me across the rooms I follow in this coffeehouse:
@@ -60001,15 +60001,15 @@ var Store = class _Store {
     const reacted = this.reactionsBySeq();
     const passed = new Set(messages.filter((m) => m.passed).map((m) => m.reply_to));
     const closes = (who) => !live || who === room.name;
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from && !m.passed && closes(m.from)) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r) && closes(r.who));
-    const movedPast = (ask) => {
+    const answered = (ask2) => messages.some((m) => m.reply_to === ask2.seq && m.from !== ask2.from && !m.passed && closes(m.from)) || (reacted.get(ask2.seq) ?? []).some((r) => closesAsk(ask2, r) && closes(r.who));
+    const movedPast = (ask2) => {
       if (live) return false;
-      const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from && !m.passed);
-      if (!heardBack || passed.has(ask.seq)) return false;
-      return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));
+      const heardBack = messages.find((m) => m.seq > ask2.seq && m.from !== ask2.from && !m.passed);
+      if (!heardBack || passed.has(ask2.seq)) return false;
+      return messages.some((m) => m.kind === "ask" && m.from === ask2.from && m.seq > heardBack.seq && answered(m));
     };
-    const open2 = (ask) => !answered(ask) && !movedPast(ask);
-    const wroteBack = (ask) => Boolean(ask.to?.length) && messages.some((m) => m.seq > ask.seq && m.from !== ask.from && !m.passed && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
+    const open2 = (ask2) => !answered(ask2) && !movedPast(ask2);
+    const wroteBack = (ask2) => Boolean(ask2.to?.length) && messages.some((m) => m.seq > ask2.seq && m.from !== ask2.from && !m.passed && ask2.to.includes(m.from) && (!m.to?.length || m.to.includes(ask2.from)));
     const ctx = this.forMeContext();
     return {
       toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open2(m)).map((m) => m.seq),
@@ -61509,7 +61509,7 @@ function feedbackTemplate(manifest, env = process.env) {
 var MAX_LINK = 7500;
 var encode3 = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 function feedbackLink(template, { title, body }) {
-  const fill = (text2) => template.replace(/\{(title|body)\}/g, (_, part) => encode3(part === "title" ? title : text2));
+  const fill = (text2) => template.replace(/\{(title|body)\}/g, (_, part2) => encode3(part2 === "title" ? title : text2));
   const url2 = fill(body);
   if (url2.length <= MAX_LINK) return { url: url2, whole: true };
   return { url: fill("(The report was too long for a link: paste it here.)"), whole: false };
@@ -62372,8 +62372,8 @@ async function relayRooms(relayUrl, fetchImpl = fetch) {
   const rooms = (await res.json().catch(() => null))?.rooms;
   return Array.isArray(rooms?.visibilities) ? rooms : { visibilities: ["public"] };
 }
-async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
-  const body = { room: room.room, token: room.token, member: room.member, label, ...sealed && { sealed }, ...ask && { ask } };
+async function registerRepoRoom(room, repoKey, { label, sealed = null, ask: ask2 = null }, fetchImpl = fetch) {
+  const body = { room: room.room, token: room.token, member: room.member, label, ...sealed && { sealed }, ...ask2 && { ask: ask2 } };
   const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
   if (res.ok) return "ok";
   const why = await res.text();
@@ -64263,9 +64263,9 @@ async function postResult({ pr, commit, key, result, dryRun = false }, runner = 
   if (looksSecret([result.body, ...comments.map((c) => c.body)].join("\n"))) return { posted: false, held: true, why: "it may contain a key or password" };
   if (dryRun) return { posted: false, dryRun: true, why: "dry run: nothing was posted" };
   const argv = ["api", `repos/${parts.repo}/pulls/${parts.number}/reviews`, "--input", "-"];
-  const send = (body, inline) => gh2(runner, argv, JSON.stringify({ commit_id: commit, event: "COMMENT", body: `${capBody(body)}
+  const send = (body, inline2) => gh2(runner, argv, JSON.stringify({ commit_id: commit, event: "COMMENT", body: `${capBody(body)}
 
-${markerFor(key)}`, comments: inline.map((c) => ({ path: c.path, line: c.line, side: "RIGHT", body: c.body })) }));
+${markerFor(key)}`, comments: inline2.map((c) => ({ path: c.path, line: c.line, side: "RIGHT", body: c.body })) }));
   let sent = await send(result.body, comments);
   if (sent.why && comments.length && /HTTP 422/.test(`${sent.out?.stderr ?? ""} ${sent.out?.stdout ?? ""}`)) sent = await send(withNotes(result.body, comments), []);
   if (sent.why) return { posted: false, why: sent.why };
@@ -64800,8 +64800,8 @@ async function registerRoom() {
     if (done.has(`${key}:${visibility}`)) continue;
     const withInvite = visibility === "public" && listing === "join";
     const sealed = withInvite ? await sealForRepo(commit, invite) : null;
-    const ask = withInvite ? null : [room.name];
-    const result = await registerRepoRoom(invite, key, { label, sealed, ask });
+    const ask2 = withInvite ? null : [room.name];
+    const result = await registerRepoRoom(invite, key, { label, sealed, ask: ask2 });
     if (result !== "ok") return result;
     done.add(`${key}:${visibility}`);
   }
@@ -64908,13 +64908,13 @@ function previewText({ snapshot, name, topic, summary, hours, ends, page = null 
   const { context, secrets, coffeehouse = 0 } = snapshot.removed;
   const lines2 = [
     "Nothing is shared yet. If the user says yes, this goes out:",
-    `- A page anyone with the link can open, showing this session as it is now: ${plural2(said, "message")} and ${plural2(steps, "step")} (each tool call with its result).`
+    `- A page anyone with the link can open, showing this session as it is now: ${plural2(said, "message")} and ${plural2(steps, "step")} (what each did, never the command it ran or what came back).`
   ];
   const left = [context && `${plural2(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural2(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`, coffeehouse && `${plural2(coffeehouse, "Coffeehouse step")} and invite codes (the Coffeehouse tool calls themselves; anything Claude wrote about them, such as a teammate's message it repeated, stays on the page)`].filter(Boolean);
   if (left.length) lines2.push(`- Left out: ${left.join("; ")}.`);
   if (snapshot.outside.length) {
     const files = [...new Set(snapshot.outside.map((o) => o.path))];
-    lines2.push(`- Files read from outside this repo, which the page would show: ${files.join(", ")}. To leave those steps out, call again with drop_outside: true.`);
+    lines2.push(`- Files used from outside this repo: ${files.join(", ")}. The page says the steps on them were taken, not what the files hold, but anything Claude wrote about them stays. To leave those steps out, call again with drop_outside: true.`);
   }
   lines2.push(
     `- A public coffeehouse of its own, which anyone with the link can join to message this session. This session itself answers them, without asking the user each time, from everything it knows and not only the page. A yes to this is the yes to those answers. They go only there, and while it writes one it can't use any tool but Coffeehouse's.`,
@@ -65058,7 +65058,7 @@ function askFresh({ prompt, system, env = process.env, timeoutMs = ANSWER_TIMEOU
   });
 }
 async function answerShare({ share, store: store2, send, log: log2 = () => {
-}, ask = askFresh, env = process.env }) {
+}, ask: ask2 = askFresh, env = process.env }) {
   const me = store2.room()?.name;
   if (!me) return false;
   const snapshot = readShareSnapshot(share.folder);
@@ -65069,7 +65069,7 @@ async function answerShare({ share, store: store2, send, log: log2 = () => {
   let answer;
   try {
     answer = cleanAnswer(
-      await ask({
+      await ask2({
         prompt: answerPrompt({ snapshot, summary: snapshot.summary ?? share.summary, name: share.name ?? me, history: store2.messages(), question, me }),
         system: answerSystemPrompt({ name: share.name ?? me, topic: share.topic }),
         env
@@ -66017,7 +66017,7 @@ function dropSession(hook, id) {
   };
 }
 function idleSession(hook, now = Date.now(), agent = null) {
-  const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
+  const running = (turn2) => turn2?.state === "running" && now - (turn2.at ?? 0) < STALE_TURN_MS;
   const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
   const newestFirst = Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a);
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
@@ -66158,7 +66158,7 @@ function duration3(minutes) {
   if (minutes < 48 * 60) return `${(minutes / 60).toFixed(1)} h`;
   return `${(minutes / (24 * 60)).toFixed(1)} days`;
 }
-var pct = (part, whole) => whole ? `${Math.round(part / whole * 100)}%` : "n/a";
+var pct = (part2, whole) => whole ? `${Math.round(part2 / whole * 100)}%` : "n/a";
 function formatStats(s, isPlainName2 = () => true) {
   const name = (n) => isPlainName2(n) ? n : "(unnamed)";
   const span = s.days ? `the last ${s.days} days` : "all the history";
@@ -67326,7 +67326,8 @@ function coffeehouseStep(name, input2) {
 }
 var REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 var COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
-var MAX_RESULT = 2e4;
+var NOTICE = /^\s*<task-notification>/;
+var NAMES_STEP = ["description", "file_path", "notebook_path", "skill"];
 var PATH_KEYS = ["file_path", "notebook_path", "path"];
 function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null } = {}) {
   const removed = { context: 0, secrets: 0, coffeehouse: 0 };
@@ -67336,8 +67337,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null } 
     counts.push({ ...removed });
     entries2.push(entry);
   };
-  const pending = /* @__PURE__ */ new Map();
-  const leftOut = /* @__PURE__ */ new Set();
+  const inputs = /* @__PURE__ */ new Map();
   let aiTitle = null;
   const clean = (text2) => {
     let t = String(text2 ?? "");
@@ -67366,7 +67366,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null } 
     removed.secrets += merged.length - Math.min(invites, merged.length);
     return t.trim();
   };
-  const cleanInput = (v) => typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(cleanInput) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanInput(x)])) : v;
+  const nameOf = (input2) => Object.fromEntries(NAMES_STEP.filter((k) => typeof input2?.[k] === "string").map((k) => [k, clean(input2[k])]));
   for (const line of String(jsonlText).split("\n")) {
     if (!line.trim()) continue;
     let o;
@@ -67385,7 +67385,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null } 
     }
     if (o?.type !== "user" && o?.type !== "assistant") continue;
     if (o.isSidechain) continue;
-    if (o.isMeta || o.isCompactSummary) {
+    if (o.isMeta || o.isCompactSummary || o.isApiErrorMessage) {
       removed.context++;
       continue;
     }
@@ -67394,7 +67394,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null } 
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     for (const b of blocks) {
       if (b?.type === "text") {
-        if (o.type === "user" && (COMMAND.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK2))) {
+        if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK2))) {
           removed.context++;
           continue;
         }
@@ -67403,25 +67403,15 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null } 
       } else if (b?.type === "tool_use" && o.type === "assistant") {
         if (coffeehouseStep(String(b.name ?? ""), b.input)) {
           removed.coffeehouse++;
-          if (b.id) leftOut.add(b.id);
           continue;
         }
-        const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: cleanInput(b.input ?? {}), at };
+        const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: nameOf(b.input), at };
+        inputs.set(entry, b.input);
         add(entry);
-        if (b.id) pending.set(b.id, entry);
-      } else if (b?.type === "tool_result" && o.type === "user") {
-        if (leftOut.has(b.tool_use_id)) continue;
-        const entry = pending.get(b.tool_use_id);
-        if (!entry) continue;
-        pending.delete(b.tool_use_id);
-        let result = clean(resultText(b.content));
-        if (result.length > MAX_RESULT) result = result.slice(0, MAX_RESULT) + "\n\u2026 [cut]";
-        entry.result = result;
-        if (b.is_error) entry.error = true;
       }
     }
   }
-  const outside = outsideOf(entries2, repoDir, home2);
+  const outside = outsideOf(entries2, inputs, repoDir, home2);
   const local = localPaths(repoDir, home2);
   const snapshot = {
     version: 1,
@@ -67441,13 +67431,8 @@ function localPaths(repoDir, home2) {
   const local = (v) => typeof v === "string" ? one(v) : Array.isArray(v) ? v.map(local) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, local(x)])) : v;
   return local;
 }
-function resultText(content) {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.map((c) => c?.type === "text" ? c.text : c?.type === "image" ? "[image]" : "").filter(Boolean).join("\n");
-}
 var SHELL_PATH = /(?:^|[\s"'=(<>|;&])((?:~|\/)[^\s"'|;&<>()]*)/g;
-function outsideOf(entries2, repoDir, home2) {
+function outsideOf(entries2, inputs, repoDir, home2) {
   const root = repoDir ? path21.resolve(repoDir) : null;
   const out = [];
   const outsideRoot = (p) => {
@@ -67459,16 +67444,17 @@ function outsideOf(entries2, repoDir, home2) {
   entries2.forEach((e, index) => {
     if (e.kind !== "tool" || !root) return;
     const seen = /* @__PURE__ */ new Set();
+    const input2 = inputs.get(e);
     const flag = (p) => {
       if (seen.has(p)) return;
       seen.add(p);
       out.push({ index, path: p });
     };
     for (const key of PATH_KEYS) {
-      const p = e.input?.[key];
+      const p = input2?.[key];
       if (typeof p === "string" && path21.isAbsolute(p) && outsideRoot(p)) flag(p);
     }
-    const command = e.input?.command;
+    const command = input2?.command;
     if (typeof command === "string") {
       for (const m of command.matchAll(SHELL_PATH)) {
         const p = m[1];
@@ -67498,49 +67484,220 @@ function dropEntries(snapshot, indexes) {
 import fs18 from "node:fs";
 import path22 from "node:path";
 import { pathToFileURL } from "node:url";
+
+// src/session-story.mjs
+var REPLY = 400;
+var notice = (e) => e.kind === "user" ? /^\s*<task-notification>/.test(e.text) : e.kind === "assistant" && /^API Error\b/.test(e.text);
+function story(entries2) {
+  const turns = [];
+  for (const e of entries2) {
+    if (notice(e)) continue;
+    if (e.kind === "user") turns.push({ ask: e.text, did: [] });
+    else {
+      if (!turns.length) turns.push({ ask: null, did: [] });
+      turns.at(-1).did.push(e);
+    }
+  }
+  return turns.map(({ ask: ask2, did }) => {
+    const parts = [];
+    let work = [];
+    const fold = () => {
+      const steps = work.filter((e) => e.kind === "tool").length;
+      if (steps) parts.push({ kind: "work", steps, rows: work.map((e) => e.kind === "tool" ? { step: stepName(e) } : { note: e.text }) });
+      else for (const e of work) parts.push({ kind: "reply", text: e.text });
+      work = [];
+    };
+    const last = did.map((e) => e.kind).lastIndexOf("assistant");
+    did.forEach((e, i) => {
+      if (e.kind === "assistant" && (i === last || e.text.length > REPLY)) {
+        fold();
+        parts.push({ kind: "reply", text: e.text });
+      } else work.push(e);
+    });
+    fold();
+    return { ask: ask2, parts };
+  });
+}
+var DID = { Read: "Read", Write: "Wrote", Edit: "Edited", MultiEdit: "Edited", NotebookEdit: "Edited" };
+var PLAIN2 = { Bash: "Ran a command", Read: "Read a file", Write: "Wrote a file", Edit: "Edited a file", Grep: "Searched the code", Glob: "Looked for files", WebSearch: "Searched the web", WebFetch: "Read a web page", ToolSearch: "Looked up its tools", Agent: "Handed work to another agent", Task: "Handed work to another agent" };
+function stepName(e) {
+  const given = (k) => typeof e.input?.[k] === "string" && e.input[k].trim() ? e.input[k].trim().split("\n")[0].slice(0, 160) : null;
+  const file2 = given("file_path") ?? given("notebook_path");
+  if (file2 && DID[e.tool]) return `${DID[e.tool]} ${file2}`;
+  if (e.tool === "Skill" && given("skill")) return `Used the ${given("skill").split(":").pop()} skill`;
+  return given("description") ?? PLAIN2[e.tool] ?? `Used ${e.tool.startsWith("mcp__") ? e.tool.split("__").pop().replace(/_/g, " ") : e.tool}`;
+}
+function asksWorthListing(turns) {
+  return turns.flatMap(({ ask: ask2 }, turn2) => {
+    const label = ask2?.trim().split("\n")[0].slice(0, 120) ?? "";
+    return /\S\s+\S/.test(label) ? [{ turn: turn2, label }] : [];
+  });
+}
+var ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+var FENCE = /^\s*(```|~~~)/;
+var HEAD = /^\s{0,3}#{1,6}\s+(.*)$/;
+var QUOTE = /^\s*>\s?(.*)$/;
+var RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+var isTable = (lines2, i) => /^\s*\|/.test(lines2[i]) && /^\s*\|[\s:|-]*-[\s:|-]*$/.test(lines2[i + 1] ?? "");
+var cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+function markdown(src) {
+  const lines2 = String(src).split("\n");
+  const blocks = [];
+  let i = 0;
+  const list = () => {
+    const [, lead, mark] = lines2[i].match(ITEM);
+    const ordered2 = /\d/.test(mark);
+    const out = { b: "list", start: ordered2 ? parseInt(mark, 10) : null, items: [] };
+    while (i < lines2.length) {
+      if (!lines2[i].trim()) {
+        const next = lines2.slice(i, i + 3).find((l) => l.trim())?.match(ITEM);
+        if (!next || next[1].length < lead.length) break;
+        i++;
+        continue;
+      }
+      const m = lines2[i].match(ITEM);
+      const item = out.items.at(-1);
+      if (!m) {
+        if (!item || !/^\s/.test(lines2[i]) || FENCE.test(lines2[i])) break;
+        item.text += `
+${lines2[i++].trim()}`;
+      } else if (m[1].length > lead.length + 1 && item) item.sub.push(list());
+      else if (m[1].length < lead.length || /\d/.test(m[2]) !== ordered2) break;
+      else {
+        out.items.push({ text: m[3], sub: [] });
+        i++;
+      }
+    }
+    out.items = out.items.map(({ text: text2, sub }) => ({ in: inline(text2), sub }));
+    return out;
+  };
+  while (i < lines2.length) {
+    const line = lines2[i];
+    if (!line.trim() || RULE.test(line)) i++;
+    else if (FENCE.test(line)) {
+      const text2 = [];
+      for (i++; i < lines2.length && !FENCE.test(lines2[i]); i++) text2.push(lines2[i]);
+      i++;
+      blocks.push({ b: "code", text: text2.join("\n") });
+    } else if (HEAD.test(line)) {
+      blocks.push({ b: "h", in: inline(line.match(HEAD)[1]) });
+      i++;
+    } else if (isTable(lines2, i)) {
+      const head = cells(line);
+      const rows = [];
+      for (i += 2; i < lines2.length && /^\s*\|/.test(lines2[i]); i++) rows.push(cells(lines2[i]));
+      blocks.push({ b: "table", head, rows });
+    } else if (QUOTE.test(line)) {
+      const text2 = [];
+      for (; i < lines2.length && QUOTE.test(lines2[i]); i++) text2.push(lines2[i].match(QUOTE)[1]);
+      blocks.push({ b: "quote", in: inline(text2.join("\n")) });
+    } else if (ITEM.test(line)) blocks.push(list());
+    else {
+      const text2 = [line];
+      for (i++; i < lines2.length && lines2[i].trim() && ![FENCE, HEAD, QUOTE, ITEM, RULE].some((re) => re.test(lines2[i])) && !isTable(lines2, i); i++) text2.push(lines2[i]);
+      blocks.push({ b: "p", in: inline(text2.join("\n")) });
+    }
+  }
+  return blocks;
+}
+var INLINE = /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*\*(\S(?:[^\n]*?\S)??)\*\*|(^|[^\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])|(https?:\/\/[^\s<>()"'`*]+)/;
+function inline(src) {
+  const out = [];
+  const text2 = (t) => {
+    if (!t) return;
+    if (out.at(-1)?.t === "text") out.at(-1).text += t;
+    else out.push({ t: "text", text: t });
+  };
+  let rest = src;
+  for (let m; m = rest.match(INLINE); ) {
+    text2(rest.slice(0, m.index));
+    let used = m[0].length;
+    if (m[1] !== void 0) out.push({ t: "code", text: m[1] });
+    else if (m[3]) out.push({ t: "a", href: m[3], in: [{ t: "text", text: m[2].replace(/[`*]/g, "") }] });
+    else if (m[4]) out.push({ t: "strong", in: inline(m[4]) });
+    else if (m[6]) {
+      text2(m[5]);
+      out.push({ t: "em", in: inline(m[6]) });
+    } else {
+      const href = m[7].replace(/[.,;:!?]+$/, "");
+      used = href.length;
+      out.push({ t: "a", href, in: [{ t: "text", text: href }] });
+    }
+    rest = rest.slice(m.index + used);
+  }
+  text2(rest);
+  return out;
+}
+
+// src/share-page.mjs
 var esc2 = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-function stepLabel(e) {
-  const i = e.input ?? {};
-  const on = [i.file_path, i.notebook_path, i.path, i.command, i.pattern, i.url, i.query, i.description].find((v) => typeof v === "string" && v.trim());
-  return on ? `${e.tool}(${String(on).split("\n")[0].slice(0, 120)})` : e.tool;
+var drawInline = (nodes) => nodes.map((n) => {
+  if (n.t === "text") return esc2(n.text);
+  if (n.t === "code") return `<code>${esc2(n.text)}</code>`;
+  if (n.t === "a") return `<a href="${esc2(n.href)}" target="_blank" rel="noopener noreferrer">${drawInline(n.in)}</a>`;
+  return `<${n.t}>${drawInline(n.in)}</${n.t}>`;
+}).join("");
+function drawBlock(b) {
+  if (b.b === "code") return `<pre>${esc2(b.text)}</pre>`;
+  if (b.b === "h") return `<h3>${drawInline(b.in)}</h3>`;
+  if (b.b === "quote") return `<blockquote>${drawInline(b.in)}</blockquote>`;
+  if (b.b === "table") {
+    const row = (cells2, tag) => `<tr>${cells2.map((c) => `<${tag}>${drawInline(c)}</${tag}>`).join("")}</tr>`;
+    return `<div class="wide"><table><thead>${row(b.head, "th")}</thead><tbody>${b.rows.map((r) => row(r, "td")).join("")}</tbody></table></div>`;
+  }
+  if (b.b === "list") {
+    const items = b.items.map((i) => `<li>${drawInline(i.in)}${i.sub.map(drawBlock).join("")}</li>`).join("");
+    return b.start === null ? `<ul>${items}</ul>` : `<ol start="${b.start}">${items}</ol>`;
+  }
+  return `<p>${drawInline(b.in)}</p>`;
 }
-var SHOWN = 3;
-function step(e) {
-  if (e.kind === "user") return `<li class="u"><span class="m">&gt;</span><span class="t">${esc2(e.text)}</span></li>`;
-  if (e.kind === "assistant") return `<li class="a"><span class="m">\u23FA</span><span class="t">${esc2(e.text)}</span></li>`;
-  const lines2 = String(e.result ?? "").split("\n");
-  const more = lines2.length - SHOWN;
-  const result = !e.result ? "" : more > 0 ? `<details class="r"><summary><span class="c">\u23BF</span><span class="o">${esc2(lines2.slice(0, SHOWN).join("\n"))}</span><span class="more">\u2026 +${more} lines</span></summary><span class="o rest">${esc2(lines2.slice(SHOWN).join("\n"))}</span></details>` : `<span class="r"><span class="c">\u23BF</span><span class="o">${esc2(e.result)}</span></span>`;
-  return `<li class="s${e.error ? " err" : ""}"><span class="m">\u23FA</span><span class="t"><span class="n">${esc2(stepLabel(e))}</span>${result}</span></li>`;
+var prose = (text2) => markdown(text2).map(drawBlock).join("");
+var ASK_SHOWN = 1200;
+var ask = (text2) => text2.length > ASK_SHOWN * 1.25 ? `<p>${esc2(text2.slice(0, ASK_SHOWN))}\u2026</p><details class="fold"><summary>Show the rest</summary><p>${esc2(text2.slice(ASK_SHOWN))}</p></details>` : `<p>${esc2(text2)}</p>`;
+function part(p) {
+  if (p.kind === "reply") return `<div class="say">${prose(p.text)}</div>`;
+  const rows = p.rows.map((r) => r.step === void 0 ? `<li class="note">${prose(r.note)}</li>` : `<li class="step">${esc2(r.step)}</li>`).join("");
+  return `<details class="fold"><summary>Worked through ${p.steps} step${p.steps === 1 ? "" : "s"}</summary><ul class="work">${rows}</ul></details>`;
 }
+var turn = (t, i, name) => `<section class="turn" id="ask-${i + 1}">${t.ask === null ? "" : `<div class="ask"><span class="who">${esc2(name)}</span>${ask(t.ask)}</div>`}${t.parts.length ? `<div class="reply"><span class="who">Claude</span>${t.parts.map(part).join("")}</div>` : ""}</section>`;
+var CODE = "XXXX-XXXX-XXXX-XXXX";
+var join = (name) => `<section class="cta"><h2>Directly ask ${esc2(name)}\u2019s Claude session</h2>
+<h3>New to coffeehouse</h3><p>Paste this into Claude or a terminal, then open a new Claude session in any folder.</p><div class="cmd">npx -y @trailhq/coffeehouse@latest join ${CODE}</div>
+<h3>Already on coffeehouse</h3><p>Type this in any Claude Code session.</p><div class="cmd">/coffeehouse:join ${CODE}</div>
+<p>The real code is made when you share.</p></section>`;
 function removedLine({ context = 0, secrets = 0, coffeehouse = 0 } = {}) {
   const n = (k, one) => `${k} ${one}${k === 1 ? "" : "s"}`;
   return [context && `${n(context, "piece")} of context Claude Code adds`, secrets && `${n(secrets, "thing")} that looked like a key or password`, coffeehouse && `${n(coffeehouse, "Coffeehouse step")} and invite codes`].filter(Boolean).join(", ");
 }
 var CSS = `
-:root{--bg:#0b0b0c;--card:#111113;--ink:#efede8;--ink-2:#c9c7c1;--muted:#9a9993;--faint:#6a6964;--line:rgba(255,255,255,.08);--line-2:rgba(255,255,255,.14);--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--sans:Inter,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}
-.bar{position:fixed;top:0;left:0;right:0;z-index:2;padding:8px 16px;background:#3a2f12;color:#f3dfa0;font:600 13px/1.4 var(--sans)}
-.app{display:grid;grid-template-columns:7fr 3fr;height:100vh;padding-top:36px;overflow:hidden}
-.log{overflow-y:auto;padding:18px clamp(20px,4vw,56px) 80px;font:400 13.5px/1.6 var(--mono);color:var(--ink-2)}
-.head{font-size:12.5px;margin-bottom:8px}.brand{font:700 13px/1 var(--mono);color:var(--ink)}.dim{color:var(--faint)}
-ol{margin:0;padding:0;list-style:none;max-width:980px}
-li{display:grid;grid-template-columns:2ch minmax(0,1fr);column-gap:1ch;margin-top:14px}li.u{margin-top:30px;color:var(--ink)}
-.m{color:var(--faint)}.u .m{color:var(--muted)}.a .m{color:var(--ink)}.s .m{color:#7fb77e}.s.err .m{color:#e08a7a}
-.t{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}.n{color:var(--ink);font-weight:600}
-.r{display:grid;grid-template-columns:3ch minmax(0,1fr);color:var(--muted)}.r>summary{display:contents;cursor:pointer;list-style:none}
-.c{color:var(--faint)}.o{white-space:pre-wrap;overflow-wrap:anywhere}.more{grid-column:2;color:var(--faint)}.r[open] .more{display:none}.rest{grid-column:2}
-.side{display:grid;grid-template-rows:3fr 7fr;min-height:0;border-left:1px solid var(--line);background:var(--card)}
-.ask,.why{min-height:0;overflow-y:auto;padding:22px 24px}.ask{border-bottom:1px solid var(--line);display:flex;flex-direction:column;justify-content:center}
-h2{margin:0 0 12px;font:600 15px/1.3 var(--sans)}.side p.dim{margin:12px 0 0;font:400 12.5px/1.5 var(--sans)}
-.cmd{padding:10px 12px;border:1px solid var(--line-2);background:var(--bg);font:500 13px/1.4 var(--mono);overflow-wrap:anywhere}
-.topic{margin:0;font:600 14px/1.4 var(--sans)}.summary{margin:10px 0 0;white-space:pre-wrap;font:400 14px/1.6 var(--sans);color:var(--ink-2)}
-@media (max-width:860px){.app{display:flex;flex-direction:column;height:auto;overflow:visible}.side{display:contents}.ask{order:-1}.log{overflow:visible}}
+:root{--bg:#0b0b0c;--card:#111113;--card-2:#18181b;--ink:#efede8;--ink-2:#c9c7c1;--muted:#9a9993;--line:rgba(255,255,255,.08);--line-2:rgba(255,255,255,.14);--accent:#d9a872;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--sans:Inter,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
+*{box-sizing:border-box}html{color-scheme:dark;scroll-padding-top:60px}body{margin:0;background:var(--bg);color:var(--ink-2);font:400 16px/1.62 var(--sans);overflow-wrap:anywhere}
+a{color:var(--ink)}h1,h2,h3{color:var(--ink);font-weight:600}
+.bar{position:sticky;top:0;z-index:2;padding:8px 16px;background:#3a2f12;color:#f3dfa0;font:600 13px/1.4 var(--sans)}
+.app{display:grid;grid-template-columns:minmax(0,740px) 340px;grid-template-rows:auto 1fr;column-gap:72px;max-width:1216px;margin:0 auto;padding:36px 32px 96px}
+.brand{font:700 15px/1 var(--mono);color:var(--ink)}h1{margin:32px 0 0;font-size:34px;line-height:1.15;letter-spacing:-.02em}h1::first-letter{text-transform:uppercase}
+.meta{margin:12px 0 0;color:var(--muted);font-size:14.5px}.summary{margin:22px 0 0;font-size:17px;white-space:pre-wrap}
+.log{margin-top:20px}.turn{padding-top:44px}.who{display:block;margin-bottom:6px;font-weight:600;font-size:14px;color:var(--muted)}
+.ask{padding:16px 20px 18px;background:var(--card-2);border:1px solid var(--line-2)}.ask .who{color:var(--accent)}.ask p{margin:0;white-space:pre-wrap;color:var(--ink);font-size:17px;line-height:1.55}
+.reply{padding:24px 20px 0}.say+.say{margin-top:26px;padding-top:26px;border-top:1px solid var(--line)}
+.say>:first-child,.note>:first-child{margin-top:0}.say>:last-child,.note>:last-child{margin-bottom:0}.reply p{margin:12px 0;white-space:pre-line}.reply h3{margin:24px 0 8px;font-size:17px}.reply strong{color:var(--ink)}
+.say ul,.say ol{margin:12px 0;padding-left:22px}.say li{margin:6px 0;white-space:pre-line}blockquote{margin:12px 0;color:var(--muted);white-space:pre-line}
+.reply code{padding:1px 5px;background:var(--card-2);color:var(--ink);font:400 .87em/1.5 var(--mono)}pre{margin:16px 0;padding:14px 16px;overflow-x:auto;background:var(--card);border:1px solid var(--line);font:400 13px/1.6 var(--mono);overflow-wrap:normal}
+.wide{overflow-x:auto;margin:16px 0}table{border-collapse:collapse;font-size:14.5px;overflow-wrap:normal}th,td{padding:9px 14px 9px 0;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}th{color:var(--ink)}
+.fold{margin:18px 0}.fold summary{cursor:pointer;color:var(--muted);font-size:14.5px}.work{margin:8px 0 26px;padding:16px 20px;background:var(--card);list-style:none;font-size:14.5px;line-height:1.5}.step{padding:3px 0 3px 17px;color:var(--muted)}.note:not(:first-child){margin-top:18px}.note+.step{margin-top:8px}
+.side{grid-column:2;grid-row:1/3}.stick{position:sticky;top:60px;max-height:calc(100vh - 80px);overflow-y:auto}
+.cta h2{margin:0;font-size:18px;line-height:1.35}.cta h3{margin:20px 0 0;font-size:14.5px}.cta p{margin:2px 0 9px;color:var(--muted);font-size:13.5px;line-height:1.45}
+.cmd{padding:10px 12px;border:1px solid var(--line-2);background:var(--card);color:var(--ink);font:400 12.5px/1.5 var(--mono)}
+.asks{margin-top:32px}.asks h2{margin:0 0 8px;font-size:14.5px}.asks a{display:block;padding:5px 0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:13.5px;text-decoration:none}
+.log>.cta{margin-top:64px;padding:28px;background:var(--card);border:1px solid var(--line-2)}.log>.cta .cmd{background:var(--bg)}.fine{margin:26px 0 0;color:var(--muted);font-size:13.5px}
+@media (max-width:980px){.app{display:block;max-width:740px;padding:24px 18px 64px}.stick{position:static;max-height:none;margin-top:28px}.asks{display:none}.reply{padding-inline:0}h1{font-size:28px}}
 `;
 function pageHtml(snapshot, { name, topic, summary }) {
   const when = snapshot.entries.find((e) => e.at)?.at;
   const date5 = when ? new Date(when).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : null;
   const removed = removedLine(snapshot.removed);
+  const turns = story(snapshot.entries);
+  const asks = asksWorthListing(turns);
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -67548,12 +67705,10 @@ function pageHtml(snapshot, { name, topic, summary }) {
 <body>
 <div class="bar">Preview, on this computer only. Nothing is shared yet: this is what anyone with the link would see.</div>
 <div class="app">
-<main class="log"><div class="head"><span class="brand">coffeehouse</span><span class="dim"> \xB7 ${esc2(name)}\u2019s Claude Code session${date5 ? ` \xB7 ${esc2(date5)}` : ""} \xB7 read-only</span></div>
-<ol>${snapshot.entries.map(step).join("")}</ol></main>
-<aside class="side">
-<section class="ask"><h2>Message ${esc2(name)}\u2019s Claude session</h2><div class="cmd">npx -y @trailhq/coffeehouse@latest join XXXX-XXXX-XXXX-XXXX</div><p class="dim">The real code is made when you share.</p></section>
-<section class="why"><h2>Why ${esc2(name)} shared this</h2><p class="topic">${esc2(topic)}</p><p class="summary">${esc2(summary)}</p>${removed ? `<p class="dim">Removed before sharing: ${esc2(removed)}.</p>` : ""}</section>
-</aside></div></body></html>`;
+<header><span class="brand">coffeehouse</span><h1>${esc2(topic)}</h1><p class="meta">${esc2(name)}\u2019s Claude Code session${date5 ? `, ${esc2(date5)}` : ""}</p><p class="summary">${esc2(summary)}</p></header>
+<aside class="side"><div class="stick">${join(name)}${asks.length > 1 ? `<nav class="asks"><h2>What ${esc2(name)} asked</h2>${asks.map((a) => `<a href="#ask-${a.turn + 1}">${esc2(a.label)}</a>`).join("")}</nav>` : ""}</div></aside>
+<main class="log">${turns.map((t, i) => turn(t, i, name)).join("")}${join(name)}${removed ? `<p class="fine">Removed before sharing: ${esc2(removed)}.</p>` : ""}</main>
+</div></body></html>`;
 }
 function writePreviewPage(home2, key, snapshot, info) {
   const dir = path22.join(home2, "share-previews");
@@ -67579,7 +67734,7 @@ function registerShare(tool2) {
         topic: external_exports.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on \u2026" (e.g. "the parser crash on empty input")'),
         summary: external_exports.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),
         name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
-        drop_outside: external_exports.boolean().optional().describe("Only when the user chose to leave out the steps that read files outside the repo, as the preview listed them"),
+        drop_outside: external_exports.boolean().optional().describe("Only when the user chose to leave out the steps on files outside the repo, as the preview listed them"),
         hours: external_exports.number().int().min(1).max(MAX_HOURS).optional().describe(`How long the share stays open, in hours, when the user said; left out, ${DEFAULT_HOURS}`),
         confirm: external_exports.boolean().optional().describe("Only after the user said yes to the preview, in a later message")
       }
@@ -67653,7 +67808,8 @@ function registerShare(tool2) {
       if (ends && !expiresAt) return undo("The relay didn't say when the share ends.");
       let sealed;
       try {
-        sealed = await sealSnapshot({ ...snapshot, by: name, summary });
+        const { outside, ...page } = snapshot;
+        sealed = await sealSnapshot({ ...page, by: name, summary });
         const put2 = await uploadSnapshot(room, sealed.data);
         if (put2 === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
         if (put2 === "too big") return undo("This session is too long to share (a shared page holds about 1.9 MB, sealed).");
@@ -67803,9 +67959,9 @@ function offerList(offers) {
   return offers.map((o, i) => `  ${i + 1}. ${o.name}  (${o.from})`).join("\n");
 }
 function refusedNameAnswer(refused2, reason, offers) {
-  const ask = `Couldn't join: ${reason}. Ask the user for another name and join again with it.`;
-  if (!offers.length) return ask;
-  return `${ask} Offer them these, or a name of their own, and join with the one they choose. Don't pick for them.
+  const ask2 = `Couldn't join: ${reason}. Ask the user for another name and join again with it.`;
+  if (!offers.length) return ask2;
+  return `${ask2} Offer them these, or a name of their own, and join with the one they choose. Don't pick for them.
 
 "${refused2.trim()}" is taken in this room, or looks too much like a name that is. Join as:
 ${offerList(offers)}
@@ -67985,8 +68141,8 @@ function repoRoomsAnswer(found) {
       const as = r.name ? `, where they are "${r.name}" from another folder` : "";
       return `${i}. ${label} (${r.visibility}${size}${as}${by}): join it with the join tool and repo_room: ${i}.`;
     }
-    const ask = r.ask?.length ? r.ask.map((n) => `"${n}"`).join(" or ") : "someone in it";
-    return `${i}. ${label} (${r.visibility}${size}${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
+    const ask2 = r.ask?.length ? r.ask.map((n) => `"${n}"`).join(" or ") : "someone in it";
+    return `${i}. ${label} (${r.visibility}${size}${by}): ask ${ask2} for an invite; they make one with /coffeehouse:invite.`;
   });
   return [
     "No coffeehouse was started: this repo already has one, and a second splits the team.",
