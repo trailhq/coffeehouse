@@ -1,7 +1,7 @@
 // From install to a first exchange, against a running relay (npm run dev in
 // relay/), with the bundled server and the hooks as sessions run them:
 // 1. Outside a room: the status the line reads, and the note the agent gets
-//    once per folder.
+//    in every session until there's a room (since #239).
 // 2. A room of one: one member, and the invite the pane's button makes.
 // 3. A first join: the first person's status names who joined, once; a
 //    reconnect is not a join.
@@ -65,8 +65,9 @@ assert.deepEqual(outside, { inRoom: false, dir: asha.dir, offer: null });
 say("1. Outside a room, what the line reads", JSON.stringify(outside));
 const note = JSON.parse(hook(asha, ["session"])).hookSpecificOutput.additionalContext;
 assert.match(note, /^Coffeehouse is installed, and this project has no coffeehouse yet\./);
-assert.equal(hook(asha, ["session"]), "", "said once per folder");
-say("1. The note the agent gets at the folder's first session (the second session gets nothing)", note);
+// Said in every session until there's a room (#239), not once per folder.
+assert.equal(JSON.parse(hook(asha, ["session"])).hookSpecificOutput.additionalContext, note, "said again in the next session");
+say("1. The note the agent gets at each session's start, until there's a room", note);
 
 // Your Name is refused before a room is made or a code used.
 const placeholder = await asha.call("start", { name: "Your Name", visibility: "public" });
