@@ -42,10 +42,11 @@ test("notices the harness wrote are no part of it, in shares made before they we
   assert.deepEqual(story([]), []);
 });
 
-test("a step reads as what it did, never its command or its output", () => {
+test("a step reads as what it did, in the agent's words where it gave some", () => {
   for (const [e, name] of [
     [tool("Bash", { command: "npm test", description: "Run the tests" }), "Run the tests"],
-    [tool("Bash", { command: "cat secret" }), "Ran a command"],
+    [tool("Bash", { command: "cat notes.md" }), "Ran cat notes.md"],
+    [tool("Bash"), "Ran a command"],
     [tool("Read", { file_path: "src/a.js" }), "Read src/a.js"],
     [tool("Edit", { file_path: "src/a.js" }), "Edited src/a.js"],
     [tool("Write", { file_path: "src/a.js" }), "Wrote src/a.js"],
@@ -94,4 +95,25 @@ test("markdown inline: bold, italics, code and links, and only web links are lin
 test("markdown that is cut short or odd still ends, with nothing lost", () => {
   for (const s of ["```\nopen", "| a |", "|", "#", "- ", "**open", "`", "> ", "   - x\n- y", "1. a\n- b"]) assert.ok(Array.isArray(markdown(s)), s);
   assert.deepEqual(markdown("| a | b"), [{ b: "p", in: [text("| a | b")] }]);
+});
+
+test("each ask says whose it is, and a step keeps its command and output when it has them", () => {
+  const turns = story([
+    { kind: "user", text: "run them", by: "Utkarsh" },
+    { kind: "tool", tool: "Bash", input: { description: "Run the tests", command: "npm test" }, result: "ok 3", error: true },
+    said("All pass."),
+  ]);
+  assert.deepEqual(turns, [{ ask: "run them", by: "Utkarsh", parts: [{ kind: "work", steps: 1, rows: [{ step: "Run the tests", command: "npm test", result: "ok 3", error: true }] }, { kind: "reply", text: "All pass." }] }]);
+});
+
+test("a step with no words of its own is named by its command", () => {
+  assert.equal(stepName(tool("Bash", { command: "git status\ngit log" })), "Ran git status");
+});
+
+test("a wait for the host is its own part, and earlier turns left out of a long page are said", () => {
+  const turns = story([{ kind: "gap", turns: 4 }, user("deploy"), { kind: "wait", text: "Waiting for Anay to allow: Bash: deploy" }]);
+  assert.deepEqual(turns, [
+    { ask: null, gap: 4, parts: [] },
+    { ask: "deploy", parts: [{ kind: "wait", text: "Waiting for Anay to allow: Bash: deploy" }] },
+  ]);
 });

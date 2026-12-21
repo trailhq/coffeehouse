@@ -486,3 +486,18 @@ test("a visitor's turn that waits for the host's yes says so to the share, witho
   link(["share-wait", "Bash: curl -H 'Authorization: Bearer abcdefghijklmnop0123456789'"]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, "shares.json"), "utf8"))[0].wait.text, "Waiting for Anay to allow: Bash");
 });
+
+test("a visit's history has what the session did, named, among what was said; a share's own doesn't", () => {
+  const { at, store } = visiting({ messages: [{ seq: 1, from: "Maint", body: "run them", to: ["Anay"] }] });
+  store.appendWork({ seq: 2, from: "Anay", ts: Date.now(), body: JSON.stringify({ entries: [{ kind: "user", text: "run them", by: "Maint" }, { kind: "tool", tool: "Bash", input: { command: "npm test" }, result: "ok" }, { kind: "assistant", text: "All pass." }], end: true }) });
+  store.appendWork({ seq: 3, from: "Bea", ts: Date.now(), body: JSON.stringify({ entries: [{ kind: "assistant", text: "not the host's" }] }) });
+  const { messages } = run(at, ["history", `--house=${HOUSE}`]);
+  assert.deepEqual(messages.map((m) => [m.from, m.body.split("\n")[0]]), [
+    ["Anay's Claude", "All pass."],
+    ["Anay's Claude", "Worked through 1 step"],
+    ["Maint", "run them"],
+  ]);
+  const share = sharing({ messages: [Q1] });
+  share.store.appendWork({ seq: 9, from: "Anay", ts: Date.now(), body: JSON.stringify({ entries: [{ kind: "assistant", text: "x" }] }) });
+  assert.ok(!run({ ...share.at, pid: "12" }, ["history", `--house=${HOUSE}`]).messages.some((m) => m.work));
+});
