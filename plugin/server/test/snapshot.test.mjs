@@ -10,6 +10,10 @@ import { buildSnapshot, dropEntries, firstEntries } from "../src/snapshot.mjs";
 
 const jsonl = fs.readFileSync(new URL("./fixtures/transcript.jsonl", import.meta.url), "utf8");
 const snap = () => buildSnapshot(jsonl, { repoDir: "/x/repo" });
+const lines = (...rows) => rows.map((r) => JSON.stringify(r)).join("\n");
+const call = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+const result = (id, text) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: text }] } });
+const saying = (text) => lines({ type: "assistant", message: { content: [{ type: "text", text }] } });
 
 test("what the person and the agent said stays, in order", () => {
   const s = snap();
@@ -23,19 +27,44 @@ test("what the person and the agent said stays, in order", () => {
   ]);
 });
 
-test("a tool call and its result are one step", () => {
-  const read = snap().entries.find((e) => e.kind === "tool" && e.input.file_path === "src/parse.js");
-  assert.equal(read.tool, "Read");
-  assert.equal(read.result, "function parse(s) { return s[0]; }");
-  const hosts = snap().entries.find((e) => e.kind === "tool" && e.input.file_path === "/etc/hosts");
-  assert.equal(hosts.result, "127.0.0.1 localhost", "a result given as blocks is joined");
+test("a step keeps what names it, never the command it ran or what came back", () => {
+  const steps = snap().entries.filter((e) => e.kind === "tool").map(({ at, ...e }) => e);
+  assert.deepEqual(steps, [
+    { kind: "tool", tool: "Read", input: { file_path: "src/parse.js" } },
+    { kind: "tool", tool: "Read", input: { file_path: "/etc/hosts" } },
+    { kind: "tool", tool: "Bash", input: {} },
+  ]);
+  const s = buildSnapshot(
+    lines(
+      call("a", "Bash", { command: "cat plan.md", description: "Read the plan" }),
+      result("a", "the plan itself"),
+      call("b", "Edit", { file_path: "/x/repo/a.js", old_string: "before it", new_string: "after it" }),
+      call("c", "Skill", { skill: "tdd", args: "on the plan" }),
+      call("d", "Agent", { description: "Check it", prompt: "look at the plan" }),
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.deepEqual(s.entries.map((e) => e.input), [{ description: "Read the plan" }, { file_path: "a.js" }, { skill: "tdd" }, { description: "Check it" }]);
+});
+
+test("a background task's notice and an API error are Claude Code's words, and go", () => {
+  const s = buildSnapshot(
+    lines(
+      { type: "user", message: { content: "<task-notification>\n<task-id>a</task-id></task-notification>" } },
+      { type: "assistant", isApiErrorMessage: true, message: { content: [{ type: "text", text: "API Error: Connection lost" }] } },
+      { type: "user", message: { content: "carry on" } },
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.deepEqual(s.entries.map((e) => e.text), ["carry on"]);
+  assert.equal(s.removed.context, 2);
 });
 
 test("hidden context goes and is counted: reminders, hooks, skills, the summary of earlier turns", () => {
   const s = snap();
   const all = JSON.stringify(s.entries);
   for (const gone of ["secret plans", "user works on Acme", "3 unread", "# TDD", "continued from a previous", "hook ran"]) assert.ok(!all.includes(gone), gone);
-  assert.equal(s.removed.context, 6);
+  assert.equal(s.removed.context, 5, "the one in a step's output came with nothing to remove it from");
 });
 
 test("thinking and side chains aren't shared", () => {
@@ -44,11 +73,11 @@ test("thinking and side chains aren't shared", () => {
   assert.ok(!all.includes("side chain"));
 });
 
-test("anything that looks like a secret is replaced and counted", () => {
-  const s = snap();
-  const env = s.entries.find((e) => e.kind === "tool" && e.tool === "Bash");
-  assert.equal(env.result, "[removed]");
-  assert.ok(!JSON.stringify(s).includes("sk-ant-"));
+test("anything that looks like a secret is replaced and counted, and one only in a step's output never comes", () => {
+  assert.ok(!JSON.stringify(snap()).includes("sk-ant-"));
+  assert.equal(snap().removed.secrets, 0, "the page never had it to remove");
+  const s = buildSnapshot(saying("it is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123"), { repoDir: "/x/repo" });
+  assert.equal(s.entries[0].text, "it is [removed]");
   assert.equal(s.removed.secrets, 1);
 });
 
@@ -74,39 +103,19 @@ test("a broken line is skipped, and an empty transcript is an empty snapshot", (
   assert.deepEqual(buildSnapshot("", { repoDir: "/x/repo" }).entries, []);
 });
 
-test("a very long result is cut", () => {
-  const big = [
-    { type: "assistant", message: { content: [{ type: "tool_use", id: "b", name: "Bash", input: { command: "yes" } }] } },
-    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b", content: "y\n".repeat(50_000) }] } },
-  ].map((o) => JSON.stringify(o)).join("\n");
-  const r = buildSnapshot(big, { repoDir: "/x/repo" }).entries[0].result;
-  assert.ok(r.length < 25_000);
-  assert.match(r, /\[cut\]$/);
-});
-
-test("a secret in a tool's input is removed from that value, and the input stays whole", () => {
-  const line = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "q", name: "Bash", input: { command: 'echo API_TOKEN=abcd1234efgh"done', n: 2 } }] } });
-  const s = buildSnapshot(line, { repoDir: "/x/repo" });
-  assert.deepEqual(s.entries[0].input, { command: 'echo [removed]"done', n: 2 });
+test("a secret in what names a step is removed from it", () => {
+  const s = buildSnapshot(lines(call("q", "Bash", { command: "x", description: 'echo API_TOKEN=abcd1234efgh"done' })), { repoDir: "/x/repo" });
+  assert.deepEqual(s.entries[0].input, { description: 'echo [removed]"done' });
   assert.equal(s.removed.secrets, 1);
 });
-
-// One tool step whose result is `text`, as a transcript holds it.
-const withResult = (text) =>
-  [
-    { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "cat x" } }] } },
-    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: text }] } },
-  ]
-    .map((o) => JSON.stringify(o))
-    .join("\n");
 
 test("a private key is removed whole, body and end line too", () => {
   const pem = "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nAAAAAAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5\n-----END OPENSSH PRIVATE KEY-----\nafter";
-  const s = buildSnapshot(withResult(pem), { repoDir: "/x/repo" });
-  assert.equal(s.entries[0].result, "before\n[removed]\nafter");
+  const s = buildSnapshot(saying(pem), { repoDir: "/x/repo" });
+  assert.equal(s.entries[0].text, "before\n[removed]\nafter");
   assert.equal(s.removed.secrets, 1);
-  const cut = buildSnapshot(withResult("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef"), { repoDir: "/x/repo" });
-  assert.equal(cut.entries[0].result, "[removed]", "a key cut short is removed to the end");
+  const cut = buildSnapshot(saying("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef"), { repoDir: "/x/repo" });
+  assert.equal(cut.entries[0].text, "[removed]", "a key cut short is removed to the end");
 });
 
 test("common key shapes in files and headers are removed", () => {
@@ -118,21 +127,18 @@ test("common key shapes in files and headers are removed", () => {
     ["aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "aws_secret_access_key = [removed]"],
     ["token hf_abcdefghijklmnopqrstuvwxyz0123", "token [removed]"],
   ]) {
-    const s = buildSnapshot(withResult(text), { repoDir: "/x/repo" });
-    assert.equal(s.entries[0].result, kept, text);
+    const s = buildSnapshot(saying(text), { repoDir: "/x/repo" });
+    assert.equal(s.entries[0].text, kept, text);
   }
 });
 
 test("ordinary text that mentions keys and tokens is kept", () => {
   const text = "The token count is 42. Set the password in the settings page. key = value";
-  assert.equal(buildSnapshot(withResult(text), { repoDir: "/x/repo" }).entries[0].result, text);
+  assert.equal(buildSnapshot(saying(text), { repoDir: "/x/repo" }).entries[0].text, text);
 });
 
 // A shared page shows the session's work, never the person's coffeehouses:
 // their other rooms, teammates' messages, invites.
-const lines = (...rows) => rows.map((r) => JSON.stringify(r)).join("\n");
-const call = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
-const result = (id, text) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: text }] } });
 
 test("Coffeehouse's own steps aren't shared: what the room said, and the person's rooms, stay with them", () => {
   const s = buildSnapshot(
@@ -179,7 +185,7 @@ test("a shell command that reads a file outside the repo is flagged like a Read,
       result("a", "127.0.0.1 localhost"),
       call("b", "Bash", { command: "cat ~/notes/private.md" }),
       result("b", "my notes"),
-      call("c", "Bash", { command: "cat /x/repo/src/parse.js && ls src" }),
+      call("c", "Bash", { command: "cat /x/repo/src/parse.js && ls src", description: "Read the parser" }),
       result("c", "ok"),
     ),
     { repoDir: "/x/repo", home: "/home/me" },
@@ -191,21 +197,19 @@ test("a shell command that reads a file outside the repo is flagged like a Read,
       [1, "~/notes/private.md"],
     ],
   );
-  assert.deepEqual(dropEntries(s, s.outside.map((o) => o.index)).entries.map((e) => e.input.command), ["cat src/parse.js && ls src"]);
+  assert.deepEqual(dropEntries(s, s.outside.map((o) => o.index)).entries.map((e) => e.input.description), ["Read the parser"]);
 });
 
 test("paths name the repo's files from its top and the home folder as ~, so the page doesn't show who or where", () => {
   const s = buildSnapshot(
     lines(
       call("a", "Read", { file_path: "/home/me/code/repo/src/parse.js" }),
-      result("a", "error at /home/me/code/repo/src/parse.js:3 (see /home/me/.npmrc)"),
-      { type: "assistant", message: { content: [{ type: "text", text: "Fixed /home/me/code/repo/src/parse.js." }] } },
+      { type: "assistant", message: { content: [{ type: "text", text: "Fixed /home/me/code/repo/src/parse.js:3 (see /home/me/.npmrc)." }] } },
     ),
     { repoDir: "/home/me/code/repo", home: "/home/me" },
   );
   assert.equal(s.entries[0].input.file_path, "src/parse.js");
-  assert.equal(s.entries[0].result, "error at src/parse.js:3 (see ~/.npmrc)");
-  assert.equal(s.entries[1].text, "Fixed src/parse.js.");
+  assert.equal(s.entries[1].text, "Fixed src/parse.js:3 (see ~/.npmrc).");
   assert.doesNotMatch(JSON.stringify(s), /\/home\/me/);
 });
 
@@ -228,9 +232,9 @@ test("code that names a token is kept; only a literal value is removed", () => {
     ["const token = getToken()", "const token = getToken()"],
     ["password = user.password", "password = user.password"],
   ]) {
-    assert.equal(buildSnapshot(withResult(text), { repoDir: "/x/repo" }).entries[0].result, kept, text);
+    assert.equal(buildSnapshot(saying(text), { repoDir: "/x/repo" }).entries[0].text, kept, text);
   }
-  assert.doesNotMatch(buildSnapshot(withResult('const token = "abcd1234efgh5678"'), { repoDir: "/x/repo" }).entries[0].result, /abcd1234/);
+  assert.doesNotMatch(buildSnapshot(saying('const token = "abcd1234efgh5678"'), { repoDir: "/x/repo" }).entries[0].text, /abcd1234/);
 });
 
 test("the first entries carry what was removed up to them, so the page counts what the preview counted", () => {

@@ -100,13 +100,13 @@ export function previewText({ snapshot, name, topic, summary, hours, ends, page 
   const { context, secrets, coffeehouse = 0 } = snapshot.removed;
   const lines = [
     "Nothing is shared yet. If the user says yes, this goes out:",
-    `- A page anyone with the link can open, showing this session as it is now: ${plural(said, "message")} and ${plural(steps, "step")} (each tool call with its result).`,
+    `- A page anyone with the link can open, showing this session as it is now: ${plural(said, "message")} and ${plural(steps, "step")} (what each did, never the command it ran or what came back).`,
   ];
   const left = [context && `${plural(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`, coffeehouse && `${plural(coffeehouse, "Coffeehouse step")} and invite codes (the Coffeehouse tool calls themselves; anything Claude wrote about them, such as a teammate's message it repeated, stays on the page)`].filter(Boolean);
   if (left.length) lines.push(`- Left out: ${left.join("; ")}.`);
   if (snapshot.outside.length) {
     const files = [...new Set(snapshot.outside.map((o) => o.path))];
-    lines.push(`- Files read from outside this repo, which the page would show: ${files.join(", ")}. To leave those steps out, call again with drop_outside: true.`);
+    lines.push(`- Files used from outside this repo: ${files.join(", ")}. The page says the steps on them were taken, not what the files hold, but anything Claude wrote about them stays. To leave those steps out, call again with drop_outside: true.`);
   }
   lines.push(
     `- A public coffeehouse of its own, which anyone with the link can join to message this session. This session itself answers them, without asking the user each time, from everything it knows and not only the page. A yes to this is the yes to those answers. They go only there, and while it writes one it can't use any tool but Coffeehouse's.`,
