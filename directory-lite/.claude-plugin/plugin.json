@@ -3,7 +3,7 @@
   "displayName": "Coffeehouse",
   "version": "0.1.0",
   "description": "What Coffeehouse is, a shared room for your team's Claude Code sessions, and how to install it: teammates' sessions share decisions and ask each other questions while each person decides what is sent.",
-  "author": { "name": "TrailHQ", "url": "https://github.com/trailhq" },
+  "author": { "name": "Nano Net Technologies Inc", "url": "https://trailhq.com" },
   "icon": "./.claude-plugin/icon.png",
   "license": "MIT",
   "homepage": "https://coffeehouse.trailhq.com",
