@@ -16,7 +16,7 @@ import { noteAnswered as noteShareAnswered, overLimit } from "../../server/src/l
 import { args, emit, house, input, link, room, SCRIPT, session, store } from "./setup.mjs";
 import { hookStateOr } from "./turn.mjs";
 
-// The plugin's name, as .claude-plugin/plugin.json gives it.
+// The plugin's name, as its manifest gives it.
 export const PLUGIN_NAME = "coffeehouse";
 
 // Claude Code's module heard a prompt: whether the person typed it.
@@ -41,10 +41,10 @@ function onSkill() {
   // Outside a room there is no review, so no skill is loaded for one.
   const projectDir = projectDirFrom(process.env, process.cwd());
   const pluginDir = path.dirname(path.dirname(SCRIPT));
-  // The plugin's own skills, by its name in plugin.json. Written here rather
-  // than read from the manifest: the plugin directory refuses code that
-  // opens plugin.json, since that file names the icon, an image it doesn't
-  // read as code. A test keeps the two the same.
+  // The plugin's own skills, by its name in the manifest. Written here
+  // rather than read from the manifest: the plugin directory refuses code
+  // that opens the file naming the icon, an image it doesn't read as code. A
+  // test keeps the two the same.
   const own = { name: PLUGIN_NAME, dir: pluginDir };
   emit(room ? vetSkill(args[1], { projectDir, copiesRoot: reviewsRoot(store), own }) : { ok: false, why: "this folder is in no room" });
 }
