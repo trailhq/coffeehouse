@@ -126,10 +126,10 @@ test("while someone is connected the sweep still runs, and never later than the 
   assert.equal(await room.ctx.storage.getAlarm(), START + HOUR);
 });
 
-test("hours that aren't a whole number from 1 to 168 are refused", opts, async () => {
+test("hours that aren't a whole number from 1 to 24 are refused", opts, async () => {
   const env = relay();
-  for (const hours of [0, 169, 1.5, "24", null]) assert.equal((await make(env, { hours })).status, 400, String(hours));
-  for (const hours of [1, 168]) assert.equal((await make(env, { hours })).status, 200, String(hours));
+  for (const hours of [0, 25, 1.5, "24", null]) assert.equal((await make(env, { hours })).status, 400, String(hours));
+  for (const hours of [1, 24]) assert.equal((await make(env, { hours })).status, 200, String(hours));
 });
 
 test("an ordinary coffeehouse takes no expiry", opts, async (t) => {
@@ -163,7 +163,7 @@ test("one closed by its creator says closed, also past when it would have expire
 
 test("/config says how long a share may stay open", opts, async () => {
   const config = await (await worker.fetch(new Request("https://relay.test/config"), relay(), ctx)).json();
-  assert.equal(config.rooms.shareHours, 168);
+  assert.equal(config.rooms.shareHours, 24);
 });
 
 test("a share with no alarm left gets one no later than its end when someone connects", opts, async (t) => {

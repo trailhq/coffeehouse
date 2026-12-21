@@ -14,6 +14,7 @@ import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../../server/src/moves.mjs"
 import { WAKE_MARK, isShortWake } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, houseKey, isWithin, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
 import { AGENT, args, emit, event, focused, folderHouse, house, input, looking, ownHouse, room, SCRIPT, store } from "./setup.mjs";
+import { copiesOf } from "./marks.mjs";
 import { ago, suggestedOpen, whole } from "./shared.mjs";
 
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
@@ -63,14 +64,19 @@ function onStarted() {
 // Messages to a whole room that the person cleared from For you with Done,
 // kept on this machine (cleared.json, "<room>#<seq>": when). Nothing is
 // sent: the sender isn't told, and a question to the room stays open for
-// everyone else.
+// everyone else. One cleared in any folder of the coffeehouse is cleared.
 function clearedIn(h) {
-  try {
-    const kept = h.readJson("cleared.json", {});
-    return kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
-  } catch {
-    return {};
-  }
+  return Object.assign(
+    {},
+    ...copiesOf(h).map((c) => {
+      try {
+        const kept = c.readJson("cleared.json", {});
+        return kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+      } catch {
+        return {};
+      }
+    }),
+  );
 }
 
 // Whether the person cleared this message of this coffeehouse's room.
@@ -185,7 +191,7 @@ function otherHousesForYou() {
         // One coffeehouse's files are never worth failing the others'.
       }
       const home = (looking && h.store.dir === folderHouse.dir) || (!looking && focused && h.key === ownKey);
-      return { name: cleanLabel(h.name) || "another coffeehouse", here: inThisFolder(h), home: Boolean(home), kind: h.kind, yours };
+      return { name: cleanLabel(h.name) || "another coffeehouse", here: inThisFolder(h), home: Boolean(home), kind: h.kind, key: h.key, yours };
     });
   } catch {
     // Another coffeehouse's files are never worth failing this one's status.
@@ -209,12 +215,17 @@ function askAmong(items) {
 // beside its name and on the line above the prompt is what the person finds
 // when they open it. `ask` is a question among them they haven't read yet:
 // the line and a toast quote it until it is read, the count stays until it
-// is answered or done, as For you keeps it.
+// is answered or done, as For you keeps it. `fresh`: how many of them are
+// unread, and `newestAt`: when the newest of those was sent (0 for none), for
+// the toast; `key` is the coffeehouse's whatever it is called now.
 export function allOtherHouses() {
   const all = otherHousesForYou().map((h) => ({
     ...(h.here && { here: true }),
     house: h.name,
+    key: h.key,
     forMe: h.yours.length,
+    fresh: h.yours.filter((x) => x.unread).length,
+    newestAt: Math.max(0, ...h.yours.filter((x) => x.unread).map((x) => x.sentAt ?? 0)),
     ask: askAmong(h.yours.filter((x) => x.unread)),
     ...(h.home && { home: true }),
     ...(h.kind && { kind: h.kind }),
@@ -282,8 +293,15 @@ const CLEARED_FILE = "cleared-moves.json";
 const CLEARED_MAX = 200;
 
 function clearedMoves(h) {
-  const kept = h.readJson(CLEARED_FILE, []);
-  return Array.isArray(kept) ? kept : [];
+  const all = copiesOf(h).flatMap((c) => {
+    try {
+      const kept = c.readJson(CLEARED_FILE, []);
+      return Array.isArray(kept) ? kept : [];
+    } catch {
+      return [];
+    }
+  });
+  return [...new Set(all)];
 }
 
 // Done in the pane on a For you item that opens the person's own message.
@@ -343,8 +361,8 @@ function forYouIn(h, cache) {
   if (!me) return [];
   const others = (h.state().members || []).filter((m) => m !== me && isPlainName(m));
   return movesByRoom(roomStoresOf(h), me, [me, ...others], cache, clearedMoves(h), clearedIn(h)).flatMap(({ name, st, found }) => {
-    const unread = new Set(st.unread().map((m) => m.seq));
-    return found.yours.map((x) => ({ ...x, room: name, unread: unread.has(x.seq) }));
+    const unread = new Map(st.unread().map((m) => [m.seq, m.ts]));
+    return found.yours.map((x) => ({ ...x, room: name, unread: unread.has(x.seq), sentAt: unread.get(x.seq) }));
   });
 }
 

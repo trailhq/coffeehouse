@@ -1,14 +1,18 @@
 // A Claude Code session, made fit to share (see share.mjs): the snapshot a
-// shared session's page shows. What the person and the agent said and the
-// steps the agent took stay. What the session was handed out of sight goes:
-// system reminders (memory, CLAUDE.md, hook output), skill bodies, the
-// summary of turns from before a compaction, hook and system lines. Thinking
+// shared session's page shows. What the person and the agent said stays, and
+// each step the agent took by what names it: its tool, the agent's own
+// description of it, the file or skill it was about. Not the command it ran
+// or what came back: the page doesn't show them, so they are never uploaded.
+// What the session was handed out of sight goes: system reminders (memory,
+// CLAUDE.md, hook output), skill bodies, the summary of turns from before a
+// compaction, task notices and API errors, hook and system lines. Thinking
 // and side chains (subagents) aren't shared. Text that looks like a secret
 // becomes "[removed]". Nothing of the person's coffeehouses is shared:
 // Coffeehouse's own steps (what rooms said, who is in them, their invites)
 // and steps that read Coffeehouse's folder are left out, and an invite or a
-// join code anywhere else becomes "[removed]". A file read from outside the repo is flagged for the
-// person to look at before anything is shared, not dropped.
+// join code anywhere else becomes "[removed]". A step on a file outside the
+// repo is flagged for the person to look at before anything is shared, not
+// dropped: what the agent said about it stays on the page.
 //
 // Pure: it reads only the transcript text it is given.
 
@@ -48,8 +52,10 @@ function coffeehouseStep(name, input) {
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 // A command the person typed (/clear) and its output, as Claude Code records them.
 const COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
-// Longer results are cut: a page of a few megabytes, not one tool's dump.
-const MAX_RESULT = 20_000;
+// Claude Code telling the agent a background task moved, sent as the person's.
+const NOTICE = /^\s*<task-notification>/;
+// The inputs that name a step on the page (session-story.mjs, stepName).
+const NAMES_STEP = ["description", "file_path", "notebook_path", "skill"];
 // The tool inputs that name a file the tool read or wrote.
 const PATH_KEYS = ["file_path", "notebook_path", "path"];
 
@@ -65,8 +71,8 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     counts.push({ ...removed });
     entries.push(entry);
   };
-  const pending = new Map(); // tool_use id -> its entry
-  const leftOut = new Set(); // tool_use ids of Coffeehouse's steps
+  // Each step's whole input, to flag files outside the repo from: it stays here.
+  const inputs = new Map(); // its entry -> the input
   let aiTitle = null;
 
   const clean = (text) => {
@@ -98,10 +104,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     removed.secrets += merged.length - Math.min(invites, merged.length);
     return t.trim();
   };
-  // Each string in a tool's input on its own, so a removal never cuts
-  // across the input's structure.
-  const cleanInput = (v) =>
-    typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(cleanInput) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanInput(x)])) : v;
+  const nameOf = (input) => Object.fromEntries(NAMES_STEP.filter((k) => typeof input?.[k] === "string").map((k) => [k, clean(input[k])]));
 
   for (const line of String(jsonlText).split("\n")) {
     if (!line.trim()) continue;
@@ -121,7 +124,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     }
     if (o?.type !== "user" && o?.type !== "assistant") continue;
     if (o.isSidechain) continue;
-    if (o.isMeta || o.isCompactSummary) {
+    if (o.isMeta || o.isCompactSummary || o.isApiErrorMessage) {
       removed.context++;
       continue;
     }
@@ -130,8 +133,8 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     for (const b of blocks) {
       if (b?.type === "text") {
-        // A command the person typed, or Coffeehouse waking the session: not their words.
-        if (o.type === "user" && (COMMAND.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK))) {
+        // A command the person typed, a task notice, or Coffeehouse waking the session: not their words.
+        if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK))) {
           removed.context++;
           continue;
         }
@@ -140,26 +143,16 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
       } else if (b?.type === "tool_use" && o.type === "assistant") {
         if (coffeehouseStep(String(b.name ?? ""), b.input)) {
           removed.coffeehouse++;
-          if (b.id) leftOut.add(b.id);
           continue;
         }
-        const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: cleanInput(b.input ?? {}), at };
+        const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: nameOf(b.input), at };
+        inputs.set(entry, b.input);
         add(entry);
-        if (b.id) pending.set(b.id, entry);
-      } else if (b?.type === "tool_result" && o.type === "user") {
-        if (leftOut.has(b.tool_use_id)) continue;
-        const entry = pending.get(b.tool_use_id);
-        if (!entry) continue;
-        pending.delete(b.tool_use_id);
-        let result = clean(resultText(b.content));
-        if (result.length > MAX_RESULT) result = result.slice(0, MAX_RESULT) + "\n… [cut]";
-        entry.result = result;
-        if (b.is_error) entry.error = true;
       }
     }
   }
 
-  const outside = outsideOf(entries, repoDir, home);
+  const outside = outsideOf(entries, inputs, repoDir, home);
   const local = localPaths(repoDir, home);
   const snapshot = {
     version: 1,
@@ -184,17 +177,11 @@ function localPaths(repoDir, home) {
   return local;
 }
 
-function resultText(content) {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.map((c) => (c?.type === "text" ? c.text : c?.type === "image" ? "[image]" : "")).filter(Boolean).join("\n");
-}
-
 // The steps that name a file outside the repo, by their place in entries.
 // A shell command's paths too (cat /etc/hosts, ~/notes), as far as they can
 // be told from its text; /dev is never a file anyone reads from.
 const SHELL_PATH = /(?:^|[\s"'=(<>|;&])((?:~|\/)[^\s"'|;&<>()]*)/g;
-function outsideOf(entries, repoDir, home) {
+function outsideOf(entries, inputs, repoDir, home) {
   const root = repoDir ? path.resolve(repoDir) : null;
   const out = [];
   const outsideRoot = (p) => {
@@ -206,16 +193,17 @@ function outsideOf(entries, repoDir, home) {
   entries.forEach((e, index) => {
     if (e.kind !== "tool" || !root) return;
     const seen = new Set();
+    const input = inputs.get(e);
     const flag = (p) => {
       if (seen.has(p)) return;
       seen.add(p);
       out.push({ index, path: p });
     };
     for (const key of PATH_KEYS) {
-      const p = e.input?.[key];
+      const p = input?.[key];
       if (typeof p === "string" && path.isAbsolute(p) && outsideRoot(p)) flag(p);
     }
-    const command = e.input?.command;
+    const command = input?.command;
     if (typeof command === "string") {
       for (const m of command.matchAll(SHELL_PATH)) {
         const p = m[1];

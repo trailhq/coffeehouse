@@ -704,10 +704,17 @@ export class RelayConnection {
       // How far a member has read, as the relay vouches (it takes the name
       // from the member's own connection). Marks only move forward.
       if (!isPlainName(frame.name) || !Number.isInteger(frame.seq) || frame.seq < 0) return;
-      const reads = { ...store.state().reads };
-      if ((reads[frame.name] ?? 0) >= frame.seq) return;
-      reads[frame.name] = frame.seq;
-      store.updateState({ reads });
+      // My own name: I read it in another folder or on another computer, so it
+      // is read here too. Before the check below, as versions up to 0.1.77 kept
+      // this mark and never used it.
+      const mine = frame.name === this.room.name;
+      store.updateState((s) => {
+        const change = {};
+        if (mine && frame.seq > s.readSeq) change.readSeq = frame.seq;
+        if (mine && frame.seq > (s.receiptSeq ?? 0)) change.receiptSeq = frame.seq;
+        if (frame.seq > (s.reads[frame.name] ?? 0)) change.reads = { ...s.reads, [frame.name]: frame.seq };
+        return Object.keys(change).length ? change : null;
+      });
       return;
     }
     if (frame.type !== "msg") return;
@@ -999,7 +1006,7 @@ export class RelayConnection {
   sendRead(seq, room = null) {
     const store = room ? this.store.inner(room) : this.store;
     if (seq <= (store.state().receiptSeq ?? 0)) return;
-    store.updateState({ receiptSeq: seq });
+    store.updateState((s) => (seq > (s.receiptSeq ?? 0) ? { receiptSeq: seq } : null));
     if (room && !this.roomsSupported) return;
     if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify({ type: "read", seq, ...(room && { room }) }));
   }

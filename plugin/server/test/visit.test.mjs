@@ -34,7 +34,7 @@ async function relay({ over = null, answer: replies = null } = {}) {
   const server = http.createServer((req, res) => {
     seen.http.push(`${req.method} ${req.url}`);
     const answer = (status, body) => (res.writeHead(status, { "content-type": "application/json" }), res.end(typeof body === "string" ? body : JSON.stringify(body)));
-    if (req.url === "/config") return answer(200, { rooms: { visibilities: ["public", "private"], shareHours: 168 } });
+    if (req.url === "/config") return answer(200, { rooms: { visibilities: ["public", "private"], shareHours: 24 } });
     const lookup = req.url.match(/^\/codes\/(.+)$/)?.[1];
     if (lookup && over) return answer(410, over);
     if (lookup && codes.has(lookup)) return answer(200, { sealed: codes.get(lookup) });

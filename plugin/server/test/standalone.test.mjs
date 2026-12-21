@@ -273,6 +273,26 @@ test("an invite names the coffeehouse where it has a name, and is two lines", ()
   assert.match(inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" }), /^Join my coffeehouse so our agents can talk\./);
 });
 
+test("an invite names the agent it is sent from, and says agents where that agent has no name", () => {
+  const code = "K7QM-4XPA-9RTW-HD3F";
+  const ours = (agent) => inviteText(null, { code, house: "Infra team", agent }).match(/^Join Infra team so our (.*) can talk\. /)?.[1];
+  // agentName's words, as invitation() passes them.
+  assert.equal(ours(agentName({ name: "codex-mcp-client" })), "Codex sessions");
+  assert.equal(ours(agentName({ name: "claude-code" })), "Claude Code sessions");
+  assert.equal(ours(agentName({ name: "cursor-vscode" })), "Grok Build sessions");
+  assert.equal(ours(agentName({ name: "some-other-client" })), "agents", "an agent the room has no word for is one of our agents");
+  assert.equal(ours(undefined), "agents", "and so is a caller's that names none");
+  assert.equal(ours("Anything <else>"), "agents", "only the room's own words reach the invite");
+  // Only whose sessions talk changes: the rest of the invite is as it was.
+  // The room pane's test (plugin/tests/room.test.tsx, "a pasted invite is
+  // read whichever agent it was sent from") copies this sentence. Change it
+  // there too.
+  assert.equal(
+    inviteText(null, { code, house: "Infra team", agent: "Codex" }),
+    "Join Infra team so our Codex sessions can talk. Paste this into Claude Code or Codex, or run it in a terminal:\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F",
+  );
+});
+
 // Coffeehouse began as unpair, a tool for two people pairing, and its tools
 // were pair_send, pair_inbox and so on. A room is a whole team now, and every
 // agent already puts the server's name in front (coffeehouse__inbox), so the

@@ -21,6 +21,7 @@ import { sharedSessions } from "./links.mjs";
 import { lateReview, reviewsNow } from "./reviews.mjs";
 import { emit, focused, house, looking, room, store } from "./setup.mjs";
 import { ownHouseName } from "./focus.mjs";
+import { furthest } from "./marks.mjs";
 import { ago, MAX_QUESTIONS, newerAvailable, notInBackground, personBadge, readable, suggestedOpen, unsigned, whole } from "./shared.mjs";
 
 // How long a question read in one session is left to it before another, idle
@@ -264,12 +265,14 @@ function printStatus() {
     })(),
     // `forYou`: how many items For you lists from that room, the count the
     // line gives it. `ask`: an unread question there, only one For you lists.
+    // `newest` and `newestForMe`: the newest message there, and the newest
+    // unread one for me, which a toast is for (elsewhereToasts).
     elsewhere: store
       .elsewhere()
       .map((e) => {
         const yours = yoursIn(e.name);
         const listed = e.ask && yours.some((x) => x.seq === e.ask.seq || String(x.key ?? "").startsWith(`seq:${e.ask.seq}|`));
-        return { name: e.name, unread: unseen(e.id ? house.inner(e.id) : house), forMe: e.forMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, forYou: yours.length, ask: listed ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null };
+        return { name: e.name, unread: unseen(e.id ? house.inner(e.id) : house), forMe: e.forMe, newest: e.newest, newestForMe: e.newestForMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, forYou: yours.length, ask: listed ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null };
       })
       .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.forYou - a.forYou || b.needsYou - a.needsYou || b.forMe - a.forMe || b.unread - a.unread),
     // private: only its members see it. keyless: this device holds no key
@@ -575,7 +578,7 @@ function whoIsOnWhat(online, active, now = Date.now()) {
 // woken session reads a reply within seconds, and the person still hasn't.
 function repliesToMe() {
   const ctx = store.forMeContext();
-  const { repliesReadSeq = 0 } = store.hookState();
+  const repliesReadSeq = furthest(store, "repliesReadSeq") ?? 0;
   return store
     .messages()
     .filter((m) => m.kind === "answer" && m.from !== room.name && ctx.mine.has(m.reply_to) && m.seq > repliesReadSeq)
@@ -589,8 +592,8 @@ function repliesToMe() {
 // reply the person hasn't marked read, so nothing unread is lost, and nothing
 // older comes back as new.
 function lookedUpTo() {
-  const { lookedSeq } = store.hookState();
-  if (Number.isInteger(lookedSeq)) return lookedSeq;
+  const lookedSeq = furthest(store, "lookedSeq");
+  if (lookedSeq !== null) return lookedSeq;
   const starts = [store.unread()[0]?.seq, repliesToMe()[0]?.seq].filter(Number.isInteger);
   const from = starts.length ? Math.min(...starts) - 1 : (store.messages().at(-1)?.seq ?? 0);
   store.updateHookState((h) => (Number.isInteger(h.lookedSeq) ? null : { lookedSeq: from }));
@@ -635,7 +638,7 @@ function lastSaid(s) {
 }
 
 function unseen(s) {
-  const looked = s.hookState().lookedSeq ?? 0;
+  const looked = furthest(s, "lookedSeq") ?? 0;
   return s.unread().filter((m) => m.seq > looked).length;
 }
 
