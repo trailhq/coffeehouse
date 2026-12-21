@@ -107,7 +107,7 @@ export function sharedDollarNames(file, src) {
     const line = raw.replace(/\/\/.*$/, "").replace(/>[^<>{}]*</g, "><").replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""');
     if (/^\s*import\b/.test(line)) return;
     for (const name of names) {
-      for (const m of line.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g"))) {
+      for (const m of line.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\w$])`, "g"))) {
         const after = line.slice(m.index + name.length);
         if (/^\s*(?:<[^<>()]*>)?\(/.test(after) || /function\s+$/.test(line.slice(0, m.index))) continue;
         problems.push(`${file}:${i + 1} names ${name}, which receives $, other than in a call`);
