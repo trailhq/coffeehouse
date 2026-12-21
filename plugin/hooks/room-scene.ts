@@ -1,4 +1,4 @@
-import type { AgentWaiting, Ask, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Rules, Seat, SentForYou, SharedHere, SharedSessions, VisitHere } from '../types'
+import type { AgentWaiting, Ask, Feed, FeedDecision, FeedSource, FeedTodo, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Rules, Seat, SentForYou, SharedHere, SharedSessions, VisitHere } from '../types'
 
 // The room pane's view of the room, apart from the engine so it can be tested
 // alone: who is here, what was said and what needs you. Each person is drawn
@@ -113,6 +113,9 @@ export type Status = {
   // here (absent from older scripts).
   agentsWaiting?: unknown
   rules?: unknown
+  // The person's own list and what waits on them elsewhere, from their
+  // feed folder (server/src/feed.mjs); absent from older scripts.
+  feed?: unknown
   // That session, or the one of someone else's that coffeehouse is; and every
   // session shared or visited.
   share?: unknown
@@ -311,6 +314,57 @@ export function agentsWaitingOf(s: Pick<Status, 'agentsWaiting'>): AgentWaiting[
   })
 }
 
+// The feed as the pane may show it: plain words cut short, https links only,
+// and nothing it can't use. check-inbox read it so already; this holds the
+// pane to it whatever printed the status. Null without one.
+const FEED_KEY = /^[^\u0000-\u001f\u007f]{1,300}$/
+export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
+  const f = s.feed as { sources?: unknown; todos?: unknown; decisions?: unknown } | undefined
+  if (!f || typeof f !== 'object') return null
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : null)
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+  const https = (v: unknown) => (typeof v === 'string' && /^https:\/\/[^\s@]+$/.test(v) && v.length <= 2000 ? v : null)
+  const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.slice(0, max).map(x => (x && typeof x === 'object' ? (x as Record<string, unknown>) : {})) : [])
+  const sources: FeedSource[] = list(f.sources, 8).flatMap(x => {
+    const id = text(x.id, 80)
+    const name = text(x.name, 60)
+    const updatedAt = num(x.updatedAt)
+    if (!id || !name || updatedAt === null) return []
+    return [{ id, name, updatedAt, ago: text(x.ago, 20) ?? '', minutes: Math.floor(num(x.minutes) ?? 0), todos: Math.floor(num(x.todos) ?? 0), decisions: Math.floor(num(x.decisions) ?? 0) }]
+  })
+  const todos: FeedTodo[] = list(f.todos, 400).flatMap(x => {
+    const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null
+    const title = text(x.title, 200)
+    const source = text(x.source, 60)
+    if (!key || !title || !source) return []
+    const status = x.status === 'doing' || x.status === 'review' || x.status === 'waiting' ? x.status : 'todo'
+    const num_ = text(x.num, 20)
+    const note = text(x.note, 200)
+    const due = typeof x.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.due) ? x.due : null
+    const priority = typeof x.priority === 'number' && [0, 1, 2, 3].includes(x.priority) ? x.priority : null
+    const link = https(x.link)
+    const owners = Array.isArray(x.owners) ? x.owners.slice(0, 8).map(o => text(o, 60)).filter((o): o is string => Boolean(o)) : []
+    const st = x.steps as { done?: unknown; total?: unknown } | undefined
+    const steps = st && num(st.done) !== null && num(st.total) ? { done: Math.floor(st.done as number), total: Math.floor(st.total as number) } : null
+    return [{ key, source, title, status, mine: x.mine !== false, ...(num_ ? { num: num_ } : {}), ...(note ? { note } : {}), ...(due ? { due } : {}), ...(priority !== null ? { priority } : {}), ...(link ? { link } : {}), ...(owners.length ? { owners } : {}), ...(steps ? { steps } : {}) }]
+  })
+  const decisions: FeedDecision[] = list(f.decisions, 100).flatMap(x => {
+    const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null
+    const title = text(x.title, 200)
+    const source = text(x.source, 60)
+    if (!key || !title || !source) return []
+    const said = text(x.text, 400)
+    const from = text(x.from, 60)
+    const where = text(x.where, 80)
+    const link = https(x.link)
+    const at = num(x.at)
+    const ago = text(x.ago, 20)
+    const minutes = num(x.minutes)
+    return [{ key, source, title, ...(said ? { text: said } : {}), ...(from ? { from } : {}), ...(where ? { where } : {}), ...(link ? { link } : {}), ...(at !== null ? { at } : {}), ...(ago ? { ago } : {}), ...(minutes !== null ? { minutes: Math.floor(minutes) } : {}) }]
+  })
+  return { sources, todos, decisions }
+}
+
 // What answers for the person here, as the pane may show it. Null from an
 // older script.
 export function rulesOf(s: Pick<Status, 'rules'>): Rules | null {
@@ -459,6 +513,7 @@ export function roomView(s: Status): RoomView {
     ...(s.mode === 'auto' || s.mode === 'manual' || s.mode === null ? { mode: s.mode } : {}),
     ...(typeof s.autoAnswer === 'boolean' ? { autoAnswer: s.autoAnswer } : {}),
     ...(Array.isArray(s.agentsWaiting) ? { agentsWaiting: agentsWaitingOf(s) } : {}),
+    ...((f => (f ? { feed: f } : {}))(feedOf(s))),
     ...(s.rules ? { rules: rulesOf(s) } : {}),
   }
 }

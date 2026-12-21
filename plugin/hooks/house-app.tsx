@@ -379,6 +379,7 @@ export function appDecisions(el: El, kit: Kit, can: Abilities, m: DecisionsModel
         </Box>
       ) : null}
       {group('dec-teammates', 'Teammates waiting on you', m.teammates)}
+      {group('dec-elsewhere', 'Elsewhere', m.elsewhere)}
       {group('dec-agents', 'Your agents, paused', m.agents)}
       <Box key="dec-foot" flexDirection="row" alignItems="center" gap="md" {...edge}>
         {toolWords('dec-pages', [m.rules, m.answered])}

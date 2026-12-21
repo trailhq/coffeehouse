@@ -11,6 +11,14 @@
 //                  asks in that session alone, so this only says where, and
 //                  opens that chat where the app can; nothing is answered
 //                  from here.
+//   Elsewhere      what the person's own tools say waits on them outside
+//                  Coffeehouse (a todo board, a digest of mail or chat),
+//                  from the feed folder (server/src/feed.mjs). It opens
+//                  where it was asked, or starts in the person's prompt;
+//                  Done only takes it off here. Nothing is sent from here.
+//
+// Todos, the tab beside Decisions, is the same feed's todos: the person's
+// own list, read here, opened, handed to their Claude or hidden here.
 //
 // An answer goes back to whoever asked by the paths the pane already uses
 // (send's reply, react), after a few seconds with Undo. Starting work with
@@ -28,8 +36,8 @@
 // your sessions' chats, a claude:// link only the desktop app opens; the
 // terminal says where that session is instead.
 
-import type { AgentWaiting, Move } from '../types'
-import type { Action, Actions, Ctx, Faceable } from './house-model'
+import type { AgentWaiting, FeedDecision, FeedTodo, Move } from '../types'
+import type { Action, Actions, Ctx, Faceable, HouseData } from './house-model'
 import { action, backAction, keyOf, mainActOf } from './house-model'
 import { initialsOf, seatOf } from './house-scene'
 import { preview } from './room-scene'
@@ -77,6 +85,8 @@ export type Decision = {
   // Its row in the queue below, which puts it at the top.
   select: Action
   sub: string
+  // The control the terminal's ring goes to when it comes to the top.
+  first: string
 }
 // A row of the queue: who, what, how long, and the press that opens it at
 // the top. Only the one at the top has its answers: the rest are a press
@@ -85,9 +95,13 @@ export type QueueRow = { k: string; mine: boolean; face: Faceable | null; who: s
 export type DecisionsModel = {
   focused: Decision | null
   teammates: QueueRow[]
+  // What the person's own tools say waits on them elsewhere (the feed).
+  elsewhere: QueueRow[]
   agents: QueueRow[]
-  // Every decision's key, in the queue's order, for j and k.
+  // Every decision's key, in the queue's order, for j and k, and the
+  // control each puts the ring on.
   order: string[]
+  firsts: [string, string][]
   empty: { title: string; line: string } | null
   rules: Action
   answered: Action
@@ -209,6 +223,7 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
     chat: null,
     select: action(`${k}-q`, `${from}: ${title}`, 'Open', undefined, () => act.decFocus(hiddenAsked(x), 'dec-o1')),
     sub: `${from} · ${x.room && x.room !== c.room ? `#${x.room} · ` : ''}${waited(x.ago)}`,
+    first: 'dec-o1',
   }
 }
 
@@ -239,8 +254,64 @@ function agentDecision(c: Ctx, act: Actions, w: AgentWaiting): Decision {
     chat: w.chat && !here ? action('dec-chat', 'Open the session that asks', 'Open the session', undefined, () => act.openChat(w.chat!)) : null,
     select: action(`${k}-q`, `Your Claude: ${w.message}`, 'Open', undefined, () => act.decFocus(hiddenAgent(w), 'dec-hide')),
     sub: `${here ? 'This chat' : 'Your Claude'} · ${w.folder ?? where} · ${waited(w.ago)}`,
+    first: 'dec-hide',
   }
 }
+
+export const feedKey = (f: FeedDecision) => `dc-fd-${keyOf(f.key).slice(0, 64)}`
+export const hiddenFeed = (f: FeedDecision) => `fd|${f.key}`
+
+// What starts in the person's prompt for an item from the feed: its title,
+// where it came from and its link. Never the rest of its words, which may
+// be someone else's (AGENTS.md, principle 4).
+export function feedPrompt(f: { title: string; source: string; where?: string; link?: string; num?: string }, todo = false): string {
+  const what = todo ? `my todo${f.num ? ` #${f.num}` : ''} “${f.title}”` : `“${f.title}”`
+  return `Help me with ${what}, from ${f.source}${f.where ? ` (${f.where})` : ''}${f.link ? `: ${f.link}` : ''}`
+}
+
+// Something the person's own tools say waits on them outside Coffeehouse.
+function feedDecision(c: Ctx, act: Actions, f: FeedDecision): Decision {
+  const k = feedKey(f)
+  const who = f.from ?? f.source
+  // Whoever asked, or else where it came from: never ✻, which is your own
+  // Claude.
+  const seat = f.from ? seatOf(c.d.people, f.from) : undefined
+  const face: Faceable = { name: who, colour: seat?.colour, initials: seat?.initials ?? initialsOf(who), look: seat?.look }
+  const where = f.where ? `in ${f.where}` : `from ${f.source}`
+  const choices: { label: string; reason: string | null; run: () => void }[] = []
+  if (f.link) choices.push({ label: 'Open it', reason: `Opens it ${f.where ? `in ${f.where}` : 'where it came from'}, to answer it there.`, run: () => act.openLink(f.link!) })
+  choices.push({ label: 'Work on it with your Claude', reason: 'Starts in your prompt with its title and link: nothing goes until you press Enter.', run: () => act.fill(feedPrompt(f)) })
+  choices.push({ label: 'Done', reason: null, run: () => act.feedHide(f.key, 'decision') })
+  const options = choices.slice(0, MAX_OPTIONS).map((ch, i) => ({ n: i + 1, recommended: i === 0, reason: i === 0 ? ch.reason : null, act: action(`dec-o${i + 1}`, `${i + 1}: ${ch.label}`, ch.label, undefined, ch.run) }))
+  const wait = f.ago ? waited(f.ago) : `from ${f.source}`
+  return {
+    k,
+    key: hiddenFeed(f),
+    mine: false,
+    face,
+    who,
+    where,
+    wait,
+    hot: false,
+    minutes: f.minutes ?? 0,
+    title: f.title,
+    context: [f.text ? `“${f.text}”` : null, `From ${f.source}. Done takes it off here only; Coffeehouse sends nothing for it.`].filter((x): x is string => Boolean(x)),
+    draft: null,
+    options,
+    own: null,
+    goesTo: null,
+    stub: null,
+    links: [],
+    chat: null,
+    select: action(`${k}-q`, `${who}: ${f.title}`, 'Open', undefined, () => act.decFocus(hiddenFeed(f), 'dec-o1')),
+    sub: [who, f.where ?? (f.from ? f.source : null), f.ago ? waited(f.ago) : null].filter(Boolean).join(' · '),
+    first: 'dec-o1',
+  }
+}
+
+// Decisions is the pane's home when Activity and Rooms are off (Settings),
+// in a coffeehouse with Whose move: it draws on the room screen itself.
+export const decisionsHome = (d: HouseData) => !d.allTabs && !d.roomOpen && Boolean(d.view.moves)
 
 // What answered today: your answers from here, and what went out without
 // asking (auto), each with its time.
@@ -275,7 +346,11 @@ export function decisionsModel(c: Ctx, act: Actions, now = Date.now()): Decision
     .filter(w => !hidden.has(hiddenAgent(w)))
     .map(w => agentDecision(c, act, w))
     .sort((a, b) => b.minutes - a.minutes)
-  const all = [...teammates, ...agents]
+  const elsewhere = (d.view.feed?.decisions ?? [])
+    .filter(f => !hidden.has(hiddenFeed(f)))
+    .map(f => feedDecision(c, act, f))
+    .sort((a, b) => b.minutes - a.minutes)
+  const all = [...teammates, ...elsewhere, ...agents]
   const focused = all.find(x => x.key === d.decFocus) ?? all[0] ?? null
   const done = answeredRows(c, now).length
   const on = rulesOn(c)
@@ -283,9 +358,11 @@ export function decisionsModel(c: Ctx, act: Actions, now = Date.now()): Decision
   return {
     focused,
     teammates: teammates.map(row),
+    elsewhere: elsewhere.map(row),
     agents: agents.map(row),
     order: all.map(x => x.key),
-    empty: focused ? null : { title: 'Nothing is waiting on you.', line: 'Your agents are all working, and no teammate is blocked.' },
+    firsts: all.map(x => [x.key, x.first]),
+    empty: focused ? null : { title: 'Nothing is waiting on you.', line: d.view.feed?.decisions.length ? 'Your agents are all working, no teammate is blocked, and nothing else waits on you.' : 'Your agents are all working, and no teammate is blocked.' },
     rules: action('dec-rules', `Rules, ${on} on`, `Rules · ${on} on`, undefined, () => act.go({ kind: 'rules' })),
     answered: action('dec-answered', `Answered today, ${done}`, `Answered today · ${done}`, undefined, () => act.go({ kind: 'answered' })),
     keys: 'Keys: 1–4 answer · j / k move · u undo',
@@ -320,6 +397,106 @@ export function decisionKey(key: string, mods: { ctrl?: boolean; meta?: boolean 
   }
   const n = Number(key)
   return Number.isInteger(n) && n >= 1 && n <= keys.options ? { answer: n } : { pass: true }
+}
+
+// ------------------------------------------------------------ todos
+
+// Todos, beside Decisions: the person's own list as their feed has it (a
+// board, a digest), grouped by what it waits on. A todo opens in place with
+// what can be done from here: open it where it lives, start it in the
+// prompt, or hide it here. Nothing is sent, and the list where it came from
+// stays as it is.
+export type TodoRow = {
+  k: string
+  key: string
+  title: string
+  sub: string
+  due: string | null
+  hot: boolean
+  open: boolean
+  select: Action
+  acts: Action[]
+}
+export type TodoGroup = { k: string; title: string; rows: TodoRow[] }
+export type TodosModel = { groups: TodoGroup[]; empty: { title: string; line: string } | null; sources: string }
+
+export const todoKey = (t: FeedTodo) => `td-${keyOf(t.key).slice(0, 64)}`
+export const hiddenTodo = (t: FeedTodo) => `td|${t.key}`
+
+const DAY = 86_400_000
+// "late", "today", "tomorrow" or the date, from a YYYY-MM-DD due date, by
+// the person's own calendar day.
+export function dueOf(due: string | undefined, now: number): { text: string; days: number } | null {
+  const m = due ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(due) : null
+  if (!m) return null
+  const at = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime()
+  const t = new Date(now)
+  const today = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime()
+  const days = Math.round((at - today) / DAY)
+  if (days < 0) return { text: days === -1 ? 'due yesterday' : `${-days}d late`, days }
+  if (days === 0) return { text: 'due today', days }
+  if (days === 1) return { text: 'due tomorrow', days }
+  const d = new Date(at)
+  return { text: `due ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`, days }
+}
+
+export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
+  const { d } = c
+  const feed = d.view.feed
+  const hidden = new Set(d.decHidden ?? [])
+  const list = (feed?.todos ?? []).filter(t => !hidden.has(hiddenTodo(t)))
+  const row = (t: FeedTodo): TodoRow => {
+    const k = todoKey(t)
+    const due = dueOf(t.due, now)
+    const open = d.todoOpen === t.key
+    const acts: Action[] = []
+    if (t.link) acts.push(action(`${k}-open`, `Open “${t.title}”`, 'Open it', undefined, () => act.openLink(t.link!)))
+    acts.push(action(`${k}-work`, `Work on “${t.title}” with your Claude`, 'Work on it with your Claude', undefined, () => act.fill(feedPrompt(t, true))))
+    acts.push(action(`${k}-hide`, `Hide “${t.title}” here`, 'Hide here', undefined, () => act.feedHide(t.key, 'todo')))
+    const others = (t.owners ?? []).filter(o => o && o !== c.me)
+    const sub = [
+      t.num ? `#${t.num}` : null,
+      t.priority !== undefined && t.priority < 3 ? `P${t.priority}` : null,
+      t.status === 'doing' ? 'doing' : t.status === 'review' ? 'in review' : t.status === 'waiting' ? 'waiting' : null,
+      t.steps ? `${t.steps.done}/${t.steps.total} steps` : null,
+      others.length ? `with ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` +${others.length - 3}` : ''}` : null,
+      t.note ?? null,
+    ].filter((x): x is string => Boolean(x)).join(' · ')
+    return {
+      k,
+      key: t.key,
+      title: t.title,
+      sub,
+      due: due?.text ?? null,
+      hot: due !== null && due.days <= 0 && t.status !== 'waiting' && t.mine,
+      open,
+      select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
+      acts,
+    }
+  }
+  // Due first (late, today, soon), then by priority (0 first), then as the
+  // feed listed them.
+  const order = (a: FeedTodo, b: FeedTodo) => {
+    const da = dueOf(a.due, now)?.days ?? Infinity
+    const db = dueOf(b.due, now)?.days ?? Infinity
+    if (da !== db) return da - db
+    return (a.priority ?? 3) - (b.priority ?? 3)
+  }
+  const groupOf = (t: FeedTodo) => (!t.mine || t.status === 'waiting' ? 'waiting' : t.status === 'review' ? 'review' : t.status === 'doing' ? 'doing' : 'todo')
+  const groups: TodoGroup[] = [
+    { k: 'review', title: 'Needs you' },
+    { k: 'doing', title: 'Doing' },
+    { k: 'todo', title: 'To do' },
+    { k: 'waiting', title: 'Waiting on others' },
+  ]
+    .map(g => ({ k: `td-g-${g.k}`, title: g.title, rows: list.filter(t => groupOf(t) === g.k).sort(order).map(row) }))
+    .filter(g => g.rows.length > 0)
+  const names = (feed?.sources ?? []).map(s => `${s.name}, ${s.ago}`)
+  return {
+    groups,
+    empty: groups.length ? null : feed?.sources.length ? { title: 'Nothing on your list.', line: 'Everything your feed lists is done or hidden here.' } : { title: 'No list here yet.', line: 'Todos come from your own tools: anything that writes a list into Coffeehouse’s feed folder (see the guide).' },
+    sources: names.length ? `From ${names.join(' · ')}` : '',
+  }
 }
 
 // ------------------------------------------------------------ rules

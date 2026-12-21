@@ -218,6 +218,9 @@ type Call = { tool: string; args: Record<string, unknown> }
 // few seconds) holds until the test moves it on.
 type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined; clock?: boolean }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
+  // These tests were written for the pane with Activity and Rooms beside
+  // Decisions: they have it unless a test keeps a choice of its own.
+  if (!('houseAllTabs' in kept)) kept.houseAllTabs = true
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -2904,3 +2907,124 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 }
+
+// ---------------------------------------------------------------- todos and decisions alone
+
+// What the person's own tools left in the feed folder: two todos from a
+// board (one late and waiting on their review) and a question asked of them
+// in chat, which the pane lists under Elsewhere.
+const FEED = {
+  sources: [{ id: 'board', name: 'Todo board', updatedAt: 1, ago: '5m ago', minutes: 5, todos: 3, decisions: 1 }],
+  todos: [
+    { key: 'board:62', source: 'Todo board', num: '62', title: 'Write the release notes', status: 'todo', priority: 2, mine: true },
+    { key: 'board:61', source: 'Todo board', num: '61', title: 'Ship the decisions pane', due: '2000-01-01', priority: 1, status: 'review', link: 'https://example.com/todo/61', owners: ['Prats'], mine: true, steps: { done: 2, total: 5 } },
+    { key: 'board:70', source: 'Todo board', num: '70', title: 'Legal signs the order form', status: 'waiting', mine: false },
+  ],
+  decisions: [{ key: 'board:ask-1', source: 'Todo board', title: 'Pick the launch date', text: 'Thursday or Monday?', from: 'Prats', where: 'chat #launch', link: 'https://example.com/m/1', at: 1, ago: '3h ago', minutes: 180 }],
+}
+const FED = { ...DECIDING, feed: FEED } as unknown as Status
+// A person who never chose: Activity and Rooms are off.
+const FIRST_TIME = { houseAllTabs: undefined }
+const linkSteps = (links: string[]) => (argv: readonly string[]) => {
+  const url = argv.find(a => a.startsWith('https://'))
+  if (!url) return undefined
+  links.push(url)
+  return {}
+}
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the pane opens on Decisions, with who's here on it, and its only tabs are Todos and Decisions (${surface})`, async ($, on) => {
+    await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, '')).filter(k => k.startsWith('tab-'))
+    expect(tabs).toEqual(['tab-todos', 'tab-decisions'])
+    const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+    // Who's here: faces in the app, names in the terminal.
+    expect(keys.some(k => (surface === 'desktop' ? /^pc-Prats/ : /^pl-Prats/).test(k))).toBe(true)
+    const t = await texts(ui)
+    // Decisions, home: the longest wait at the top, then the queue, with
+    // what waits elsewhere between teammates and your own sessions.
+    expect(t).toContain(QUESTION)
+    expect(t).toContain('Elsewhere')
+    expect(t).toContain('Pick the launch date')
+    expect(t).not.toContain('For you')
+    // The box to the room stays at the foot, as it was on Activity.
+    expect(await ui.find({ type: 'Input', key: 'say' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`a question from elsewhere opens where it was asked or starts in the prompt, and Done only takes it off here (${surface})`, async ($, on) => {
+    const links: string[] = []
+    const { filled, calls, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps: linkSteps(links) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'dc-fd-board_ask-1-q')
+    let t = await texts(ui)
+    expect(t).toContain('“Thursday or Monday?”')
+    expect(t).toContain('From Todo board. Done takes it off here only; Coffeehouse sends nothing for it.')
+    await pressKeyed(ui, 'dec-o1')
+    expect(links).toEqual(['https://example.com/m/1'])
+    // Its title, where it came from and its link, never the words asked.
+    await pressKeyed(ui, 'dec-o2')
+    expect(filled.at(-1)).toBe('Help me with “Pick the launch date”, from Todo board (chat #launch): https://example.com/m/1')
+    await pressKeyed(ui, 'dec-o3')
+    expect(toasts).toContain('Done here. Nothing was sent.')
+    expect(kept.houseDecHidden).toContain('fd|board:ask-1')
+    t = await texts(ui)
+    expect(t).not.toContain('Pick the launch date')
+    expect(calls).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`Todos lists the feed's todos by what they wait on, and one opens with what can be done from here (${surface})`, async ($, on) => {
+    const links: string[] = []
+    const { filled, calls, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps: linkSteps(links) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    let t = await texts(ui)
+    const at = (s: string) => t.findIndex(x => x.includes(s))
+    expect(at('Needs you')).toBeGreaterThan(-1)
+    expect(at('Needs you')).toBeLessThan(at('Ship the decisions pane'))
+    expect(at('Ship the decisions pane')).toBeLessThan(at('To do'))
+    expect(at('To do')).toBeLessThan(at('Write the release notes'))
+    expect(at('Waiting on others')).toBeLessThan(at('Legal signs the order form'))
+    expect(t.some(x => /\dd late/.test(x))).toBe(true)
+    expect(t.some(x => x.includes('#61 · P1 · in review · 2/5 steps · with Prats'))).toBe(true)
+    expect(t.some(x => x.includes('From Todo board, 5m ago'))).toBe(true)
+    // Closed, a todo is one press; opened, its actions show under it.
+    expect(await ui.find({ type: 'Button', key: 'td-board_61-open' })).toBeFalsy()
+    await pressKeyed(ui, 'td-board_61-q')
+    await pressKeyed(ui, 'td-board_61-open')
+    expect(links).toEqual(['https://example.com/todo/61'])
+    await pressKeyed(ui, 'td-board_61-work')
+    expect(filled.at(-1)).toBe('Help me with my todo #61 “Ship the decisions pane”, from Todo board: https://example.com/todo/61')
+    await pressKeyed(ui, 'td-board_61-hide')
+    expect(toasts).toContain('Hidden here. It stays on your list where it came from.')
+    expect(kept.houseDecHidden).toContain('td|board:61')
+    t = await texts(ui)
+    expect(t).not.toContain('Ship the decisions pane')
+    expect(calls).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`Settings turns Activity and Rooms back on, kept for next time, and off again (${surface})`, async ($, on) => {
+    const { kept } = await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'settings')
+    expect(await texts(ui)).toContain('Activity and Rooms tabs')
+    await pressKeyed(ui, 'tabs-all')
+    expect(kept.houseAllTabs).toBe(true)
+    await pressKeyed(ui, 'back')
+    let tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, '')).filter(k => k.startsWith('tab-'))
+    expect(tabs).toEqual(['tab-todos', 'tab-decisions', 'tab-activity', 'tab-rooms'])
+    // Activity is home again.
+    expect(await texts(ui)).toContain('For you')
+    await pressKeyed(ui, 'settings')
+    await pressKeyed(ui, 'tabs-all')
+    expect(kept.houseAllTabs).toBe(false)
+    await pressKeyed(ui, 'back')
+    tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, '')).filter(k => k.startsWith('tab-'))
+    expect(tabs).toEqual(['tab-todos', 'tab-decisions'])
+    await ui.unmount()
+  })
+}
+

@@ -107,6 +107,18 @@ const HELD_ACTIVITY = {
 // one teammate always allowed, another who could be.
 const WAITS = [{ session: 'sess-1', kind: 'permission', message: 'Claude needs your permission to use Bash', folder: 'web', path: '~/code/web', chat: 'local_def-456', at: 5, ago: '5m ago', minutes: 5 }]
 const DECIDING = { ...HELD_ACTIVITY, mode: 'manual', autoAnswer: false, agentsWaiting: WAITS, rules: { people: [{ name: 'Rushabh', login: 'rnagda' }], nameable: ['Rushabh', 'Prats'], published: false } } as unknown as Status
+// The person's own list and what waits on them elsewhere, from a feed (a
+// todo board, a mail digest), on the pane as it opens: Todos and Decisions,
+// without Activity and Rooms (`__kept`: what the plugin's store holds).
+const FEED = {
+  sources: [{ id: 'board', name: 'Todo board', updatedAt: 1, ago: '5m ago', minutes: 5, todos: 2, decisions: 1 }],
+  todos: [
+    { key: 'board:61', source: 'Todo board', num: '61', title: 'Ship the decisions pane', due: '2000-01-01', priority: 1, status: 'review', link: 'https://example.com/todo/61', mine: true },
+    { key: 'board:62', source: 'Todo board', num: '62', title: 'Write the release notes', status: 'todo', mine: true },
+  ],
+  decisions: [{ key: 'board:ask-1', source: 'Todo board', title: 'Pick the launch date', text: 'Thursday or Monday?', from: 'Prats', where: 'chat #launch', link: 'https://example.com/m/1', at: 1, ago: '1h ago', minutes: 60 }],
+}
+const TWO_TABS = { ...DECIDING, feed: FEED, __kept: { houseAllTabs: false } } as unknown as Status
 // A hand-over of the coffeehouse: offered to you, and your own offer waiting.
 const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
 const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status
@@ -160,7 +172,8 @@ async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, co
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
-  const kept: Record<string, unknown> = {}
+  // Activity and Rooms beside Decisions, unless the status keeps otherwise.
+  const kept: Record<string, unknown> = { houseAllTabs: true, ...(status as { __kept?: Record<string, unknown> }).__kept }
   on('store.get', (_, e) => ({ value: kept[(e as unknown as { key: string }).key] }))
   on('store.set', (_, e) => {
     const { key, value } = e as unknown as { key: string; value: unknown }
@@ -260,6 +273,12 @@ const PANES: Pane[] = [
       { screen: 'decisions, changing the draft', status: DECIDING, path: ['tab-decisions', 'dec-o2'] },
       { screen: 'rules', status: DECIDING, path: ['tab-decisions', 'dec-rules'] },
       { screen: 'answered today', status: DECIDING, path: ['tab-decisions', 'dec-answered'] },
+      // Todos and Decisions alone, Decisions home with who's here on it.
+      { screen: 'decisions home', status: TWO_TABS, path: [] },
+      { screen: 'decisions home, from elsewhere at the top', status: TWO_TABS, path: ['dc-fd-board_ask-1-q'] },
+      { screen: 'todos', status: TWO_TABS, path: ['tab-todos'] },
+      { screen: 'todos, one opened', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q'] },
+      { screen: 'settings, two tabs', status: TWO_TABS, path: ['more-top', 'settings'], terminalPath: ['settings'] },
     ],
   },
 ]

@@ -11,6 +11,7 @@ import { notPostedFor, reviewAsksWaiting, reviewOf } from "../../server/src/revi
 import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
 import { waitingSessions } from "../../server/src/waiting.mjs";
+import { readFeed } from "../../server/src/feed.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, settings, shares } from "../../server/src/store.mjs";
 import { anyLinks } from "../../server/src/session-links.mjs";
 import { wakeSince } from "./checks.mjs";
@@ -91,6 +92,26 @@ function agentsWaiting(now = Date.now()) {
     return waitingSessions(homeDir(), now).map((w) => ({ ...w, ago: ago(now - w.at), minutes: Math.max(0, Math.round((now - w.at) / 60000)) }));
   } catch {
     return [];
+  }
+}
+
+// Todos and what waits on the person from outside Coffeehouse, as their own
+// tools left them in the feed folder (server/src/feed.mjs), for the pane's
+// Todos and Decisions. Absent when the folder is empty or missing.
+function feedFor(now = Date.now()) {
+  try {
+    const f = readFeed(homeDir());
+    if (!f) return {};
+    const since = (t) => ({ ago: ago(Math.max(0, now - t)), minutes: Math.max(0, Math.round((now - t) / 60000)) });
+    return {
+      feed: {
+        sources: f.sources.map((s) => ({ ...s, ...since(s.updatedAt) })),
+        todos: f.todos,
+        decisions: f.decisions.map((d) => (d.at ? { ...d, ...since(d.at) } : d)),
+      },
+    };
+  } catch {
+    return {};
   }
 }
 
@@ -189,6 +210,7 @@ function printStatus() {
       const waiting = agentsWaiting();
       return waiting.length ? { agentsWaiting: waiting } : {};
     })(),
+    ...feedFor(),
     // What answers for the person here, for the pane's Rules: the people
     // always allowed who count here (people.mjs), the teammates who could be
     // named, and whether a repo publishes this coffeehouse (where answering

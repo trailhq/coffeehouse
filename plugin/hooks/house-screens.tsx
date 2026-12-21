@@ -44,10 +44,10 @@ import type { CafeSeat } from './cafe-scene'
 import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
-import { INVITE_HOURS, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
+import { INVITE_HOURS, action, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
 import { terminalDecisions, terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
 import { appDecisions, appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
-import { answeredModel, decisionsModel, pendingOf, rulesModel } from './house-decisions'
+import { answeredModel, decisionsModel, pendingOf, rulesModel, todosModel } from './house-decisions'
 import { kitOf } from './house-kit'
 import { drawSessions, drawVisit, leaveSession, sessionsLine, visitModel } from './house-sessions'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, SURFACE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
@@ -637,16 +637,23 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {Pic ? <Pic key="howto-icon" source={helpSvg(screen.kind === 'howto')} alt="" width={ICON} height={ICON} /> : <Text {...(screen.kind === 'howto' ? { color: 'claude' } : { dimColor: true })}>?</Text>}
       </Box>
     ))
-  // Decisions, Activity and Rooms, the tabs under the coffeehouse's name:
-  // what waits on your answer, what needs you, and every room with a
-  // glimpse of it. ⚙ at the right.
+  // The tabs under the coffeehouse's name: Todos (the person's own list,
+  // from their feed) and Decisions (what waits on their answer, with who's
+  // here), and, where Settings turns them on, Activity (what needs you) and
+  // Rooms (every room with a glimpse of it). Without them Decisions is home.
   // `inline`: drawn in the name's row (a short terminal pane).
   const topTabs = (inline = false) => {
+    const all = Boolean(d.allTabs)
     const onRooms = screen.kind === 'rooms' || (screen.kind === 'room' && d.roomOpen)
     const onActivity = screen.kind === 'room' && !d.roomOpen
-    const onDecisions = screen.kind === 'decisions'
+    const onDecisions = screen.kind === 'decisions' || (!all && onActivity)
+    const onTodos = screen.kind === 'todos'
     const waits = decisionsModel(c, act)
-    const toDecide = waits.teammates.length + waits.agents.length
+    const toDecide = waits.teammates.length + waits.elsewhere.length + waits.agents.length
+    // Todos shows beside Decisions always, and beside all four when a feed
+    // has a list; its count is what is due now or needs you.
+    const showTodos = !all || Boolean(view.feed?.sources.length)
+    const todoNow = showTodos ? todosModel(c, act).groups.reduce((n, g) => n + g.rows.filter(r => r.hot || g.k === 'td-g-review').length, 0) : 0
     const forYou = moves?.yours.length ?? 0
     const roomNews = view.list.reduce((n, r) => n + r.needsYou + r.unread, 0)
     const tab = (k: string, name: string, n: number, on: boolean, go: () => void) =>
@@ -660,9 +667,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...(inline ? {} : edge)}>
         {/* Room enough between tabs that one's highlight never meets the next. */}
         <Box key="tabs-list" flexDirection="row" alignItems="center" gap={2} {...(inline ? { flexShrink: 0 } : { flexGrow: 1, flexShrink: 1, minWidth: 0 })} {...PRESS.in} {...PRESS.out}>
+          {showTodos ? tab('tab-todos', 'Todos', todoNow, onTodos, () => act.tab('todos')) : null}
           {tab('tab-decisions', 'Decisions', toDecide, onDecisions, () => act.tab('decisions'))}
-          {tab('tab-activity', 'Activity', forYou, onActivity, () => act.tab('activity'))}
-          {tab('tab-rooms', 'Rooms', roomNews, onRooms, () => act.tab('rooms'))}
+          {all ? tab('tab-activity', 'Activity', forYou, onActivity, () => act.tab('activity')) : null}
+          {all ? tab('tab-rooms', 'Rooms', roomNews, onRooms, () => act.tab('rooms')) : null}
         </Box>
       </Box>
     )
@@ -937,7 +945,21 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
   )
 
+  // Decisions, as a model drawn for the surface's look.
+  const decisionsScreen = () => {
+    const m = decisionsModel(c, act)
+    return graphic ? appDecisions(el, kit, can, m) : terminalDecisions(el, kit, can, m)
+  }
   const roomScreen = () => {
+    // Without Activity and Rooms (Settings), home is who's here, then
+    // Decisions under them.
+    if (moves && !d.roomOpen && !d.allTabs)
+      return (
+        <Box key="dec-home" flexDirection="column" gap={can.short ? 'sm' : 'md'} flexGrow={1} minHeight={0}>
+          {happening()}
+          {decisionsScreen()}
+        </Box>
+      )
     // Activity, home with Whose move: a model of what is on it, drawn for
     // the surface's look (house-terminal.tsx, house-app.tsx).
     if (moves && !d.roomOpen) {
@@ -1418,6 +1440,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           {graphic ? null : small('faces-terminal', 'The terminal always shows initials.')}
         </Box>
         {d.faces === 'characters' && Pic && people.me ? characterPicker(people.me) : null}
+        {moves ? (
+          <Box key="tabs-pick" flexDirection="row" alignItems="flex-start" gap={2} minWidth={0} {...edge}>
+            <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+              <Text weight="semibold" wrap="truncate-end">Activity and Rooms tabs</Text>
+              <Text size="footnote" dimColor wrap="wrap">{d.allTabs ? 'On: Activity is home, with Rooms beside it.' : 'Off: the pane is Todos and Decisions, with who’s here on Decisions.'}</Text>
+            </Box>
+            <Box flexShrink={0}>{kit.ruleSwitch(action('tabs-all', d.allTabs ? 'Turn off: Activity and Rooms tabs' : 'Turn on: Activity and Rooms tabs', d.allTabs ? 'On' : 'Off', undefined, () => act.setAllTabs(!d.allTabs)), Boolean(d.allTabs))}</Box>
+          </Box>
+        ) : null}
       </Box>
     )
   }
@@ -1551,10 +1582,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return HOME
   })()
   const fs = menuOpen ? beneath : screen
-  // The tabs show on Decisions, Activity and Rooms only: inside a room, a
-  // message or a page, Back is the one way out, so a stray press can't lose
-  // your place.
-  const onTab = (fs.kind === 'room' && !d.roomOpen) || fs.kind === 'rooms' || fs.kind === 'decisions'
+  // The tabs show on Todos, Decisions, Activity and Rooms only: inside a
+  // room, a message or a page, Back is the one way out, so a stray press
+  // can't lose your place.
+  const onTab = (fs.kind === 'room' && !d.roomOpen) || fs.kind === 'rooms' || fs.kind === 'decisions' || fs.kind === 'todos'
   // A reply from inside a thread goes to the thread, to its first message's sender.
   // When the history kept here starts after that message, the For you item
   // that opened it says which it is.
@@ -1589,11 +1620,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         const m = roomsModel(c, act)
         return graphic ? appRooms(el, kit, m) : terminalRooms(el, kit, can, m)
       }
-      case 'decisions': {
-        // What waits on your answer: a model, drawn for the surface's look.
-        const m = decisionsModel(c, act)
-        return graphic ? appDecisions(el, kit, can, m) : terminalDecisions(el, kit, can, m)
-      }
+      case 'decisions':
+        // What waits on your answer.
+        return decisionsScreen()
+      case 'todos':
+        return kit.todosPage(todosModel(c, act))
       case 'rules':
         return kit.rulesPage(rulesModel(c, act))
       case 'answered':
@@ -1643,7 +1674,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       ? (joinedHome ? welcomeFoot() : addSheet())
       : fs.kind === 'newroom'
         ? newRoomSheet()
-        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'sessions' || fs.kind === 'howto' || fs.kind === 'decisions' || fs.kind === 'rules' || fs.kind === 'answered'
+        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'sessions' || fs.kind === 'howto' || fs.kind === 'decisions' || fs.kind === 'todos' || fs.kind === 'rules' || fs.kind === 'answered'
           ? null
           : fs.kind === 'peek'
           ? peekBar(fs.name)

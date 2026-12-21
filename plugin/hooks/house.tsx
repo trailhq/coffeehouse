@@ -28,7 +28,7 @@ import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './ho
 import type { Actions, HouseData, SendBox, Target } from './house-model'
 import { INVITE_HOURS, contextOf } from './house-model'
 import type { DecKeys } from './house-decisions'
-import { DECISION_KEYS, decisionKey, decisionsModel, hiddenAgent } from './house-decisions'
+import { DECISION_KEYS, decisionKey, decisionsHome, decisionsModel, hiddenAgent } from './house-decisions'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
 import { HOUSE_NAME_MAX, drawSetup, firstField } from './house-setup'
@@ -152,6 +152,13 @@ const rulesNew = atom({ plugin: 'coffeehouse', key: 'houseRulesNew' } as const, 
 // across sessions in the plugin's store.
 const DEC_HIDDEN_KEY = 'houseDecHidden'
 const DEC_LOG_KEY = 'houseDecLog'
+// Activity and Rooms beside Todos and Decisions: off unless the person
+// turns them on in Settings, kept in the plugin's store. Off, the pane is
+// Todos (when a feed has any) and Decisions, with who's here on Decisions.
+const allTabs = atom({ plugin: 'coffeehouse', key: 'houseAllTabs' } as const, false)
+const ALL_TABS_KEY = 'houseAllTabs'
+// The todo opened in Todos, by its key: its actions show under it.
+const todoOpen = atom({ plugin: 'coffeehouse', key: 'houseTodoOpen' } as const, null as string | null)
 const sameMove = (a: Move, b: Move) => a.key === b.key && (a.room ?? '') === (b.room ?? '')
 async function keepReplied($: EngineInterface, v: RoomView | null, seq: number, me: string | null): Promise<void> {
   if (v?.kind !== 'room' || !v.moves) return
@@ -368,7 +375,7 @@ async function firstStop($: EngineInterface, s: Screen): Promise<string | null> 
   if ((await read($, view))?.kind === 'outside') return firstField(await read($, setup), await read($, joining))
   if (s.kind === 'room') {
     const v = await read($, view)
-    if (v?.kind === 'room' && v.moves) return (await read($, roomOpen)) ? 'to-house' : 'tab-activity'
+    if (v?.kind === 'room' && v.moves) return (await read($, roomOpen)) ? 'to-house' : (await read($, allTabs)) ? 'tab-activity' : 'tab-decisions'
     return 'to-people'
   }
   if (s.kind === 'newroom') return 'room-name'
@@ -378,6 +385,7 @@ async function firstStop($: EngineInterface, s: Screen): Promise<string | null> 
   }
   if (s.kind === 'peek') return 'peek-join'
   if (s.kind === 'decisions') return 'tab-decisions'
+  if (s.kind === 'todos') return 'tab-todos'
   if (s.kind === 'rooms' || s.kind === 'houses') return null
   return 'back'
 }
@@ -1079,10 +1087,39 @@ async function decHide($: EngineInterface, w: AgentWaiting): Promise<void> {
   const id = hiddenAgent(w)
   await update($, decHidden, h => [...h.filter(k => k !== id), id])
   const stored = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
-  const next = [...(Array.isArray(stored) ? stored : []).filter((k): k is string => typeof k === 'string' && k !== id), id].slice(-100)
+  const next = [...(Array.isArray(stored) ? stored : []).filter((k): k is string => typeof k === 'string' && k !== id), id].slice(-300)
   await $.store.set(DEC_HIDDEN_KEY, next).catch(() => undefined)
   $.ui.toast('Hidden until that session asks again.', { timeoutMs: 4000 })
   void focusFirst($, ['dec-o1', 'dec-hide', 'tab-decisions'])
+}
+
+// Done on a feed's decision, or Hide on its todo: off the pane on this
+// computer, kept with the waits hidden here. Nothing is sent, and the
+// source (a board, a mail digest) keeps it: it is the person's to clear
+// there.
+async function feedHide($: EngineInterface, key: string, what: 'decision' | 'todo'): Promise<void> {
+  const id = `${what === 'todo' ? 'td' : 'fd'}|${key}`
+  await update($, decHidden, h => [...h.filter(k => k !== id), id])
+  const stored = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
+  const next = [...(Array.isArray(stored) ? stored : []).filter((k): k is string => typeof k === 'string' && k !== id), id].slice(-300)
+  await $.store.set(DEC_HIDDEN_KEY, next).catch(() => undefined)
+  if (what === 'todo') await update($, todoOpen, o => (o === key ? null : o))
+  $.ui.toast(what === 'todo' ? 'Hidden here. It stays on your list where it came from.' : 'Done here. Nothing was sent.', { timeoutMs: 4000 })
+  void focusFirst($, what === 'todo' ? ['tab-todos'] : ['dec-o1', 'dec-hide', 'tab-decisions'])
+}
+
+// A feed's link, in the person's browser: https only, as the feed was read.
+async function openLink($: EngineInterface, url: string): Promise<void> {
+  if (!/^https:\/\//.test(url)) return
+  if (!(await openInBrowser($, url).catch(() => false))) $.ui.toast(`Open it in your browser: ${url}`, { timeoutMs: 20000 })
+}
+
+// Settings: Activity and Rooms beside Todos and Decisions, kept for next
+// time. Turned off, the pane goes home, which is Decisions then.
+async function setAllTabs($: EngineInterface, turnOn: boolean): Promise<void> {
+  await update($, allTabs, () => turnOn)
+  await $.store.set(ALL_TABS_KEY, turnOn).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
+  $.ui.toast(turnOn ? 'Activity and Rooms are back beside Decisions.' : 'The pane is Todos and Decisions now.', { timeoutMs: 4000 })
 }
 
 // Rules: the person's standing yes as it is kept (settings.json's mode and
@@ -1129,6 +1166,8 @@ async function setRule($: EngineInterface, name: string | null, turnOn: boolean)
 // what was answered today. An answer left waiting by a reload never went:
 // it shows again.
 async function loadDecisions($: EngineInterface): Promise<void> {
+  const all = await $.store.get(ALL_TABS_KEY).catch(() => undefined)
+  await update($, allTabs, () => all === true)
   const hidden = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
   const stillHidden = Array.isArray(hidden) ? hidden.filter((k): k is string => typeof k === 'string') : []
   const now = await read($, decHidden)
@@ -1166,14 +1205,16 @@ async function makeAgent($: EngineInterface): Promise<void> {
   })()
 }
 
-// Decisions (what waits on your answer), Activity (what needs you), Rooms
-// (the list), or the room you're in, opened from Rooms: Back there goes to
-// Rooms.
-async function showTab($: EngineInterface, to: 'decisions' | 'activity' | 'rooms' | 'room'): Promise<void> {
+// Todos (the person's own list), Decisions (what waits on your answer),
+// Activity (what needs you), Rooms (the list), or the room you're in,
+// opened from Rooms: Back there goes to Rooms.
+async function showTab($: EngineInterface, to: 'decisions' | 'todos' | 'activity' | 'rooms' | 'room'): Promise<void> {
   await closeReply($)
   await forgetDone($)
   await update($, roomOpen, () => to === 'room')
-  await update($, nav, () => (to === 'rooms' ? [HOME, { kind: 'rooms' }] : to === 'decisions' ? [HOME, { kind: 'decisions' }] : [HOME]))
+  // With Activity and Rooms off, Decisions is home itself.
+  const home = !(await read($, allTabs)) && to === 'decisions'
+  await update($, nav, () => (to === 'rooms' ? [HOME, { kind: 'rooms' }] : to === 'todos' ? [HOME, { kind: 'todos' }] : to === 'decisions' && !home ? [HOME, { kind: 'decisions' }] : [HOME]))
   // A room opens at its newest message, as a chat does; a tab at its top.
   scrollSoon($, to === 'room' ? 'end' : 'start')
 }
@@ -2129,6 +2170,8 @@ export const houseHooks: Hooks = on => {
         rulesOff: await read($, rulesOff),
         rulesNew: await read($, rulesNew),
         mySession: await sessionIdOf($),
+        allTabs: await read($, allTabs),
+        todoOpen: await read($, todoOpen),
       }
     const actions: Actions = {
         go: s => void goTo($, s),
@@ -2271,14 +2314,18 @@ export const houseHooks: Hooks = on => {
         decEditDraft: text => void decEditDraft($, text),
         decUndo: () => void decUndo($),
         decHide: w => void decHide($, w),
+        feedHide: (key, what) => void feedHide($, key, what),
+        openTodo: key => void update($, todoOpen, o => (o === key ? null : key)),
+        openLink: url => void openLink($, url),
+        setAllTabs: turnOn => void setAllTabs($, turnOn),
         alwaysAllow: name => void alwaysAllow($, name),
         setRule: (name, turnOn) => void setRule($, name, turnOn),
       }
     // Decisions' keys act on what it shows now (the ui.key hook below).
     const top = data.nav[data.nav.length - 1]
-    if (top?.kind === 'decisions') {
+    if (top?.kind === 'decisions' || (top?.kind === 'room' && decisionsHome(data))) {
       const m = decisionsModel(contextOf(data), actions)
-      const firsts = new Map(m.order.map((k, i) => [k, i < m.teammates.length ? 'dec-o1' : 'dec-hide'] as const))
+      const firsts = new Map(m.firsts)
       const runs = m.focused?.options.map(o => o.act.run) ?? []
       decKeys = { order: m.order, focused: m.focused?.key ?? null, firsts, options: runs.length, runs }
     } else decKeys = null

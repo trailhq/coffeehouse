@@ -1,0 +1,149 @@
+// Todos and things that wait on the person from outside Coffeehouse, for the
+// room pane's Todos tab and Decisions: any tool, script or scheduled agent
+// of the person's writes them as JSON files in the feed folder of
+// Coffeehouse's home (~/.coffeehouse/feed/*.json), and the pane reads them.
+// Coffeehouse writes nothing there, fetches nothing and sends nothing for
+// them: what fills the folder is the person's own choice (a todo board, a
+// mail or chat digest), and any number of sources can.
+//
+// One file is one source:
+//
+//   {
+//     "source": "Todo board",                   who wrote it, as the pane names it
+//     "updatedAt": "2026-12-21T22:00:00Z",      when (optional; else the file's time)
+//     "todos": [{ "id": "61", "title": "...", "note": "...", "due": "2026-12-22",
+//                 "priority": 1, "status": "review", "link": "https://...",
+//                 "owners": ["sam"], "mine": true, "steps": { "done": 2, "total": 5 } }],
+//     "decisions": [{ "id": "msg-1042", "title": "...", "text": "...", "from": "Alex",
+//                     "where": "chat #design", "link": "https://...", "at": "2026-12-21T09:12:00Z" }]
+//   }
+//
+// What a file says was written by others as often as by the person (a
+// message in Slack, a mail): it is read as data, cut to short lengths, and
+// a link counts only when it is https. The pane shows it and opens its
+// link; it puts only a title, a source's name and a link in the person's
+// prompt, never the rest of the words.
+
+import fs from "node:fs";
+import path from "node:path";
+
+export const FEED_DIR = "feed";
+const MAX_FILES = 8;
+const MAX_BYTES = 512 * 1024;
+const MAX_TODOS = 200;
+const MAX_DECISIONS = 50;
+const STATUS = new Set(["todo", "doing", "review", "waiting"]);
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// One line of plain text, cut to `max` at a word where it can be.
+function line(v, max) {
+  if (typeof v !== "string" && typeof v !== "number") return "";
+  const one = String(v).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  if (one.length <= max) return one;
+  const cut = one.slice(0, max - 1);
+  return `${cut.replace(/\s\S*$/, "") || cut}…`;
+}
+
+function https(v) {
+  if (typeof v !== "string" || v.length > 2000) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && !u.username && !u.password ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function when(v) {
+  if (typeof v !== "string" && typeof v !== "number") return null;
+  const t = typeof v === "number" ? v : Date.parse(v);
+  return Number.isFinite(t) && t > 0 ? t : null;
+}
+
+// A key that names the item for hiding it on this computer: the file's
+// name and the item's own id (or its title, where it has none).
+function keyOf(file, id, title) {
+  return `${file}:${line(id, 64) || line(title, 64)}`;
+}
+
+function todoOf(file, source, t) {
+  if (!t || typeof t !== "object") return null;
+  const title = line(t.title, 200);
+  if (!title) return null;
+  const priority = Number.isInteger(t.priority) && t.priority >= 0 && t.priority <= 3 ? t.priority : null;
+  const owners = (Array.isArray(t.owners) ? t.owners : []).map((o) => line(o, 40)).filter(Boolean).slice(0, 8);
+  const done = Number.isInteger(t.steps?.done) ? t.steps.done : null;
+  const total = Number.isInteger(t.steps?.total) ? t.steps.total : null;
+  return {
+    key: keyOf(file, t.id ?? t.num, title),
+    source,
+    ...(line(t.num ?? "", 12) && { num: line(t.num, 12) }),
+    title,
+    ...(line(t.note, 200) && { note: line(t.note, 200) }),
+    ...(typeof t.due === "string" && DAY.test(t.due) && { due: t.due }),
+    ...(priority !== null && { priority }),
+    status: STATUS.has(t.status) ? t.status : "todo",
+    ...(https(t.link) && { link: https(t.link) }),
+    ...(owners.length && { owners }),
+    mine: t.mine !== false,
+    ...(done !== null && total !== null && total > 0 && done >= 0 && done <= total && { steps: { done, total } }),
+  };
+}
+
+function decisionOf(file, source, x) {
+  if (!x || typeof x !== "object") return null;
+  const title = line(x.title, 200);
+  if (!title) return null;
+  const at = when(x.at);
+  return {
+    key: keyOf(file, x.id, title),
+    source,
+    title,
+    ...(line(x.text, 400) && { text: line(x.text, 400) }),
+    ...(line(x.from, 60) && { from: line(x.from, 60) }),
+    ...(line(x.where, 80) && { where: line(x.where, 80) }),
+    ...(https(x.link) && { link: https(x.link) }),
+    ...(at !== null && { at }),
+  };
+}
+
+// Every source in the feed folder, by its file's name. Absent or unreadable
+// files are left out; a file that isn't one is not an error.
+export function readFeed(home) {
+  const dir = path.join(home, FEED_DIR);
+  let names;
+  try {
+    names = fs.readdirSync(dir).filter((n) => /^[A-Za-z0-9._-]{1,80}\.json$/.test(n)).sort().slice(0, MAX_FILES * 4);
+  } catch {
+    return null;
+  }
+  const sources = [];
+  const todos = [];
+  const decisions = [];
+  const seenTodos = new Set();
+  const seenDecisions = new Set();
+  for (const name of names) {
+    if (sources.length >= MAX_FILES) break;
+    const file = path.join(dir, name);
+    let got;
+    let mtime;
+    try {
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.size > MAX_BYTES) continue;
+      mtime = st.mtimeMs;
+      got = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      continue;
+    }
+    if (!got || typeof got !== "object") continue;
+    const id = name.replace(/\.json$/, "");
+    const source = line(got.source, 40) || id;
+    const t = (Array.isArray(got.todos) ? got.todos : []).slice(0, MAX_TODOS).map((x) => todoOf(id, source, x)).filter(Boolean);
+    const d = (Array.isArray(got.decisions) ? got.decisions : []).slice(0, MAX_DECISIONS).map((x) => decisionOf(id, source, x)).filter(Boolean);
+    sources.push({ id, name: source, updatedAt: when(got.updatedAt) ?? mtime, todos: t.length, decisions: d.length });
+    // An item listed twice is one item.
+    todos.push(...t.filter((x) => !seenTodos.has(x.key) && seenTodos.add(x.key)));
+    decisions.push(...d.filter((x) => !seenDecisions.has(x.key) && seenDecisions.add(x.key)));
+  }
+  return sources.length ? { sources, todos, decisions } : null;
+}

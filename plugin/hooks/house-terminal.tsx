@@ -334,6 +334,7 @@ export function terminalDecisions(el: El, kit: Kit, can: Abilities, m: Decisions
         </Box>
       ) : null}
       {group('dec-teammates', 'Teammates waiting on you', m.teammates)}
+      {group('dec-elsewhere', 'Elsewhere', m.elsewhere)}
       {group('dec-agents', 'Your agents, paused', m.agents)}
       <Box key="dec-foot" flexDirection="row" flexShrink={0}>
         {toolWords('dec-pages', [m.rules, m.answered])}

@@ -84,6 +84,14 @@ export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'o
 // folder (its name, and its path with ~ for home), the desktop app's id for
 // its chat, and since when. Never anything a teammate wrote.
 export type AgentWaiting = { session: string; kind: 'permission' | 'question'; message: string; folder?: string; path?: string; chat?: string; at: number; ago: string; minutes: number }
+// Todos and what waits on the person from outside Coffeehouse, as the
+// person's own tools leave them in ~/.coffeehouse/feed (server/src/feed.mjs):
+// a todo board, a digest of mail or chat. Read as data: what they say may be
+// others' words.
+export type FeedTodo = { key: string; source: string; num?: string; title: string; note?: string; due?: string; priority?: number; status: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; owners?: string[]; mine: boolean; steps?: { done: number; total: number } }
+export type FeedDecision = { key: string; source: string; title: string; text?: string; from?: string; where?: string; link?: string; at?: number; ago?: string; minutes?: number }
+export type FeedSource = { id: string; name: string; updatedAt: number; ago: string; minutes: number; todos: number; decisions: number }
+export type Feed = { sources: FeedSource[]; todos: FeedTodo[]; decisions: FeedDecision[] }
 // What answers for the person here, for the room pane's Rules: the people
 // always allowed who count here (with the login the relay vouched for, and
 // whether tools may run for them), the teammates who could be named, and
@@ -234,6 +242,7 @@ export type RoomView =
       // The person's own sessions that wait on them, the longest first, and
       // what answers for them here. Absent from an older script.
       agentsWaiting?: AgentWaiting[]
+      feed?: Feed
       rules?: Rules | null
     }
 
@@ -369,6 +378,7 @@ export type HouseScreen =
   // teammates and from their own sessions; and its two pages, the rules
   // that answer for them and what was answered today.
   | { kind: 'decisions' }
+  | { kind: 'todos' }
   | { kind: 'rules' }
   | { kind: 'answered' }
 // How faces are drawn in the room pane: initials on a colour, or the
@@ -479,6 +489,11 @@ declare module 'claude-code' {
       houseDecLog: Shaped<{ at: number; text: string; by: 'you' | 'rule' }[]>
       houseRulesOff: string[]
       houseRulesNew: string[]
+      // Activity and Rooms beside Todos and Decisions (off: the pane is
+      // Todos and Decisions, with who's here on Decisions); kept across
+      // sessions in the plugin's store. The todo opened in Todos, by its key.
+      houseAllTabs: boolean
+      houseTodoOpen: string | null
     }
   }
 }

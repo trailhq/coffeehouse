@@ -14,7 +14,7 @@ import { seatOf } from './house-scene'
 import type { Action, Actions, Ctx, El, Faceable, Held, HomeModel, MoveItem, Msg, Row, ToolIcon } from './house-model'
 import { action, backAction, backTo as backToOf, mark } from './house-model'
 import { CHIP, CLEAR, RULE, SEND, faceSvg, sendSvg, toolSvg } from './house-pictures'
-import type { AnsweredModel, DecOption, Decision, Pending, RulesModel } from './house-decisions'
+import type { AnsweredModel, DecOption, Decision, Pending, RulesModel, TodosModel } from './house-decisions'
 
 // An action on a message or an item, as a tool row draws it: on desktop an
 // icon and its name on the hover bar; in the terminal its name as a word.
@@ -525,6 +525,46 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
         : small('answered-none', m.empty)}
     </Box>
   )
+  // Todos: the person's own list from their feed, a group for what it waits
+  // on, each todo a press that opens what can be done with it under it.
+  // Red only for what is due now or late. The same on every surface: the
+  // app gives it a little more room.
+  const todosPage = (m: TodosModel) => (
+    <Box key="todos" flexDirection="column" gap={cards ? 'md' : 'sm'} {...edge} {...scrolls}>
+      {m.empty ? (
+        <Box key="todos-empty" flexDirection="column" gap="xs" flexShrink={0} {...(cards ? { paddingY: 'md' as const, alignItems: 'center' as const } : {})}>
+          <Text weight="semibold">{m.empty.title}</Text>
+          <Text size="footnote" dimColor wrap="wrap">{m.empty.line}</Text>
+        </Box>
+      ) : null}
+      {m.groups.map(g => (
+        <Box key={g.k} flexDirection="column" gap={cards ? 'xs' : 0} flexShrink={0}>
+          {sectionHead(`${g.k}-h`, g.title, g.rows.length, false)}
+          {g.rows.map(r => (
+            <Box key={`${r.k}-row`} flexDirection="column" flexShrink={0} {...(r.open && cards ? { backgroundColor: 'rgba(128,128,128,0.10)', ...round } : {})}>
+              {rowPress(r.select.id, r.select.label, r.select.run, (
+                <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+                  {cards ? null : <Text {...(r.open ? { color: 'claude' } : { dimColor: true })}>{r.open ? '›' : ' '}</Text>}
+                  <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+                    <Text size={cards ? 'footnote' : undefined} wrap="truncate-end" {...(r.open ? { weight: 'semibold' as const } : {})}>{r.title}</Text>
+                    {r.sub || r.due ? (
+                      <Text size={cards ? 'caption' : 'footnote'} wrap="truncate-end">
+                        {r.due ? <Text {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.due}</Text> : null}
+                        {r.due && r.sub ? <Text dimColor>{' · '}</Text> : null}
+                        {r.sub ? <Text dimColor>{r.sub}</Text> : null}
+                      </Text>
+                    ) : null}
+                  </Box>
+                </Box>
+              ))}
+              {r.open ? <Box key={`${r.k}-acts`} paddingLeft={cards ? 0 : 2} paddingBottom="xs">{toolWords(`${r.k}-tools`, r.acts)}</Box> : null}
+            </Box>
+          ))}
+        </Box>
+      ))}
+      {m.sources ? <Text key="todos-from" size="footnote" dimColor wrap="wrap">{m.sources}</Text> : null}
+    </Box>
+  )
   // An answer in its few seconds before it goes, at the pane's foot with
   // Undo, on whichever screen the person is on.
   const pendingBar = (p: Pending | null) =>
@@ -539,5 +579,5 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Box>
     ) : null
 
-  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords, claudeMark, decisionTop, rulesPage, answeredPage, pendingBar }
+  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords, claudeMark, decisionTop, rulesPage, answeredPage, todosPage, ruleSwitch, pendingBar }
 }
