@@ -290,6 +290,24 @@ test("Coffeehouse's wake prompts aren't shown as if the person typed them", asyn
   assert.equal(s.removed.context, 2);
 });
 
+test("a turn Coffeehouse started to answer a visitor is left out whole: its answer is in the room already", async () => {
+  const { WAKE_MARK } = await import("../src/wake.mjs");
+  const s = buildSnapshot(
+    lines(
+      { type: "user", message: { content: "write notes" } },
+      { type: "assistant", message: { content: [{ type: "text", text: "Wrote them." }] } },
+      { type: "user", message: { content: `A question from "Utkarsh" ${WAKE_MARK}. Coffeehouse started this turn.` } },
+      call("a", "Bash", { command: "cat notes.md" }),
+      result("a", "notes"),
+      { type: "assistant", message: { content: [{ type: "text", text: "Sent to Utkarsh (#4): I can't change notes.md." }] } },
+      { type: "user", message: { content: "and now?" } },
+      { type: "assistant", message: { content: [{ type: "text", text: "Done." }] } },
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.deepEqual(s.entries.map((e) => e.text ?? e.tool), ["write notes", "Wrote them.", "and now?", "Done."]);
+});
+
 test("code that names a token is kept; only a literal value is removed", () => {
   for (const [text, kept] of [
     ["const token = getToken()", "const token = getToken()"],

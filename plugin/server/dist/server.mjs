@@ -65357,7 +65357,13 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
   const removed = { context: 0, secrets: 0, coffeehouse: 0 };
   const entries2 = [];
   const counts = [];
+  let woken = false;
   const add = (entry) => {
+    if (entry.kind === "user") woken = false;
+    else if (woken) {
+      removed.coffeehouse++;
+      return;
+    }
     counts.push({ ...removed });
     entries2.push(entry);
   };
@@ -65429,6 +65435,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
       if (b?.type === "text") {
         if (o.type === "user") b = { ...b, text: unwrapPluginPrompt(String(b.text ?? "")) };
         if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK2))) {
+          if (String(b.text ?? "").includes(WAKE_MARK2)) woken = true;
           removed.context++;
           continue;
         }

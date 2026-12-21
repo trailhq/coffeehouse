@@ -122,7 +122,16 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
   // What had been removed when each entry came: firstEntries counts as the
   // preview did.
   const counts = [];
+  // In a turn Coffeehouse started (a wake): what it does is Coffeehouse's
+  // own, and an answer it sends is in the room already, so none of it is
+  // shown. The next words someone typed (or a visitor's turn) end it.
+  let woken = false;
   const add = (entry) => {
+    if (entry.kind === "user") woken = false;
+    else if (woken) {
+      removed.coffeehouse++;
+      return;
+    }
     counts.push({ ...removed });
     entries.push(entry);
   };
@@ -203,6 +212,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
         if (o.type === "user") b = { ...b, text: unwrapPluginPrompt(String(b.text ?? "")) };
         // A command the person typed, a task notice, or Coffeehouse waking the session: not their words.
         if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK))) {
+          if (String(b.text ?? "").includes(WAKE_MARK)) woken = true;
           removed.context++;
           continue;
         }
