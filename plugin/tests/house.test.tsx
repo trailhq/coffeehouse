@@ -2647,8 +2647,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
   })
 
   // Two presses in the same moment. A second press that lands after the
-  // first is waiting to go but before the pane has redrawn can't be made
-  // here: a press in a test goes to what is drawn after the one before it.
+  // first is waiting to go but before the pane has redrawn is the next test.
   test(`a second press on the same answer is the first one again: it goes once, and Undo still holds it (${surface})`, async ($, on) => {
     const clock = mock.clock(on)
     const { calls, toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
@@ -2671,6 +2670,42 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await twice()
     await clock.advance(6000)
     expect(sent().map(c => c.args)).toEqual([{ kind: 'answer', reply_to: 150, body: HELD, room: 'general' }])
+    await ui.unmount()
+  })
+
+  test(`a second press once the first is waiting to go, before the pane redraws, is the first one again: nothing goes early, and one answer goes (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    // A double click, or the 1 key twice: the second press reaches the same
+    // Button's handler, once the first answer is waiting to go and before the
+    // pane has redrawn without it.
+    let waiting = () => {}
+    const isWaiting = new Promise<void>(r => (waiting = r))
+    on('state.set', async (_, e, next) => {
+      const got = await next(e)
+      if ((e as { key?: string }).key === 'houseDecPending' && e.value) waiting()
+      return got
+    })
+    let pressed = false
+    on('ui.press', { plugin: '*' }, async (_, e, next) => {
+      if (pressed || !/^dec-o1(~\d+)?$/.test(e.element)) return next(e)
+      pressed = true
+      const first = next(e)
+      await isWaiting
+      await next(e)
+      return first
+    })
+    const { calls } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dec-o1')
+    await clock.advance(1000)
+    // Nothing went early, and Undo still holds it.
+    expect(calls.filter(c => c.tool === 'send')).toEqual([])
+    expect(await texts(ui)).toContain(`Sending to Prats: “${HELD}”`)
+    await clock.advance(6000)
+    expect(calls.filter(c => c.tool === 'send').map(c => c.args)).toEqual([{ kind: 'answer', reply_to: 150, body: HELD, room: 'general' }])
+    await clock.advance(6000)
+    expect(calls.filter(c => c.tool === 'send')).toHaveLength(1)
     await ui.unmount()
   })
 
