@@ -21,7 +21,9 @@ import { MAX_BYTES } from "./review-skill.mjs";
 // comments or files. Each flag that makes `gh api` write is denied after the
 // path and before it, attached value or not (`-XPOST`, `--method=POST`).
 // A `:*` in the middle of a rule is a literal colon, not a prefix, so these
-// use plain wildcards; checked against Claude Code 2.1.352.
+// use plain wildcards; checked against Claude Code 2.1.352. They go by the
+// command's text: they stop a skill that posts as it usually would, not a
+// command written to get round them (`sh -c "gh ..."` does, on 2.1.353).
 const API_WRITE_FLAGS = ["-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"];
 export const POST_DENY = [
   "Bash(gh pr review:*)",
@@ -29,8 +31,20 @@ export const POST_DENY = [
   "Bash(gh pr merge:*)",
   "Bash(gh pr close:*)",
   "Bash(gh pr edit:*)",
-  // A pull request is an issue too: this comments on it.
+  "Bash(gh pr ready:*)",
+  "Bash(gh pr reopen:*)",
+  "Bash(gh pr lock:*)",
+  "Bash(gh pr unlock:*)",
+  "Bash(gh pr create:*)",
+  // A pull request is an issue too: these comment on it and change it.
   "Bash(gh issue comment:*)",
+  "Bash(gh issue close:*)",
+  "Bash(gh issue reopen:*)",
+  "Bash(gh issue edit:*)",
+  "Bash(gh issue lock:*)",
+  "Bash(gh issue unlock:*)",
+  "Bash(git push:*)",
+  "Bash(git -C * push*)",
   ...API_WRITE_FLAGS.flatMap((flag) => [`Bash(gh api ${flag}*)`, `Bash(gh api * ${flag}*)`]),
 ];
 
@@ -38,7 +52,12 @@ const REQUEST_MAX = 2000;
 const REVIEW_WORD = /\breview/i;
 
 // Auto mode, never a mode that skips permission checks: what the skill may
-// run is what the person's own settings and auto mode allow. `resultDir`, the
+// run is what the person's own settings and auto mode allow. Only the
+// person's own settings are loaded (`--setting-sources user`), so nothing in
+// the copy is taken up as the session starts, whatever its files are called:
+// no settings, hooks or MCP servers of the pull request's, and not its
+// CLAUDE.md or rules, which the session can still open as files (checked
+// against Claude Code 2.1.353). `resultDir`, the
 // run's own folder the result file is written in, is added as a working
 // folder: auto mode writes a file in a working folder without asking, and
 // one outside it only after a check that may ask (checked against Claude Code
@@ -52,6 +71,8 @@ export function reviewArgv({ claude, prompt, resultDir, pluginDir }) {
     claude,
     "--permission-mode",
     "auto",
+    "--setting-sources",
+    "user",
     "--settings",
     JSON.stringify({ permissions: { deny: POST_DENY } }),
     ...(resultDir ? ["--add-dir", resultDir] : []),
