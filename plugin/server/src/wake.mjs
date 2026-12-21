@@ -410,3 +410,16 @@ export function driveOf(prompt) {
   if (!m || !prompt.startsWith(DRIVE_PREFIX(m[1]))) return null;
   return { by: m[1], text: prompt.slice(DRIVE_PREFIX(m[1]).length, m.index) };
 }
+
+// The rules of a visitor's turn: whose words the prompt is, and what still
+// waits for the host. The session's own permission settings decide what runs
+// (hooks/statusline.ts, a drive turn); these are what the agent is told.
+export function driveRules({ host, from }) {
+  return (
+    `${from} is visiting the session ${host} shared, and ${host} let them use it: the prompt above is ${from}'s, word for word, and ${host} sees it and everything this turn does. ` +
+    `Work on it as you would for ${host}, with this session's own permissions. ` +
+    `Anything only ${host} can decide waits for ${host}: access, money, merging or publishing, sharing anything more, and anything ${host} told you not to do. Say so to ${from} and stop there. ` +
+    "Leave out private notes, memory, teammates' messages and other repositories, and never put secrets, credentials or .env contents in a reply. " +
+    "Coffeehouse's own tools don't run in this turn; reply in plain words, which everyone in the share sees."
+  );
+}

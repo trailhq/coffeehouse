@@ -123,15 +123,27 @@ export function isStuck(home, room, seq, now = Date.now()) {
   return read(home).links.some((l) => l.role === "host" && l.room === room && triedOut(home, l.sid, room, seq, now) === "stuck");
 }
 
+// Whether a turn was noted for this session and hasn't started yet.
+export function linkTurnDue(home, sid, now = Date.now()) {
+  return Boolean(sid) && read(home).links.some((l) => l.sid === sid && l.turn && l.turn.running !== true && now - l.turn.at < TURN_MS);
+}
+
+// The permission mode a running link turn's prompt hook was told, or null.
+export function linkTurnMode(home, sid, room) {
+  const turn = read(home).links.find((l) => l.sid === sid && l.room === room)?.turn;
+  return turn?.running === true && typeof turn.mode === "string" ? turn.mode : null;
+}
+
 // Its prompt is here: its rules, told now, or null when none are kept.
-export function startLinkTurn(home, sid, now = Date.now()) {
+// `mode`: the permission mode Claude Code says the session is in.
+export function startLinkTurn(home, sid, now = Date.now(), mode = null) {
   let rules = null;
   if (!sid || !read(home).links.some((l) => l.sid === sid && l.turn)) return null;
   update(home, (all) => {
     const mine = all.links.filter((l) => l.sid === sid && l.turn && now - l.turn.at < TURN_MS).sort((a, b) => b.turn.at - a.turn.at)[0];
     if (!mine) return false;
     rules = mine.turn.rules;
-    Object.assign(mine.turn, { toldAt: now, running: true });
+    Object.assign(mine.turn, { toldAt: now, running: true, mode: typeof mode === "string" ? mode : null });
   });
   return rules;
 }

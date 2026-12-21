@@ -117,6 +117,11 @@ async function freshPage({ share, entries, upload }) {
 export async function streamShare({ home, share, store, send, upload, now = Date.now() }) {
   const stream = share.stream;
   if (!stream?.transcript || !share.pageKey) return;
+  // A visitor's turn waiting for the host's yes (live-share.mjs, noteWait).
+  if (share.wait?.at > (stream.waitSent ?? 0) && !stream.stopped) {
+    await send({ kind: WORK, body: JSON.stringify({ entries: [{ kind: "wait", text: String(share.wait.text) }] }), sentBy: "automatic" });
+    updateShare(home, share.room, (s) => ({ ...s, stream: { ...s.stream, waitSent: share.wait.at } }));
+  }
   let text;
   try {
     const size = fs.statSync(stream.transcript).size;

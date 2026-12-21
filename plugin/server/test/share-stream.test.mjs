@@ -129,3 +129,14 @@ test("a room keeps work messages apart from its messages, so nothing else counts
   assert.deepEqual(store.unread(), []);
   assert.equal(store.state().lastSeq, 3);
 });
+
+test("a step waiting for the host's yes is said in the stream, once", async () => {
+  const s = sharing(said("user", "before"));
+  const { updateShare } = await import("../src/store.mjs");
+  updateShare(s.home, ROOM, (x) => ({ ...x, wait: { text: "Waiting for Anay to allow: Bash: npm publish", at: T } }));
+  const sent = [];
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T + 1 });
+  assert.deepEqual(sent.map((m) => JSON.parse(m.body)), [{ entries: [{ kind: "wait", text: "Waiting for Anay to allow: Bash: npm publish" }] }]);
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T + 2 });
+  assert.equal(sent.length, 1);
+});

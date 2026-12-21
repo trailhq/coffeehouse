@@ -15,7 +15,7 @@ import { CLOSED_LINE, noteAnswered, savePage } from "../src/live-share.mjs";
 import { dropLinks, leaveWaiting, linkSession, linksFor, noteEnded } from "../src/session-links.mjs";
 import { Store, saveShare, updateSettings } from "../src/store.mjs";
 import { saveVisit } from "../src/visits.mjs";
-import { LINK_SHORT, linkLine } from "../src/wake.mjs";
+import { LINK_SHORT, driveLine, linkLine } from "../src/wake.mjs";
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../hooks/check-inbox.mjs");
 const tmp = (p = "ch-link-") => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -453,4 +453,36 @@ test("allow and talk only are kept per share, for a name in its room, and end wi
   assert.equal(link(["share-allow", "Maint", "drive"]).ok, true);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "shares.json"), "utf8"))[0].visitors, { Maint: "drive" });
   assert.notEqual(link(["share-allow", "Maint", "drive"], "s-other").ok, true, "only the session that shared it");
+});
+
+test("an allowed visitor's message is claimed as the turn's prompt, word for word, and isn't tried again", () => {
+  const { links, link, home } = sharing({ messages: [{ ...Q1, body: "run the tests", version: "0.1.78" }] });
+  link(["share-allow", "Maint", "drive"]);
+  const claim = link(["wake", "1", "", "s-anay"]);
+  assert.equal(claim.drive, true);
+  assert.equal(claim.line, driveLine({ from: "Maint", text: "run the tests", topic: "the crash", host: "Anay" }));
+  assert.match(claim.rules, /Maint/);
+  assert.deepEqual(links().links[0].wake, 0);
+  const later = run({ home, dir: tmp() }, ["links", "s-anay"]);
+  assert.equal(later.links[0].wake, 0, "a visitor's turn is never run twice");
+  assert.equal(run({ home, dir: tmp() }, ["status", "--pane", `--house=${HOUSE}`]).share.open, 0, "nor counted as a question waiting");
+});
+
+test("the prompt hook gives a visitor's turn its rules and keeps the permission mode, and a host who types the same shape is the host", () => {
+  const { link, at } = sharing({ messages: [{ ...Q1, body: "run the tests", version: "0.1.78" }] });
+  link(["share-allow", "Maint", "drive"]);
+  const claim = link(["wake", "1", "", "s-anay"]);
+  const out = run(at, ["prompt"], { session_id: "s-anay", prompt: claim.line, permission_mode: "default" });
+  assert.equal(context(out), claim.rules);
+  assert.equal(run(at, ["links", "s-anay"]).links[0].driveMode, "default");
+  const typed = run(at, ["prompt"], { session_id: "s-anay", prompt: claim.line, permission_mode: "default" });
+  assert.notEqual(context(typed), claim.rules, "a second prompt of that shape is the person's own");
+});
+
+test("a visitor's turn that waits for the host's yes says so to the share, without a key", () => {
+  const { link, home } = sharing({ messages: [{ ...Q1, version: "0.1.78" }] });
+  assert.equal(link(["share-wait", "Bash: npm publish"]).ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, "shares.json"), "utf8"))[0].wait.text, "Waiting for Anay to allow: Bash: npm publish");
+  link(["share-wait", "Bash: curl -H 'Authorization: Bearer abcdefghijklmnop0123456789'"]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, "shares.json"), "utf8"))[0].wait.text, "Waiting for Anay to allow: Bash");
 });

@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { passedOn } from "./mode.mjs";
+import { blank } from "./snapshot.mjs";
 import { dropLinks, noteEnded, sessionOpen } from "./session-links.mjs";
 import { SNAPSHOT_FILE } from "./share-answer.mjs";
 import { removeEmails } from "./share.mjs";
@@ -205,5 +206,17 @@ export function allowVisitor(home, store, room, name, how) {
   if (!wrote.length) return false;
   if (how === "drive" && !canDrive(wrote.findLast((m) => m.version)?.version)) return false;
   updateShare(home, room, (s) => ({ ...s, visitors: { ...(s.visitors ?? {}), [name]: how } }));
+  return true;
+}
+
+// A visitor's turn waiting for the host to allow a step: what the share is
+// told. Only the tool's name when the rest looks like it holds a key.
+export function noteWait(home, room, step) {
+  const share = liveShare(home, room);
+  if (!share || typeof step !== "string" || !step.trim()) return false;
+  const short = step.trim().slice(0, 200);
+  const b = blank(short);
+  const said = b.secrets || b.invites ? short.split(":")[0] : short;
+  updateShare(home, room, (s) => ({ ...s, wait: { text: `Waiting for ${share.name} to allow: ${said}`, at: Date.now() } }));
   return true;
 }

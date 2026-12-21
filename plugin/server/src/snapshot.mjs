@@ -82,6 +82,32 @@ export function cutOutput(text) {
   return `${kept}${cut ? "…" : ""}${left > 0 ? `\n… +${left} lines` : ""}`;
 }
 
+// Every secret and invite in a text made "[removed]": every pattern's
+// matches, overlapping ones merged, so one key that two patterns see is one.
+export function blank(text) {
+  let t = String(text ?? "");
+  const spans = [];
+  let invites = 0;
+  for (const re of [...BLANK, ...INVITES]) {
+    const flags = [...new Set([...re.flags, "g", "d"])].join("");
+    for (const m of t.matchAll(new RegExp(re.source, flags))) {
+      if (re === KEY_NAMED && isCode(m)) continue;
+      spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
+      if (INVITES.includes(re)) invites++;
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const s of spans) {
+    const last = merged.at(-1);
+    if (last && s[0] < last[1]) last[1] = Math.max(last[1], s[1]);
+    else merged.push([...s]);
+  }
+  for (const [from, to] of merged.reverse()) t = t.slice(0, from) + "[removed]" + t.slice(to);
+  const inv = Math.min(invites, merged.length);
+  return { text: t, invites: inv, secrets: merged.length - inv };
+}
+
 // `home`: the person's home folder, written ~ on the page; the repo's own
 // files are named from its top. Neither shows who shared it, or where.
 // `host`: the name the host's own words are under.
@@ -104,29 +130,10 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
     const reminders = t.match(REMINDER)?.length ?? 0;
     removed.context += reminders;
     if (reminders) t = t.replace(REMINDER, "");
-    // Every pattern's matches, overlapping ones merged, so one key that two
-    // patterns see is one secret.
-    const spans = [];
-    let invites = 0;
-    for (const re of [...BLANK, ...INVITES]) {
-      const flags = [...new Set([...re.flags, "g", "d"])].join("");
-      for (const m of t.matchAll(new RegExp(re.source, flags))) {
-        if (re === KEY_NAMED && isCode(m)) continue;
-        spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
-        if (INVITES.includes(re)) invites++;
-      }
-    }
-    spans.sort((a, b) => a[0] - b[0]);
-    const merged = [];
-    for (const s of spans) {
-      const last = merged.at(-1);
-      if (last && s[0] < last[1]) last[1] = Math.max(last[1], s[1]);
-      else merged.push([...s]);
-    }
-    for (const [from, to] of merged.reverse()) t = t.slice(0, from) + "[removed]" + t.slice(to);
-    removed.coffeehouse += Math.min(invites, merged.length);
-    removed.secrets += merged.length - Math.min(invites, merged.length);
-    return t.trim();
+    const blanked = blank(t);
+    removed.coffeehouse += blanked.invites;
+    removed.secrets += blanked.secrets;
+    return blanked.text.trim();
   };
   const nameOf = (input) => ({
     ...Object.fromEntries(NAMES_STEP.filter((k) => typeof input?.[k] === "string").map((k) => [k, clean(input[k])])),
