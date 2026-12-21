@@ -1,8 +1,11 @@
 // A Claude Code session, made fit to share (see share.mjs): the snapshot a
 // shared session's page shows. What the person and the agent said stays, and
-// each step the agent took by what names it: its tool, the agent's own
-// description of it, the file or skill it was about. Not the command it ran
-// or what came back: the page doesn't show them, so they are never uploaded.
+// each step the agent took by what names it (its tool, the agent's own
+// description of it, the file or skill it was about), with the command it ran
+// or what it changed and the start of what came back (cutOutput): enough to
+// follow, never pages of it. Images and binary output are left out, and an
+// output the same as the step before it is kept once. Who said each thing:
+// the host, or a visitor driving the session (wake.mjs, driveOf).
 // What the session was handed out of sight goes: system reminders (memory,
 // CLAUDE.md, hook output), skill bodies, the summary of turns from before a
 // compaction, task notices and API errors, hook and system lines. Thinking
@@ -18,7 +21,7 @@
 
 import path from "node:path";
 import { SECRETS } from "./mode.mjs";
-import { WAKE_MARK } from "./wake.mjs";
+import { WAKE_MARK, driveOf } from "./wake.mjs";
 
 // What a snapshot blanks out: a superset of SECRETS, which only has to
 // notice a secret to hold a message back, where a page has to remove all of
@@ -56,12 +59,33 @@ const COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
 const NOTICE = /^\s*<task-notification>/;
 // The inputs that name a step on the page (session-story.mjs, stepName).
 const NAMES_STEP = ["description", "file_path", "notebook_path", "skill"];
+// The inputs that say what a step did: what it ran, changed, wrote or looked
+// for. Each is cut like an output.
+const KEPT_INPUT = ["command", "old_string", "new_string", "content", "pattern", "url", "query"];
+// How much of an output (or a long input) is kept.
+const MAX_LINES = 40;
+const MAX_CHARS = 4096;
+// Output that is no text anyone reads: NULs or replacement characters.
+const BINARY = /\u0000|\uFFFD{3,}/;
 // The tool inputs that name a file the tool read or wrote.
 const PATH_KEYS = ["file_path", "notebook_path", "path"];
 
+// The start of an output: its first 40 lines and 4 KB, then how many lines
+// were left out.
+export function cutOutput(text) {
+  const all = String(text ?? "").replace(/\s+$/, "").split("\n");
+  let kept = all.slice(0, MAX_LINES).join("\n");
+  if (kept.length > MAX_CHARS) kept = kept.slice(0, MAX_CHARS);
+  const shown = kept.split("\n").length;
+  const cut = kept.length < all.slice(0, shown).join("\n").length;
+  const left = all.length - shown;
+  return `${kept}${cut ? "…" : ""}${left > 0 ? `\n… +${left} lines` : ""}`;
+}
+
 // `home`: the person's home folder, written ~ on the page; the repo's own
 // files are named from its top. Neither shows who shared it, or where.
-export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } = {}) {
+// `host`: the name the host's own words are under.
+export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, host = null } = {}) {
   const removed = { context: 0, secrets: 0, coffeehouse: 0 };
   const entries = [];
   // What had been removed when each entry came: firstEntries counts as the
@@ -104,7 +128,19 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     removed.secrets += merged.length - Math.min(invites, merged.length);
     return t.trim();
   };
-  const nameOf = (input) => Object.fromEntries(NAMES_STEP.filter((k) => typeof input?.[k] === "string").map((k) => [k, clean(input[k])]));
+  const nameOf = (input) => ({
+    ...Object.fromEntries(NAMES_STEP.filter((k) => typeof input?.[k] === "string").map((k) => [k, clean(input[k])])),
+    ...Object.fromEntries(KEPT_INPUT.filter((k) => typeof input?.[k] === "string").map((k) => [k, cutOutput(clean(input[k]))])),
+  });
+  // A step waiting for what came back, by its id.
+  const waiting = new Map();
+  let lastResult = null;
+  const outputOf = (content) => {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return null;
+    if (content.some((c) => c?.type !== "text")) return null;
+    return content.map((c) => c.text ?? "").join("\n");
+  };
 
   for (const line of String(jsonlText).split("\n")) {
     if (!line.trim()) continue;
@@ -132,14 +168,29 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     const content = o.message?.content;
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     for (const b of blocks) {
+      if (b?.type === "tool_result" && o.type === "user") {
+        const entry = waiting.get(b.tool_use_id);
+        waiting.delete(b.tool_use_id);
+        if (!entry) continue;
+        const raw = outputOf(b.content);
+        if (b.is_error === true) entry.error = true;
+        if (raw === null || BINARY.test(raw)) continue;
+        const text = cutOutput(clean(raw));
+        if (!text) continue;
+        if (text === lastResult) continue;
+        lastResult = text;
+        entry.result = text;
+        continue;
+      }
       if (b?.type === "text") {
         // A command the person typed, a task notice, or Coffeehouse waking the session: not their words.
         if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK))) {
           removed.context++;
           continue;
         }
-        const text = clean(b.text);
-        if (text) add({ kind: o.type, text, at });
+        const drive = o.type === "user" ? driveOf(String(b.text ?? "")) : null;
+        const text = clean(drive ? drive.text : b.text);
+        if (text) add({ kind: o.type, text, at, ...(o.type === "user" && (drive || host) && { by: drive ? drive.by : host }) });
       } else if (b?.type === "tool_use" && o.type === "assistant") {
         if (coffeehouseStep(String(b.name ?? ""), b.input)) {
           removed.coffeehouse++;
@@ -147,6 +198,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
         }
         const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: nameOf(b.input), at };
         inputs.set(entry, b.input);
+        if (typeof b.id === "string") waiting.set(b.id, entry);
         add(entry);
       }
     }

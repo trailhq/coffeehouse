@@ -67,7 +67,7 @@ export function registerShare(tool) {
         return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
       }
       const callKey = shareCallKey({ topic, summary });
-      let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, home: os.homedir(), title: topic });
+      let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, home: os.homedir(), title: topic, host: name });
       // The yes is to the preview the person saw: shared is exactly what it
       // showed, never what the session did after it.
       const seen = confirm ? sharePreview(home, callKey, session_id) : null;

@@ -6,7 +6,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { buildSnapshot, dropEntries, firstEntries } from "../src/snapshot.mjs";
+import { buildSnapshot, cutOutput, dropEntries, firstEntries } from "../src/snapshot.mjs";
+import { driveLine } from "../src/wake.mjs";
 
 const jsonl = fs.readFileSync(new URL("./fixtures/transcript.jsonl", import.meta.url), "utf8");
 const snap = () => buildSnapshot(jsonl, { repoDir: "/x/repo" });
@@ -27,24 +28,62 @@ test("what the person and the agent said stays, in order", () => {
   ]);
 });
 
-test("a step keeps what names it, never the command it ran or what came back", () => {
-  const steps = snap().entries.filter((e) => e.kind === "tool").map(({ at, ...e }) => e);
-  assert.deepEqual(steps, [
-    { kind: "tool", tool: "Read", input: { file_path: "src/parse.js" } },
-    { kind: "tool", tool: "Read", input: { file_path: "/etc/hosts" } },
-    { kind: "tool", tool: "Bash", input: {} },
-  ]);
+test("a step keeps what names it, the command it ran and the start of what came back", () => {
   const s = buildSnapshot(
     lines(
-      call("a", "Bash", { command: "cat plan.md", description: "Read the plan" }),
+      call("a", "Bash", { command: "cat plan.md", description: "Read the plan", timeout: 5000 }),
       result("a", "the plan itself"),
-      call("b", "Edit", { file_path: "/x/repo/a.js", old_string: "before it", new_string: "after it" }),
+      call("b", "Edit", { file_path: "/x/repo/a.js", old_string: "before it", new_string: "after it", replace_all: false }),
       call("c", "Skill", { skill: "tdd", args: "on the plan" }),
       call("d", "Agent", { description: "Check it", prompt: "look at the plan" }),
     ),
     { repoDir: "/x/repo" },
   );
-  assert.deepEqual(s.entries.map((e) => e.input), [{ description: "Read the plan" }, { file_path: "a.js" }, { skill: "tdd" }, { description: "Check it" }]);
+  assert.deepEqual(s.entries.map((e) => e.input), [
+    { description: "Read the plan", command: "cat plan.md" },
+    { file_path: "a.js", old_string: "before it", new_string: "after it" },
+    { skill: "tdd" },
+    { description: "Check it" },
+  ]);
+  assert.equal(s.entries[0].result, "the plan itself");
+  assert.equal(s.entries[1].result, undefined, "no result came for it");
+  const long = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n");
+  const t = buildSnapshot(lines(call("a", "Bash", { command: "npm test", description: "Run tests" }), result("a", long)), { repoDir: "/x/repo" });
+  const out = t.entries[0].result.split("\n");
+  assert.equal(out.length, 41);
+  assert.equal(out[39], "line 40");
+  assert.equal(out[40], "… +60 lines");
+});
+
+test("output over 4 KB is cut, an image or binary output is left out, and the same output twice is kept once", () => {
+  const wide = cutOutput("x".repeat(5000) + "\nlast");
+  assert.ok(wide.length < 4200);
+  assert.match(wide, /… \+1 lines$/);
+  const s = buildSnapshot(
+    lines(
+      call("a", "Read", { file_path: "/x/repo/logo.png" }),
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "a", content: [{ type: "image", source: { type: "base64", data: "iVBOR" } }] }] } },
+      call("b", "Bash", { command: "cat blob.bin" }),
+      result("b", "ELF\u0000\u0001\u0002\u0000\u0000 binary"),
+      call("c", "Bash", { command: "git status" }),
+      result("c", "nothing to commit"),
+      call("d", "Bash", { command: "git status" }),
+      result("d", "nothing to commit"),
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.deepEqual(s.entries.map((e) => e.result), [undefined, undefined, "nothing to commit", undefined]);
+  const failed = buildSnapshot(lines(call("a", "Bash", { command: "false" }), { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "a", is_error: true, content: "exit 1" }] } }), { repoDir: "/x/repo" });
+  assert.equal(failed.entries[0].error, true);
+});
+
+test("a visitor's prompt is theirs, and the host's own is the host's", () => {
+  const visitor = driveLine({ from: "Utkarsh", text: "run the tests", topic: "the parser", host: "Anay" });
+  const s = buildSnapshot(
+    lines({ type: "user", message: { content: "Utkarsh: this is me typing" } }, { type: "user", message: { content: visitor } }),
+    { repoDir: "/x/repo", host: "Anay" },
+  );
+  assert.deepEqual(s.entries.map((e) => [e.by, e.text]), [["Anay", "Utkarsh: this is me typing"], ["Utkarsh", "run the tests"]]);
 });
 
 test("a background task's notice and an API error are Claude Code's words, and go", () => {
@@ -64,7 +103,7 @@ test("hidden context goes and is counted: reminders, hooks, skills, the summary 
   const s = snap();
   const all = JSON.stringify(s.entries);
   for (const gone of ["secret plans", "user works on Acme", "3 unread", "# TDD", "continued from a previous", "hook ran"]) assert.ok(!all.includes(gone), gone);
-  assert.equal(s.removed.context, 5, "the one in a step's output came with nothing to remove it from");
+  assert.equal(s.removed.context, 6, "the one in a step's output too, now that outputs are kept");
 });
 
 test("thinking and side chains aren't shared", () => {
@@ -73,12 +112,17 @@ test("thinking and side chains aren't shared", () => {
   assert.ok(!all.includes("side chain"));
 });
 
-test("anything that looks like a secret is replaced and counted, and one only in a step's output never comes", () => {
-  assert.ok(!JSON.stringify(snap()).includes("sk-ant-"));
-  assert.equal(snap().removed.secrets, 0, "the page never had it to remove");
+test("anything that looks like a secret is replaced and counted, in what was said, a command and its output", () => {
   const s = buildSnapshot(saying("it is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123"), { repoDir: "/x/repo" });
   assert.equal(s.entries[0].text, "it is [removed]");
   assert.equal(s.removed.secrets, 1);
+  const t = buildSnapshot(
+    lines(call("a", "Bash", { command: "curl -H 'Authorization: Bearer abcdefghijklmnop0123456789'" }), result("a", "OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345")),
+    { repoDir: "/x/repo" },
+  );
+  assert.ok(!JSON.stringify(t).includes("abcdefghijklmnop0123456789"));
+  assert.ok(!JSON.stringify(t).includes("sk-abcdefghijklmnopqrstuvwxyz012345"));
+  assert.equal(t.removed.secrets, 2);
 });
 
 test("a file read from outside the repo is flagged, not dropped", () => {
@@ -105,7 +149,7 @@ test("a broken line is skipped, and an empty transcript is an empty snapshot", (
 
 test("a secret in what names a step is removed from it", () => {
   const s = buildSnapshot(lines(call("q", "Bash", { command: "x", description: 'echo API_TOKEN=abcd1234efgh"done' })), { repoDir: "/x/repo" });
-  assert.deepEqual(s.entries[0].input, { description: 'echo [removed]"done' });
+  assert.deepEqual(s.entries[0].input, { description: 'echo [removed]"done', command: "x" });
   assert.equal(s.removed.secrets, 1);
 });
 

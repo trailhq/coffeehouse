@@ -391,3 +391,22 @@ export function idleSession(hook, now = Date.now(), agent = null) {
     .sort(([, a], [, b]) => b - a);
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
 }
+
+// A visitor's message in a shared session they were let drive
+// (live-share.mjs): the turn's prompt is their words, after their name, with
+// one line saying whose they are. The session, the transcript and the page
+// (snapshot.mjs) tell it from the host's own by that line, never by the name
+// alone: a host who types "Utkarsh: …" is still the host.
+export const DRIVE_PREFIX = (name) => `${name}: `;
+const driveNote = (from, topic, host) => `\n\n(${from} wrote this in ${JSON.stringify(topic)}, the session ${host} shared. ${host} sees it.)`;
+export function driveLine({ from, text, topic, host }) {
+  return DRIVE_PREFIX(from) + String(text ?? "") + driveNote(from, topic, host);
+}
+const DRIVE_NOTE = /\n\n\((.+?) wrote this in "(?:[^"\\]|\\.)*", the session .+ shared\. .+ sees it\.\)\s*$/;
+// Whose words a prompt is and what they said, when it is a visitor's; null
+// for anything else.
+export function driveOf(prompt) {
+  const m = typeof prompt === "string" ? prompt.match(DRIVE_NOTE) : null;
+  if (!m || !prompt.startsWith(DRIVE_PREFIX(m[1]))) return null;
+  return { by: m[1], text: prompt.slice(DRIVE_PREFIX(m[1]).length, m.index) };
+}
