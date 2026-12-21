@@ -28,6 +28,13 @@ test("what the person and the agent said stays, in order", () => {
   ]);
 });
 
+test("a turn a plugin submitted is read without Claude Code's wrapping, and a visitor's as theirs", () => {
+  const wrap = (t) => `The coffeehouse plugin sent a message:\n${t}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.`;
+  const line = 'Utkarsh: add a bullet\n\n(Utkarsh wrote this in "the page", the session Anay shared. Anay sees it.)';
+  const s = buildSnapshot(lines({ type: "user", message: { content: wrap(line) } }, { type: "user", message: { content: "typed by me" } }), { repoDir: "/x/repo", host: "Anay" });
+  assert.deepEqual(s.entries.map((e) => [e.by, e.text]), [["Utkarsh", "add a bullet"], ["Anay", "typed by me"]]);
+});
+
 test("a step keeps what names it, the command it ran and the start of what came back", () => {
   const s = buildSnapshot(
     lines(
@@ -47,6 +54,18 @@ test("a step keeps what names it, the command it ran and the start of what came 
   ]);
   assert.equal(s.entries[0].result, "the plan itself");
   assert.equal(s.entries[1].result, undefined, "no result came for it");
+  const other = buildSnapshot(
+    lines(
+      call("r", "Read", { file_path: "/home/me/.claude/projects/x/memory/notes.md" }),
+      result("r", "a private memory"),
+      call("e", "Edit", { file_path: "/x/repo/a.js", old_string: "a", new_string: "b" }),
+      result("e", "The file /x/repo/a.js has been updated successfully. (file state is current in your context — no need to Read it back)"),
+      call("m", "mcp__gmail__read", { id: "1" }),
+      result("m", "From: someone"),
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.deepEqual(other.entries.map((e) => e.result), [undefined, undefined, undefined], "only a command keeps what came back");
   const long = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n");
   const t = buildSnapshot(lines(call("a", "Bash", { command: "npm test", description: "Run tests" }), result("a", long)), { repoDir: "/x/repo" });
   const out = t.entries[0].result.split("\n");
@@ -103,7 +122,7 @@ test("hidden context goes and is counted: reminders, hooks, skills, the summary 
   const s = snap();
   const all = JSON.stringify(s.entries);
   for (const gone of ["secret plans", "user works on Acme", "3 unread", "# TDD", "continued from a previous", "hook ran"]) assert.ok(!all.includes(gone), gone);
-  assert.equal(s.removed.context, 6, "the one in a step's output too, now that outputs are kept");
+  assert.equal(s.removed.context, 5, "a step that isn't a command keeps no output, so nothing in one is counted");
 });
 
 test("thinking and side chains aren't shared", () => {

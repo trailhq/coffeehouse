@@ -72,6 +72,11 @@ const PATH_KEYS = ["file_path", "notebook_path", "path"];
 
 // The start of an output: its first 40 lines and 4 KB, then how many lines
 // were left out.
+const PLUGIN_PROMPT = /^The [\w:.-]+ plugin sent a message:\n([\s\S]*?)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns[^\n]*$/;
+export function unwrapPluginPrompt(text) {
+  return PLUGIN_PROMPT.exec(text)?.[1] ?? text;
+}
+
 export function cutOutput(text) {
   const all = String(text ?? "").replace(/\s+$/, "").split("\n");
   let kept = all.slice(0, MAX_LINES).join("\n");
@@ -174,11 +179,14 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
     const at = typeof o.timestamp === "string" ? o.timestamp : null;
     const content = o.message?.content;
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
-    for (const b of blocks) {
+    for (let b of blocks) {
       if (b?.type === "tool_result" && o.type === "user") {
         const entry = waiting.get(b.tool_use_id);
         waiting.delete(b.tool_use_id);
         if (!entry) continue;
+        // What came back is kept for a command only: a file read, an edit's
+        // note or a connector's answer is noise at best and private at worst.
+        if (!entry.command) continue;
         const raw = outputOf(b.content);
         if (b.is_error === true) entry.error = true;
         if (raw === null || BINARY.test(raw)) continue;
@@ -190,6 +198,9 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
         continue;
       }
       if (b?.type === "text") {
+        // Claude Code wraps a prompt a plugin submitted (a visitor's turn, a
+        // wake) in words of its own: what was submitted is inside.
+        if (o.type === "user") b = { ...b, text: unwrapPluginPrompt(String(b.text ?? "")) };
         // A command the person typed, a task notice, or Coffeehouse waking the session: not their words.
         if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK))) {
           removed.context++;
@@ -205,6 +216,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
         }
         const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: nameOf(b.input), at };
         inputs.set(entry, b.input);
+        if (typeof b.input?.command === "string" && b.input.command) Object.defineProperty(entry, "command", { value: true, enumerable: false });
         if (typeof b.id === "string") waiting.set(b.id, entry);
         add(entry);
       }

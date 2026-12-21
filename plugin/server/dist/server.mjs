@@ -65316,6 +65316,10 @@ var MAX_LINES2 = 40;
 var MAX_CHARS = 4096;
 var BINARY = /\u0000|\uFFFD{3,}/;
 var PATH_KEYS = ["file_path", "notebook_path", "path"];
+var PLUGIN_PROMPT = /^The [\w:.-]+ plugin sent a message:\n([\s\S]*?)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns[^\n]*$/;
+function unwrapPluginPrompt(text2) {
+  return PLUGIN_PROMPT.exec(text2)?.[1] ?? text2;
+}
 function cutOutput(text2) {
   const all = String(text2 ?? "").replace(/\s+$/, "").split("\n");
   let kept = all.slice(0, MAX_LINES2).join("\n");
@@ -65406,11 +65410,12 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
     const at = typeof o.timestamp === "string" ? o.timestamp : null;
     const content = o.message?.content;
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
-    for (const b of blocks) {
+    for (let b of blocks) {
       if (b?.type === "tool_result" && o.type === "user") {
         const entry = waiting.get(b.tool_use_id);
         waiting.delete(b.tool_use_id);
         if (!entry) continue;
+        if (!entry.command) continue;
         const raw = outputOf(b.content);
         if (b.is_error === true) entry.error = true;
         if (raw === null || BINARY.test(raw)) continue;
@@ -65422,6 +65427,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
         continue;
       }
       if (b?.type === "text") {
+        if (o.type === "user") b = { ...b, text: unwrapPluginPrompt(String(b.text ?? "")) };
         if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK2))) {
           removed.context++;
           continue;
@@ -65436,6 +65442,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
         }
         const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: nameOf(b.input), at };
         inputs.set(entry, b.input);
+        if (typeof b.input?.command === "string" && b.input.command) Object.defineProperty(entry, "command", { value: true, enumerable: false });
         if (typeof b.id === "string") waiting.set(b.id, entry);
         add(entry);
       }
