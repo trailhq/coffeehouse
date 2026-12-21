@@ -1,6 +1,6 @@
 ---
 name: close-share
-description: Close a shared session: its page stops showing it and its coffeehouse closes.
+description: "Close a shared session: its page stops showing it and its coffeehouse closes."
 disable-model-invocation: true
 ---
 

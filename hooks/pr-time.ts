@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { Hooks } from './register'
-import { noNodeIn } from './node'
+import { NoNode, missingNode, noNodeMessage, oldNode } from './node'
 
 // Time to first pull request: how long a session ran, from its first prompt,
 // before it opened its first pull request, and whether it was in a room
@@ -65,21 +65,21 @@ export function minutesSince(since: number, now: number): number {
 type Clock = { startedAt: number | undefined; reported: boolean }
 let clock: Clock = { startedAt: undefined, reported: false }
 
-// Runs report-pr.mjs through scripts/node.sh, as statusline.ts runs its
-// script (node.ts says why). Nothing comes back, and nothing it does fails
+// Runs report-pr.mjs with `node`, as statusline.ts runs its script. Nothing comes back, and nothing it does fails
 // the session.
 async function report($: EngineInterface, minutes: number): Promise<void> {
   const args = [`${$.plugin.root}/hooks/report-pr.mjs`, String(minutes)]
   const init = { env: { CLAUDE_PROJECT_DIR: await $.session.cwd() }, timeoutMs: 10_000 }
   let ran
   try {
-    ran = await $.process.run(['sh', `${$.plugin.root}/scripts/node.sh`, ...args], init)
-  } catch (err) {
-    if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
     ran = await $.process.run(['node', ...args], init)
+  } catch (err) {
+    throw missingNode(err) ?? err
   }
-  const noNode = noNodeIn(ran)
-  if (noNode) throw noNode
+  if (ran.exitCode !== 0) {
+    const old = oldNode(await $.process.run(['node', '--version'], { timeoutMs: 5000 }).then(r => r.stdout, () => ''))
+    if (old) throw new NoNode(noNodeMessage(old))
+  }
 }
 
 // A new session (or /clear) starts its own clock. Called from statusline.ts's
