@@ -63,6 +63,18 @@ test("the preview says how long, who answers, and both risks", () => {
   assert.match(preview({ hours: 1 }), /1 hour[^s]/);
 });
 
+test("the preview says an allowed visitor drives the session and everything streams until it closes", () => {
+  const p = preview();
+  assert.match(p, /command it ran and the start of what came back/);
+  assert.doesNotMatch(p, /never the command it ran/);
+  assert.match(p, /everything this session does goes to the share's room and its page, live, the user's own turns included/);
+  assert.match(p, /Coffeehouse's own steps are left out/);
+  assert.match(p, /visitor the user lets in, one by one in \/house, drives this session/);
+  assert.match(p, /with this session's own permission settings/);
+  assert.match(p, /asks the user first/);
+  assert.match(p, /Closing the share stops it/);
+});
+
 test("on a relay that can't end a share, the preview says it stays open until closed", () => {
   const p = preview({ ends: false });
   assert.match(p, /stays open until the user closes it/);
