@@ -146,6 +146,11 @@ export default {
       "reason": "not yet covered on terminal"
     },
     {
+      "file": "house.test.tsx",
+      "test": "who's here is one row of faces on Decisions, five and how many more, and either opens (desktop)",
+      "reason": "The row of faces is pictures, which only the app draws; the terminal's line of names is checked in the test of the pane's two tabs."
+    },
+    {
       "file": "room.test.tsx",
       "test": "in a room, the bar's button opens the room pane",
       "reason": "not yet covered on terminal"
