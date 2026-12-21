@@ -116,11 +116,6 @@ export default {
     },
     {
       "file": "house.test.tsx",
-      "test": "picking another coffeehouse switches the whole pane to it; Claude and this folder stay in their own",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "house.test.tsx",
       "test": "a coffeehouse that can no longer be shown says why, and the pane stays on this folder",
       "reason": "not yet covered on terminal"
     },
@@ -137,11 +132,6 @@ export default {
     {
       "file": "house.test.tsx",
       "test": "the guide's moments go to the counts: the guide opened from ?, and a Try it",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "house.test.tsx",
-      "test": "the guide is this folder's coffeehouse's: while another is on screen, ? isn't there to draft for the wrong one",
       "reason": "not yet covered on terminal"
     },
     {

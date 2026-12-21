@@ -233,6 +233,98 @@ test("the invite's placeholder is not a name", () => {
   for (const name of ["Maya", "Name", "Your", "Yourname Jones"]) assert.equal(isPlaceholderName(name), false, name);
 });
 
+// A later join with no name uses the one the person joined with last, so
+// they are one name everywhere. A relay that can't be reached hasn't accepted
+// the name yet, so it isn't kept on this computer: the room file names it.
+test("a name given at a join is used by a later join with none, and with none at all it asks", async () => {
+  const home = tmp("coffeehouse-test-");
+  const env = (dir) => ({ COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, COFFEEHOUSE_RELAY_URL: "http://127.0.0.1:9" });
+  const invite = (room) => encodeInvite({ ...INVITE, room, relayUrl: "http://127.0.0.1:9" });
+  const first = tmp("coffeehouse-proj-");
+  let session = await startServer({ home, cwd: first, env: env(first) });
+  try {
+    const unnamed = await session.call("join", { invite: invite("a".repeat(24)) });
+    assert.equal(unnamed.isError, true);
+    assert.match(unnamed.text, /^No name to join as yet\. Ask the user "What name do you want to join with\?"/);
+    assert.equal(new Store(home, first).room(), null);
+    await session.call("join", { invite: invite("a".repeat(24)), name: "Maya Chen" });
+    assert.equal(new Store(home, first).room()?.name, "Maya Chen");
+    assert.equal(fs.existsSync(path.join(home, "settings.json")) ? JSON.parse(fs.readFileSync(path.join(home, "settings.json"), "utf8")).name : undefined, undefined);
+  } finally {
+    await session.client.close();
+  }
+  const second = tmp("coffeehouse-proj-");
+  session = await startServer({ home, cwd: second, env: env(second) });
+  try {
+    const joined = await session.call("join", { invite: invite("e".repeat(24)) });
+    assert.equal(new Store(home, second).room()?.name, "Maya Chen");
+    assert.match(joined.text, /as "Maya Chen", the name you use on this computer/);
+  } finally {
+    await session.client.close();
+  }
+});
+
+// A relay for a join: refuses the name as taken (409) or lets it in.
+async function joinRelay() {
+  const http = await import("node:http");
+  const { WebSocketServer } = await import("ws");
+  const relay = { taken: true };
+  const server = http.createServer((req, res) => res.writeHead(404).end());
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    if (relay.taken) return void socket.end("HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n");
+    wss.handleUpgrade(req, socket, head, (ws) => ws.on("message", () => {}));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  relay.url = `http://127.0.0.1:${server.address().port}`;
+  relay.close = () => {
+    for (const c of wss.clients) c.terminate();
+    wss.close();
+    server.closeAllConnections?.();
+    server.close();
+  };
+  return relay;
+}
+
+// Anay's case: a join refused because the name is someone else's in that
+// room keeps nothing, so the next start doesn't take that name. Only a name
+// the relay let in is kept.
+test("a join refused as taken keeps no name; one the relay lets in is kept", async () => {
+  const home = tmp("coffeehouse-test-");
+  const relay = await joinRelay();
+  const env = (dir) => ({ COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, COFFEEHOUSE_RELAY_URL: relay.url });
+  const invite = encodeInvite({ ...INVITE, room: "c".repeat(24), relayUrl: relay.url });
+  const kept = () => (fs.existsSync(path.join(home, "settings.json")) ? JSON.parse(fs.readFileSync(path.join(home, "settings.json"), "utf8")).name : undefined);
+  try {
+    const first = tmp("coffeehouse-proj-");
+    let session = await startServer({ home, cwd: first, env: env(first) });
+    try {
+      const refused = await session.call("join", { invite, name: "Carol" });
+      assert.equal(refused.isError, true);
+      assert.match(refused.text, /the name "Carol" is already taken/);
+      assert.equal(kept(), undefined);
+      assert.equal(new Store(home, first).room(), null);
+      const unnamed = await session.call("start", {});
+      assert.equal(unnamed.isError, true);
+      assert.match(unnamed.text, /^No name to start as yet/);
+    } finally {
+      await session.client.close();
+    }
+    relay.taken = false;
+    const second = tmp("coffeehouse-proj-");
+    session = await startServer({ home, cwd: second, env: env(second) });
+    try {
+      const joined = await session.call("join", { invite, name: "Dana" });
+      assert.notEqual(joined.isError, true, joined.text);
+      assert.equal(kept(), "Dana");
+    } finally {
+      await session.client.close();
+    }
+  } finally {
+    relay.close();
+  }
+});
+
 test("join and start refuse the placeholder name before anything is used, and ask for a real one", async () => {
   const home = tmp("coffeehouse-test-");
   const dir = tmp("coffeehouse-proj-");
@@ -241,7 +333,7 @@ test("join and start refuse the placeholder name before anything is used, and as
   try {
     const joined = await session.call("join", { invite: encodeInvite({ ...INVITE, relayUrl: "http://127.0.0.1:9" }), name: "Your Name" });
     assert.equal(joined.isError, true);
-    assert.equal(joined.text, '"Your Name" is the placeholder from the invite text, not a name, so nothing was joined or started. To get one, ask the user, in these words: "What is your name?", and on the line under it, "Teammates see this next to your agent." Then call this again with it.');
+    assert.equal(joined.text, `"Your Name" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user "What name do you want to join with?", then call this again with it.`);
     const started = await session.call("start", { name: "your name" });
     assert.equal(started.isError, true);
     assert.match(started.text, /is the placeholder from the invite text, not a name/);

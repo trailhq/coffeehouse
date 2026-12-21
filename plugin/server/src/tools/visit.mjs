@@ -18,7 +18,7 @@ import { nameOffers, refusedNameAnswer } from "../names.mjs";
 import { fetchCode } from "../relay-client.mjs";
 import { BUILT_IN_RELAY } from "../relays.mjs";
 import { cleanLabel } from "../repo.mjs";
-import { lastName } from "../rooms.mjs";
+import { usualName } from "../rooms.mjs";
 import { leaveWaiting, visitsFrom } from "../session-links.mjs";
 import { shareFolderName } from "../share.mjs";
 import { nameSources } from "../signin.mjs";
@@ -27,7 +27,7 @@ import { pickVisit, removeOwnFolder, saveVisit, visits } from "../visits.mjs";
 
 // The name this person would visit as: the one they visit it under already,
 // else the one they last used on this computer.
-const nameFor = (room) => visits(home).find((v) => v.room === room)?.name ?? lastName(home);
+const nameFor = (room) => visits(home).find((v) => v.room === room)?.name ?? usualName(home);
 
 // What an invite opens, before join does anything with it:
 // { parts, share }, or { error } when it can't be opened. Joins and redeems

@@ -973,6 +973,31 @@ async function showHouse($: EngineInterface, house: string | null, room?: string
   void focusIn($, now?.kind === 'room' && now.visit ? 'say' : null)
 }
 
+// The switcher: moves this session, Claude included, to that coffeehouse of
+// the person's (null: back to this folder's), then shows it as the session's
+// own. check-inbox records it for the session's hooks and server (focus).
+// A session someone shared, or one the person visits, belongs to a session
+// and to no folder: opening one only looks at it, and so does going back
+// from a look, to the coffeehouse the session is in, moved there or not.
+// Any other pick moves the session (moveSession).
+function looksOnly(v: RoomView, name: string | null): boolean {
+  if (v.kind !== 'room') return false
+  if (name === null) return Boolean(v.lookingAt)
+  const s = v.sessions
+  return Boolean(s && [...s.shared, ...s.visiting].some(x => x.house === name))
+}
+
+async function moveSession($: EngineInterface, house: string | null): Promise<void> {
+  const where = house ?? "this folder's coffeehouse"
+  try {
+    const got = (await checkInbox($, ['focus', `--house=${house ?? ''}`])) as { why?: unknown }
+    if (typeof got.why === 'string') return void $.ui.toast(`Couldn't open ${where}: ${oneLine(got.why)}`, { timeoutMs: 8000 })
+  } catch (err) {
+    return void $.ui.toast(`Couldn't open ${where}: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
+  }
+  await showHouse($, null)
+}
+
 // `quiet`: made as the pane opens in a coffeehouse of one, so the code is
 // there to send; a failure then says nothing (Invite still makes one).
 // `keep`: Generate another, which lists the invite on show under Sent,
@@ -1004,16 +1029,18 @@ async function makeInvite($: EngineInterface, quiet = false, keep = false): Prom
 }
 
 // Close shared session, on a shared session's coffeehouse: the server closes
-// it (close_share), and the pane goes back to this folder's coffeehouse.
+// it (close_share), and the pane goes back to this folder's coffeehouse. A
+// session the switcher moved there is moved back first.
 // `named`: pressed in the list of shared sessions, which stays on screen.
 async function closeShare($: EngineInterface, named?: string): Promise<void> {
   const v = await read($, view)
-  const house = named ?? (v?.kind === 'room' ? v.lookingAt : undefined)
+  const moved = !named && v?.kind === 'room' && !v.lookingAt && v.moved === true
+  const house = named ?? (v?.kind === 'room' ? (v.lookingAt ?? (moved ? v.title : undefined)) : undefined)
   if (!house) return
   try {
     const { said, isError } = await callServer($, 'close_share', { share: house }, `The user pressed Close shared session for "${house}" in the Coffeehouse pane.`)
     $.ui.toast(oneLine(said) || (isError ? "Couldn't close it" : 'Closed.'), { timeoutMs: 8000 })
-    if (!isError) await (named ? poll($) : showHouse($, null))
+    if (!isError) await (named ? poll($) : moved ? moveSession($, null) : showHouse($, null))
   } catch (err) {
     $.ui.toast(`Couldn't close it: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
   }
@@ -1702,6 +1729,7 @@ export const houseHooks: Hooks = on => {
           allOthers: await read($, allOthers),
           seat: await read($, seat),
           ...(v.sessions ? { sessions: v.sessions } : {}),
+          houses: v.houses ?? [],
         },
         {
           house: name => void showHouse($, name),
@@ -1718,6 +1746,7 @@ export const houseHooks: Hooks = on => {
           confirmJoin: (entry, name) => void update($, allOthers, () => false).then(() => confirmJoin($, entry, name)),
           joinInvite: code => void joinInvite($, code),
           openElsewhere: place => void update($, allOthers, () => false).then(() => openElsewhere($, place)),
+          moveTo: name => void moveSession($, name),
           fill: text => void fill($, text),
           openSetup: () => void update($, settingUp, () => true).then(() => focusIn($, 'start-name')),
           closeSetup: () => void update($, settingUp, () => false).then(() => focusIn($, 'start')),
@@ -1909,7 +1938,7 @@ export const houseHooks: Hooks = on => {
             if (x.room && x.room !== here) return void (await openRoom($, x.room, true, x.seq))
             await goTo($, { kind: 'message', seq: x.seq })
           })(),
-        house: (name, room) => void showHouse($, name, room),
+        house: (name, room) => void (room || looksOnly(v, name) ? showHouse($, name, room) : moveSession($, name)),
         send: (text, target, box) => void sendFromPane($, text, target, box),
         // The send icon sends what the box holds now, read when it is pressed.
         sendTyped: (target, box) =>

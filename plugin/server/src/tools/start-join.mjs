@@ -5,14 +5,15 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { newKey } from "../crypto.mjs";
 import { helloOfferText, helloPlan, presenceLine } from "../inbox.mjs";
-import { ASK_NAME, isPlaceholderName, placeholderNameAnswer } from "../agent.mjs";
+import { isPlaceholderName, placeholderNameAnswer } from "../agent.mjs";
 import { BUILT_IN_RELAY } from "../relays.mjs";
 import { REPO_ROOM_FILES, encodeInvite, newRoomRelay, repoInvite } from "../invite.mjs";
 import { createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, relayRooms } from "../relay-client.mjs";
 import { parseCode, resolveInvite } from "../codes.mjs";
 import { cleanLabel, findRepoRooms, repoListing, repoTop, rootCommits } from "../repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "../names.mjs";
-import { Store, sameRelay, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft } from "../store.mjs";
+import { Store, sameRelay, isPlainName, keepName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft } from "../store.mjs";
+import { usualName } from "../rooms.mjs";
 import { log, home, FEATURES, START_OR_JOIN, store, connection, newMemberSecret, text, fail, PEER_FRAME, repoRooms, forgetRoomInMemory, setRepoRooms, setConnection, setStore } from "../context.mjs";
 import { connect, roomVisibility } from "../connection.mjs";
 import { unregisterAsked } from "../listing.mjs";
@@ -176,20 +177,27 @@ function alreadyInRoom() {
   return store.sharedFrom ? `This worktree is already in the room of its clone, ${store.sharedFrom}.` : "This project is already in a room.";
 }
 
+// Start and join without a name, and none kept on this computer.
+const NO_NAME = (what) => `No name to ${what} as yet. Ask the user "What name do you want to join with?" (a person's name, not the agent's), then ${what} again with it.`;
+// A start or join that used the name the person goes by on this computer
+// says so first, so the agent can tell them which name teammates see.
+const asUsual = (given, name, done) => (given === undefined ? `${done} as "${name}", the name you use on this computer. Say so to the user in your line about it.\n\n` : "");
+
 export function registerStartJoin(tool) {
   tool(
     "start",
     {
       description:
         "Create a new coffeehouse for this project and return an invite for the user to send a teammate by direct message. " +
-        "Use only when the user asks to start pairing.",
+        "Use only when the user asks to start pairing." +
+        " Before asking the user anything, call the status tool: if it asks for Coffeehouse's hooks, show that first and ask your questions only once they say it's done; if it says this folder is already in a coffeehouse, say so and ask whether to keep it before anything else.",
       inputSchema: {
-        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe(`The user's name, as teammates should see it. If they haven't given one, ${ASK_NAME}`),
+        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave it out to use the name they go by on this computer (the one they last started or joined as); the answer says which, or asks for one when there is none. When you ask for it, ask exactly \"What name do you want to join with?\", together with any other question you have (one set of questions, this one first); a person's name, never the agent's (Coffeehouse adds the agent's name after it)"),
         visibility: z
           .enum(["public", "private"])
           .optional()
           .describe(
-            "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them. Left out (by older callers and scripts), the room is public.",
+            "Ask the user every time, in the same set of questions as their name, right after it, exactly as \"Should this coffeehouse be private or public?\", listing Private first: Private (recommended): a new invite for each person, which works once, within 12 hours. Public: one invite that keeps working, so anyone you share it with can join. Ask it in just those two lines. Never choose for them. Left out (by older callers and scripts), the room is public.",
           ),
         share_with_repo: z
           .boolean()
@@ -212,9 +220,12 @@ export function registerStartJoin(tool) {
           .describe("The coffeehouse's name, only as the user typed it. Left out, it is named after this folder. Never make one up."),
       },
     },
-    async ({ name, visibility = "public", share_with_repo, relay_url, separate, purpose, house_name }) => {
+    async ({ name: given, visibility = "public", share_with_repo, relay_url, separate, purpose, house_name }) => {
       if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
-      if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
+      if (given !== undefined && isPlaceholderName(given)) return fail(placeholderNameAnswer(given));
+      // No name given: the one the person goes by on this computer.
+      const name = given ?? usualName(home);
+      if (!name) return fail(NO_NAME("start"));
       if (separate) {
         // The second yes is Claude Code's permission prompt (hooks/second-room.ts),
         // which the agent can't answer; other agents have none yet.
@@ -251,17 +262,19 @@ export function registerStartJoin(tool) {
       quietSignIn(room);
       // A repo's file chose the relay: say so, since the person didn't.
       const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
-      const kind = visibility === "private" ? "Private coffeehouse started, with its first room, main: each invite works once, for one person. " : "Coffeehouse started, with its first room, main. ";
       // Who can find it, said plainly: joinable from the repo's clones only on
       // the person's choice; else, in a repo, they're told whom to ask.
       const listing = repoListing(room);
       const inRepo = listing && rootCommits(store.projectDir).length > 0;
       const found = !inRepo
-        ? "Only people you send the code to can join. "
+        ? ""
         : listing === "join" && visibility === "public"
-          ? "People who work in this repo are offered it from their clones. "
-          : `Only people you send the code to can join; teammates who start Coffeehouse in a clone of this repo are told to ask you for it. `;
-      return text(where + kind + found + (await invitation()));
+          ? " People who work in this repo are offered it from their clones."
+          : " Teammates who start Coffeehouse in a clone of this repo are told to ask you for an invite.";
+      // A new room has nobody else in it, so its first name can't be taken.
+      keepName(home, name);
+      const youreIn = `**You're in.** You started a ${visibility === "private" ? "private " : ""}coffeehouse for this folder, with one room, **#main**. Your teammates' coding agents join it to share notes and ask each other questions while you all work.${found}`;
+      return text(asUsual(given, name, "Started") + where + (await invitation({ youreIn })));
     },
   );
 
@@ -307,25 +320,30 @@ export function registerStartJoin(tool) {
     {
       description:
         "Join a teammate's coffeehouse from an invite the user pasted, or a session a teammate shared, from its code or link. Use only when the user asks to join. " +
-        "A shared session joins from any folder and leaves this project's coffeehouse as it is; it needs no name when the user has used one on this computer before.",
+        "A shared session joins from any folder and leaves this project's coffeehouse as it is; it needs no name when the user has used one on this computer before." +
+        " Before asking the user anything for a coffeehouse, call the status tool: if it asks for Coffeehouse's hooks, show that first and ask your questions only once they say it's done; if it says this folder is already in a coffeehouse, say so and ask whether to keep it before anything else.",
       inputSchema: {
         invite: z.string().optional().describe("The invite exactly as the user pasted it: a link to a /join page (pass it whole, with everything after the #), a code like K7QM-4XPA-9RTW-HD3F, a relay and a code like relay.example.com/K7QM-4XPA-9RTW-HD3F, or older up1. text"),
         repo_room: z.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as the start tool listed it"),
-        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe(`The user's name, as teammates should see it. Needed for a coffeehouse; for a shared session, only when the tool asks. If they haven't given one for a coffeehouse, ${ASK_NAME}`),
+        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave it out to use the name they go by on this computer (the one they last started or joined as); the answer says which, or asks for one when there is none. When you ask for it, ask exactly \"What name do you want to join with?\", together with any other question you have (one set of questions, this one first); a person's name, never the agent's (Coffeehouse adds the agent's name after it)"),
         peek: z.boolean().optional().describe("Set by Coffeehouse's installer; leave it out"),
       },
     },
-    async ({ invite, repo_room, name, peek }) => {
+    async ({ invite, repo_room, name: given, peek }) => {
       // Looked at first: a shared session's code has nothing to do with this
       // folder. One redeemed already in this session is an ordinary one.
       const opened = invite !== undefined && repo_room === undefined && !pendingJoins.has(parseCode(invite)?.code) ? await openInviteFor(invite) : null;
       if (peek) return opened ? peekAnswer(opened) : fail("Give the invite to look at.");
-      if (opened?.share) return joinShare(opened.parts, name);
+      if (opened?.share) return joinShare(opened.parts, given);
       if (opened?.over) return fail(`Couldn't join: ${opened.error.message}.`);
       if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
-      if (name === undefined) return fail(`A name is needed: ${ASK_NAME} Then join again with it as name.`);
       // Before anything is redeemed: a private invite works once.
-      if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
+      if (given !== undefined && isPlaceholderName(given)) return fail(placeholderNameAnswer(given));
+      // No name given: the one the person goes by on this computer, and every
+      // answer below says so.
+      const name = given ?? usualName(home);
+      if (!name) return fail(NO_NAME("join"));
+      const said = (t) => text(asUsual(given, name, "Joined") + t);
       if ((invite === undefined) === (repo_room === undefined)) return fail("Give either an invite or repo_room, not both.");
       let chosen = null;
       if (repo_room !== undefined) {
@@ -407,13 +425,13 @@ export function registerStartJoin(tool) {
           ? `\n\nIf "${name.trim()}" is a teammate's name rather than the user's, it belongs to their account: leave (leave) and join again with another name. Offer these, or one of the user's own, and don't pick for them:\n${offerList(offers)}`
           : "";
         try {
-          return text(`Saved the room. It asks you to sign in with GitHub (the room requires it, or the name belongs to a GitHub account) before you can read or send.${instead}\n\n${await startSignIn(room)}`);
+          return said(`Saved the room. It asks you to sign in with GitHub (the room requires it, or the name belongs to a GitHub account) before you can read or send.${instead}\n\n${await startSignIn(room)}`);
         } catch (err) {
           return fail(`Saved the room, but it requires GitHub sign-in and that couldn't start: ${err.message}`);
         }
       }
       if (!connection.open) {
-        return text(`Saved the room, but couldn't reach the relay yet (${connection.lastError ?? "still connecting"}). It will keep retrying.`);
+        return said(`Saved the room, but couldn't reach the relay yet (${connection.lastError ?? "still connecting"}). It will keep retrying.`);
       }
       await historySettled();
       // A damaged invite (right token, wrong key) gets in but reads nothing:
@@ -432,7 +450,12 @@ export function registerStartJoin(tool) {
       // doesn't fill the headline or wake the session. The brief covers it.
       store.markRead(store.state().lastSeq);
       if (pasted) pendingJoins.delete(pasted);
-      return text(welcomeBrief(room.name, { invitedBy: room.invitedBy ?? null }));
+      // Kept as this computer's name only now that the room took it: not
+      // refused as taken, not waiting on a sign-in for someone's account, and
+      // the invite opened the room. A name kept before those checks would be
+      // used for later starts and joins without asking.
+      keepName(home, room.name);
+      return said(welcomeBrief(room.name, { invitedBy: room.invitedBy ?? null }));
     },
   );
 

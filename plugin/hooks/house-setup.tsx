@@ -7,14 +7,17 @@
 // - An invite code, pasted: it goes to the join command in the prompt box,
 //   with the name last used, for the person to send.
 // - The coffeehouses they could join from their repos, and the ones they are
-//   in from other folders, which open there (/cd in a terminal).
+//   in from other folders, which open there (/cd in a terminal). With the
+//   person's coffeehouses read (houses), those are listed instead, the ones
+//   of the repos in this folder first, and Open moves this session to one,
+//   Claude included, without changing folder.
 // - Joining a repo's coffeehouse: the name teammates see, what happens, and
 //   Join as <name>.
 // The keys are the earlier pane's, so tests and habits carry over.
 // It gets the surface's elements, what was read, and the actions; never $.
 
 import type { RenderElement, RenderNode } from 'claude-code'
-import type { ListedRoom, OpenRoom, Place, RoomsHere, SharedSessions } from '../types'
+import type { ListedRoom, OpenRoom, OtherHouse, Place, RoomsHere, SharedSessions } from '../types'
 import type { El } from './house-model'
 import { CUP_SVG, cafeAlt, cafeSvg, serifHeading, wordmarkSvg } from './cafe-scene'
 import { SURFACE } from './house-pictures'
@@ -64,6 +67,9 @@ export type SetupData = {
   seat?: { invite: string; house: string | null } | null
   // Sessions they shared or visit, which belong to no folder's coffeehouse.
   sessions?: SharedSessions
+  // The person's coffeehouses on this computer, this folder's repos' first
+  // (here), to move this session to one; absent from an older script.
+  houses?: OtherHouse[]
 }
 
 export type SetupActions = SessionActions & {
@@ -75,6 +81,8 @@ export type SetupActions = SessionActions & {
   confirmJoin: (entry: OpenRoom, name: string) => void
   joinInvite: (code: string) => void
   openElsewhere: (place: Place) => void
+  // Moves this session to one of the person's coffeehouses, by name.
+  moveTo: (name: string) => void
   // An older script: the start command in the prompt box.
   fill: (text: string) => void
   // Start a coffeehouse opens Set up, and Back closes it; Open coffeehouse
@@ -111,6 +119,9 @@ export function firstField(found: RoomsHere | null, joining: OpenRoom | null): s
   if (!found.name && !mine && listed.some(r => r.joinable)) return 'start-name'
   return 'invite'
 }
+
+// A coffeehouse's name as part of a key.
+const houseKey = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, '_')
 
 export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElement {
   const { Box, Text, Button, Input } = el
@@ -238,7 +249,10 @@ export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElemen
       seen.add(n)
       return true
     })
-  const joinedElsewhere = once(found.joined)
+  // The person's coffeehouses, when read, stand in for the ones joined from
+  // other folders: Open moves this session there instead of to its folder.
+  const houses = d.houses ?? []
+  const joinedElsewhere = houses.length ? [] : once(found.joined)
   const elsewhere = once(found.open.filter(r => r !== mine))
   const placeRow = (key: string, place: Place, note: string, action: RenderNode) => (
     <Box key={key} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...ground}>
@@ -299,6 +313,24 @@ export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElemen
       {field({ key: 'invite', label: 'Code', placeholder: 'K7QM-4XPA-9RTW-HD3F', submitLabel: 'join', onSubmit: value => act.joinInvite(value) })}
       {footnote('have-invite-keys', SETUP_KEYS)}
     </Box>,
+    houses.length > 0 ? (
+      <Box key="your-houses" flexDirection="column" gap="sm">
+        {heading('your-houses-h', 'YOUR COFFEEHOUSES')}
+        <Box flexDirection="column" gap="xs">
+          {houses.map(o => (
+            <Box key={`house-${houseKey(o.name)}-at`} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...ground}>
+              <Box flexDirection="row" alignItems="center" gap={1} flexShrink={1} minWidth={0}>
+                <Text weight="semibold" wrap="truncate-end">{o.name}</Text>
+                {o.here ? <Text dimColor wrap="truncate-end">· in this folder</Text> : null}
+                {o.forMe ? <Text color="claude" weight="semibold" wrap="truncate-end">{`· ${o.forMe} for you`}</Text> : null}
+              </Box>
+              <Button key={`house-${houseKey(o.name)}`} label="Open" onPress={() => act.moveTo(o.name)} />
+            </Box>
+          ))}
+        </Box>
+        {footnote('houses-how', 'Claude talks in the coffeehouse you open.')}
+      </Box>
+    ) : null,
     elsewhere.length > 0 || joinedElsewhere.length > 0 ? (
       <Box key="can-join" flexDirection="column" gap="sm">
         {heading('can-join-h', 'COFFEEHOUSES YOU CAN JOIN')}
@@ -529,10 +561,26 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
       <Text dimColor>{label}</Text>
     </Button>
   )
+  // The person's coffeehouses on this computer, when read, come first and
+  // stand in for the ones joined from other folders: Open moves this session
+  // there (moveTo) instead of to its folder.
+  const houses = d.houses ?? []
+  const houseRow = (o: OtherHouse) => (
+    <Box key={`house-${houseKey(o.name)}-at`} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+      <Box flexDirection="row" alignItems="center" gap={1} flexShrink={1} minWidth={0}>
+        <Text weight="medium" wrap="truncate-end">{o.name}</Text>
+        {o.here ? <Text dimColor size="footnote" wrap="truncate-end">in this folder</Text> : null}
+        {o.forMe ? <Text color="claude" weight="semibold" size="footnote" wrap="truncate-end">{`${o.forMe} for you`}</Text> : null}
+      </Box>
+      {quiet(`house-${houseKey(o.name)}`, 'Open', () => act.moveTo(o.name))}
+    </Box>
+  )
   const rows = [
+    ...houses.map(houseRow),
     ...once(found.open.filter(r => !r.here)).map(r => row(`published-${r.path}`, r, 'from its repo', quiet(`join-${r.path}`, 'Join', () => act.startJoin(r)))),
-    ...once(found.joined).map(p => row(`joined-${p.path}`, p, `from ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`, quiet(`open-${p.path}`, 'Open', () => act.openElsewhere(p)))),
+    ...(houses.length ? [] : once(found.joined)).map(p => row(`joined-${p.path}`, p, `from ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`, quiet(`open-${p.path}`, 'Open', () => act.openElsewhere(p)))),
   ]
+  const movesNote = houses.length ? <Text key="start-others-how" dimColor size="footnote" wrap="wrap">Claude talks in the coffeehouse you open.</Text> : null
   // See more, pressed: the whole list as a layer of its own, and nothing
   // else, with Close at its top (Esc closes it too). The start screen keeps
   // its three rows, so it is never taller for a long list. Three or fewer
@@ -548,6 +596,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
             </Button>
           </Box>,
           <Box key="start-others-all" flexDirection="column" gap="xs">{rows}</Box>,
+          movesNote,
           keysHint,
         ])}
       </Box>
@@ -559,6 +608,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
         <Text dimColor size="footnote">Your other coffeehouses</Text>
         {rows.slice(0, 3)}
         {rows.length > 3 ? link('start-others-more', `See ${rows.length - 3} more`, () => act.toggleOthers?.(), false) : null}
+        {movesNote}
       </Box>
     ) : null
 
