@@ -93,3 +93,15 @@ test("a .tsx file that names something h or Fragment is caught", () => {
   assert.deepEqual(jsxNames("hooks/a.tsx", src), ["hooks/a.tsx:1 declares h, a name JSX may compile to", "hooks/a.tsx:2 declares h, a name JSX may compile to"]);
   assert.deepEqual(jsxNames("hooks/a.ts", src), []);
 });
+
+test("the skills-only directory guide has nothing that blocks a submission, and no code", () => {
+  const root = fileURLToPath(new URL("../../../directory-lite", import.meta.url));
+  const { blocks, held } = checkCopy(root);
+  assert.deepEqual(blocks, []);
+  assert.deepEqual(held, []);
+  // The plugin directory takes only these from an organization that isn't
+  // Verified: Markdown, JSON, an image and a license.
+  const files = fs.readdirSync(root, { recursive: true }).filter((f) => fs.statSync(path.join(root, f)).isFile());
+  assert.ok(files.length > 0);
+  for (const f of files) assert.match(path.basename(f), /(\.md|\.json|\.png|^LICENSE)$/, f);
+});
