@@ -4,7 +4,7 @@ import { headlineHooks, headlineStartHooks, inWokenTurn } from './statusline'
 import { roomHooks } from './room'
 import { houseHooks } from './house'
 import { LATER_REASON, LATER_TOOL, MODE_REASON, MODE_TOOL, OWN_DENY, ASK_DECISION, ASK_SECRET, LATER_NUMBER, LOOKS_SECRET, PERSON_ONLY, askedForLater, askedForMode, laterTopic, namesPeople, actsPeople, ACT_ALONE, ACT_REASON, PEOPLE_AND_MODE_REASON, PEOPLE_REASON, looksSecret, opensUp, takeAsk, takeGrant } from './one-yes'
-import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takeHere, takePress } from './one-yes'
+import { EDIT_DENIED, EDIT_NOT_SEEN, EDIT_TOOL, NOBODY_TYPED, NOBODY_TYPED_EDIT, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takeHere, takePress } from './one-yes'
 import { MESSAGE_DENIED, MESSAGE_TOOL, messageInput } from './links'
 import { prTimeHooks } from './pr-time'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
@@ -121,6 +121,15 @@ export const register: Register = on => {
       const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: REACT_DENIED }
       return { decision: 'ask', reason: REACT_NOT_PROPOSED }
+    }
+    // An edit, held like a send but never skipping the prompt: a woken turn
+    // can't call it (statusline.ts), nobody typing is refused, and the person
+    // always sees the new words in Claude Code's prompt.
+    if (EDIT_TOOL.test(e.tool)) {
+      if (!sentByPerson(e.agentId)) return { decision: 'deny', reason: NOBODY_TYPED_EDIT }
+      const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
+      if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: EDIT_DENIED }
+      return { decision: 'ask', reason: EDIT_NOT_SEEN }
     }
     // Handing the coffeehouse over, or answering an offer (hand-over.ts):
     // never the agent's choice. A subagent's is refused; a fresh press of

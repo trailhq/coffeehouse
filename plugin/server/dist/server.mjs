@@ -58896,6 +58896,7 @@ var ASKED_HOLD_MS = 6e4;
 var KINDS = ["tell", "ask", "answer"];
 var REACT = "react";
 var REACTIONS = ["done", "seen", "none"];
+var EDIT = "edit";
 function closesAsk(ask, r) {
   if (r.what !== "done" || r.who === ask.from) return false;
   const to = Array.isArray(ask.to) ? ask.to : [];
@@ -59831,7 +59832,31 @@ var Store = class _Store {
   // Every message, reactions left out: see reactions(). (A plugin before
   // reactions.jsonl wrote them here; they are still read as reactions.)
   messages() {
-    return this.allMessages().filter((m) => m.kind !== REACT);
+    const edits = this.editsBySeq();
+    return this.allMessages().filter((m) => m.kind !== REACT && m.kind !== EDIT).map((m) => {
+      const e = edits.get(m.seq);
+      return e ? { ...m, body: e.body, edited: true, edited_at: e.ts } : m;
+    });
+  }
+  // The edits, oldest first.
+  edits() {
+    const seen = /* @__PURE__ */ new Set();
+    return [...this.allMessages().filter((m) => m.kind === EDIT), ...this.readLines("edits.jsonl")].filter((e) => !seen.has(e.seq) && seen.add(e.seq)).sort((a, b) => a.seq - b.seq);
+  }
+  // The latest edit of each message by its seq. Only its sender can edit it,
+  // and an edit counts only on a message that came before it, so a late edit
+  // can't rewrite a message that was never there.
+  editsBySeq() {
+    const edits = this.edits();
+    const by = /* @__PURE__ */ new Map();
+    if (!edits.length) return by;
+    const bySeq = new Map(this.allMessages().filter((m) => m.kind !== REACT && m.kind !== EDIT).map((m) => [m.seq, m]));
+    for (const e of edits) {
+      const target = Number.isInteger(e.reply_to) ? bySeq.get(e.reply_to) : null;
+      if (!target || target.seq >= e.seq || target.from !== e.from || target.status || typeof e.body !== "string" || !e.body.trim()) continue;
+      by.set(target.seq, e);
+    }
+    return by;
   }
   // The reactions, oldest first.
   reactions() {
@@ -59907,9 +59932,11 @@ var Store = class _Store {
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
       const isReaction = message.kind === REACT;
-      if (isReaction ? this.readLines("reactions.jsonl").some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
-      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
-      fs3.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      const isEdit = message.kind === EDIT;
+      const side = isReaction ? "reactions.jsonl" : isEdit ? "edits.jsonl" : null;
+      if (side ? this.readLines(side).some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
+      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl"), ...this.readLines("edits.jsonl")].some((m) => m.id === message.id)) return false;
+      fs3.appendFileSync(this.file(side ?? "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
       if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
       return true;
     });
@@ -62864,7 +62891,8 @@ var RelayConnection = class {
       return;
     }
     const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && body.reply_to > 0 && body.reply_to < frame.seq && REACTIONS.includes(body.body);
-    if (!KINDS.includes(body.kind) && !reaction) {
+    const edit = body.kind === EDIT && Number.isInteger(body.reply_to) && body.reply_to > 0 && body.reply_to < frame.seq && typeof body.body === "string" && body.body.trim() !== "";
+    if (!KINDS.includes(body.kind) && !reaction && !edit) {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
     }
@@ -64639,6 +64667,13 @@ function reactTarget(store2, seq) {
   const target = store2.messages().find((m) => m.seq === seq);
   if (!target) return { target: null, why: `there's no message #${seq} in this room` };
   if (target.from === store2.room()?.name) return { target: null, why: `#${seq} is your own message` };
+  return { target, why: null };
+}
+function editTarget(store2, seq) {
+  const target = store2.messages().find((m) => m.seq === seq);
+  if (!target) return { target: null, why: `there's no message #${seq} in this room` };
+  if (target.from !== store2.room()?.name) return { target: null, why: `#${seq} isn't your message: you can only edit your own` };
+  if (target.status) return { target: null, why: `#${seq} is a presence note, not a message` };
   return { target, why: null };
 }
 function reactionsToTell(store2) {
@@ -66457,6 +66492,38 @@ ${PEER_FRAME}
         return fail(`Not sent: ${err.message}.`);
       }
       return text(what === "done" ? `Reacted \u2713 done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted \u{1F440} on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
+    }
+  );
+  tool2(
+    "edit",
+    {
+      description: `Edit one of your user's own earlier messages: the new text replaces the old one for everyone in the room, marked (edited). Only your user's own messages, and not a reaction or a presence note. Only when your user asks for it: show the message's number as #N and the new text word for word, ask "Edit?", and call this after they say yes. Never on your own.`,
+      inputSchema: {
+        seq: external_exports.number().int().positive().describe("The # of your user's own message to edit"),
+        body: external_exports.string().min(1).max(MAX_BODY_CHARS).describe("The new text of the message, in full"),
+        room: external_exports.string().trim().max(40).optional().describe(`The room of this coffeehouse the message is in, when it isn't the one the user is in ("main" for its first room). Left out: the room the user is in.`),
+        house: HOUSE
+      }
+    },
+    async ({ seq, body, room: inRoom, house: inHouse }) => {
+      let view;
+      let place;
+      try {
+        place = houseTarget(inHouse);
+        view = roomStore(inRoom, place.house);
+      } catch (err) {
+        return fail(err.message);
+      }
+      if (place.other) await houseReady(place.other, view.rid);
+      const { target, why } = editTarget(view, seq);
+      if (!target) return fail(`Not edited: ${why}.`);
+      if (target.body === body) return fail(`Not edited: #${seq} already says that.`);
+      try {
+        await place.conn.send({ kind: EDIT, body, reply_to: seq, to: Array.isArray(target.to) ? target.to : [], room: view.rid, event: "message_edited" });
+      } catch (err) {
+        return fail(`Not edited: ${err.message}.`);
+      }
+      return text(`Edited your #${seq} (an edit, not a new message): everyone in the room sees the new text marked (edited).`);
     }
   );
   tool2(
