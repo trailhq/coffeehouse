@@ -1,0 +1,160 @@
+// A live shared session: the Claude Code session that shared it answers the
+// visitors, without asking its person each time, until the share is closed or
+// its time is up. The yes to the share's preview is the yes for those
+// answers, and for nothing else.
+//
+// Shares made before this (no `live` in shares.json) keep being answered by a
+// fresh session given only the page (share-answer.mjs): that is what their
+// person said yes to. A live share keeps its page under another name than
+// theirs, so an older plugin running on the same computer finds no page to
+// answer from and leaves its questions alone.
+
+import fs from "node:fs";
+import path from "node:path";
+import { passedOn } from "./mode.mjs";
+import { dropLinks, noteEnded, sessionOpen } from "./session-links.mjs";
+import { SNAPSHOT_FILE } from "./share-answer.mjs";
+import { removeEmails } from "./share.mjs";
+import { dropShare, isPlainName, shares, updateShare } from "./store.mjs";
+import { dropVisit, removeOwnFolder, visits } from "./visits.mjs";
+
+const HOUR_MS = 60 * 60_000;
+export const DEFAULT_HOURS = 3;
+export const MAX_HOURS = 24;
+const ANSWERS_AN_HOUR = 30;
+const PAGE_FILE = "page.json";
+// What the relay says to a connection it ends (relay/src/index.js).
+const ENDED = { "this shared session expired": "expired", "this coffeehouse was closed": "closed" };
+
+// Whether these are the relay's words for a shared session that is over.
+export const isOverLine = (why) => Object.hasOwn(ENDED, why);
+
+export function savePage(folder, snapshot) {
+  fs.writeFileSync(path.join(folder, PAGE_FILE), JSON.stringify(snapshot), { mode: 0o600 });
+}
+
+// This person's live share whose coffeehouse is this room, or null.
+export function liveShare(home, room) {
+  return shares(home).find((s) => s.room === room && s.live === true) ?? null;
+}
+
+// What visitors are told by itself, in the sharer's name, when nobody can
+// answer them now: neither answers their question, which stays open.
+export const CLOSED_LINE = (name) => `${name}'s session is closed right now. Your question waits until it's open again.`;
+export const LIMIT_LINE = "This shared session has answered as much as it can this hour. Your question waits.";
+export const isAutomaticLine = (body, name) => body === CLOSED_LINE(name) || body === LIMIT_LINE;
+
+// Which messages in a visit's room are for the visitor: what whoever shared it
+// says to them, or in answer to one of theirs.
+export function forVisitor(store, host) {
+  const me = store.room().name;
+  const mine = new Set(store.messages().filter((m) => m.from === me).map((m) => m.seq));
+  return (m) => m.from === host && !m.status && (m.to?.length ? m.to.includes(me) : mine.has(m.reply_to));
+}
+
+const lately = (share, now) => (Array.isArray(share?.answered) ? share.answered : []).filter((at) => now - at < HOUR_MS);
+
+export function overLimit(share, now = Date.now()) {
+  return lately(share, now).length >= ANSWERS_AN_HOUR;
+}
+
+export function noteAnswered(home, room, now = Date.now()) {
+  updateShare(home, room, (s) => ({ ...s, answered: [...lately(s, now), now] }));
+}
+
+// The lines to send now, marked as told under the lock, so that of two
+// servers here only one sends them: [{ to, body }]. With the session closed,
+// one for each visitor whose question nobody was told about; over the limit,
+// one an hour to whoever waits.
+export function linesDue(home, room, store, now = Date.now()) {
+  const share = liveShare(home, room);
+  if (!share) return [];
+  const open = new Set(store.pending().toAnswer);
+  const waiting = store.messages().filter((m) => open.has(m.seq) && isPlainName(m.from) && !passedOn(store, m.seq));
+  const from = (list) => [...new Set(list.map((m) => m.from))];
+  const due = (s) => {
+    if (!sessionOpen(home, room, now)) {
+      const fresh = waiting.filter((m) => !s.told?.includes(m.seq));
+      return { lines: from(fresh).map((name) => ({ to: [name], body: CLOSED_LINE(s.name) })), mark: { told: waiting.map((m) => m.seq) } };
+    }
+    if (!waiting.length || !overLimit(s, now) || now - (s.limitToldAt ?? 0) < HOUR_MS) return { lines: [] };
+    return { lines: [{ to: from(waiting), body: LIMIT_LINE }], mark: { limitToldAt: now } };
+  };
+  if (!due(share).lines.length) return [];
+  let lines = [];
+  updateShare(home, room, (s) => {
+    const found = due(s);
+    lines = found.lines;
+    return lines.length ? { ...s, ...found.mark } : s;
+  });
+  return lines;
+}
+
+// One of those lines couldn't be sent: due again for whoever it was for.
+export function lineUnsent(home, room, store, { to, body }) {
+  if (body === LIMIT_LINE) return updateShare(home, room, (s) => ({ ...s, limitToldAt: 0 }));
+  const theirs = new Set(store.messages().filter((m) => to.includes(m.from)).map((m) => m.seq));
+  updateShare(home, room, (s) => ({ ...s, told: (s.told ?? []).filter((seq) => !theirs.has(seq)) }));
+}
+
+// What goes out in a live share: an answer nobody read first loses the email
+// addresses its page doesn't show; the person's own words go as they are.
+export function outgoing(store, body, sentBy) {
+  return sentBy === "automatic" && store.sharedKind() === "live" ? withoutEmails(body, store.projectDir) : body;
+}
+
+// An answer nobody read before it went, without the email addresses its
+// share's page doesn't show: Claude Code tells every session its account's.
+export function withoutEmails(body, folder) {
+  let shown = "";
+  for (const file of [PAGE_FILE, SNAPSHOT_FILE]) {
+    try {
+      shown += fs.readFileSync(path.join(folder, file), "utf8");
+    } catch {
+      // Not this one; with no page at all, every address goes.
+    }
+  }
+  return removeEmails(body, shown);
+}
+
+export function timeLeft(ms) {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "under a minute";
+  const [d, h, m] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60), minutes % 60];
+  if (d) return h ? `${d}d ${h}h` : `${d}d`;
+  if (h) return m ? `${h}h ${m}m` : `${h}h`;
+  return `${m}m`;
+}
+
+// Why a share or a visit is over, or null. The relay's word decides: its
+// clock, not this computer's, ends a share. This computer's decides only
+// while nothing is connected, as after a sleep or off the network.
+export function endedWhy({ expiresAt }, { open = false, refused = null } = {}, now = Date.now()) {
+  if (refused && ENDED[refused]) return ENDED[refused];
+  return !open && Number.isFinite(expiresAt) && now >= expiresAt ? "expired" : null;
+}
+
+// Removes what is over from this computer: the share or visit, its folder
+// and its links to sessions, each of which is told why (takeEnded). state
+// gives how a room's connection stands: { open, refused }. Returns the rooms
+// dropped.
+export function dropEnded(home, now = Date.now(), state = () => ({})) {
+  const dropped = [];
+  for (const s of shares(home).filter((x) => x.live === true)) {
+    const why = endedWhy(s, state(s.room) ?? {}, now);
+    if (!why) continue;
+    noteEnded(home, s.room, { host: s.name, topic: s.topic, why });
+    dropShare(home, s.room);
+    dropLinks(home, s.room);
+    removeOwnFolder(home, s.folder);
+    dropped.push(s.room);
+  }
+  for (const v of visits(home)) {
+    const why = endedWhy(v, state(v.room) ?? {}, now);
+    if (!why) continue;
+    noteEnded(home, v.room, { host: v.host, topic: v.topic, why });
+    dropVisit(home, v.room);
+    dropped.push(v.room);
+  }
+  return dropped;
+}

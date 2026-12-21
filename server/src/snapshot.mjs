@@ -1,0 +1,236 @@
+// A Claude Code session, made fit to share (see share.mjs): the snapshot a
+// shared session's page shows. What the person and the agent said stays, and
+// each step the agent took by what names it: its tool, the agent's own
+// description of it, the file or skill it was about. Not the command it ran
+// or what came back: the page doesn't show them, so they are never uploaded.
+// What the session was handed out of sight goes: system reminders (memory,
+// CLAUDE.md, hook output), skill bodies, the summary of turns from before a
+// compaction, task notices and API errors, hook and system lines. Thinking
+// and side chains (subagents) aren't shared. Text that looks like a secret
+// becomes "[removed]". Nothing of the person's coffeehouses is shared:
+// Coffeehouse's own steps (what rooms said, who is in them, their invites)
+// and steps that read Coffeehouse's folder are left out, and an invite or a
+// join code anywhere else becomes "[removed]". A step on a file outside the
+// repo is flagged for the person to look at before anything is shared, not
+// dropped: what the agent said about it stays on the page.
+//
+// Pure: it reads only the transcript text it is given.
+
+import path from "node:path";
+import { SECRETS } from "./mode.mjs";
+import { WAKE_MARK } from "./wake.mjs";
+
+// What a snapshot blanks out: a superset of SECRETS, which only has to
+// notice a secret to hold a message back, where a page has to remove all of
+// it. A pattern with a group named v removes only that group, so the name of
+// a setting stays and only its value goes.
+// A value set under a key-like name. Code that only names one
+// (token = getToken(), password = user.password) is kept: see isCode.
+const KEY_NAMED = /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*(?<q>["']?)(?<v>[^\s"',}]{8,})/i;
+const isCode = (m) => !m.groups?.q && (/\(/.test(m.groups.v) || /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(m.groups.v));
+const BLANK = [
+  ...SECRETS.filter((re) => !/PRIVATE KEY/.test(re.source)),
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/,
+  /\b(?:npm_|hf_)[A-Za-z0-9]{20,}/,
+  /\bBearer\s+(?<v>[A-Za-z0-9._~+\/-]{16,}=*)/,
+  KEY_NAMED,
+];
+
+// Invites and join codes (invite.mjs, codes.mjs): each lets someone into a
+// coffeehouse, so none is shared, the person's other coffeehouses' least of all.
+const INVITES = [/\bup\d+\.[A-Za-z0-9_-]{16,}/, /\b[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}\b/i];
+// A step of Coffeehouse's own (its tools, by any plugin or server name, or a
+// tool search that loads them), or one that reads its folder.
+const COFFEEHOUSE_TOOL = /coffeehouse/i;
+const COFFEEHOUSE_FOLDER = /[/\\]\.(?:coffeehouse|unpair)\b|COFFEEHOUSE_HOME|UNPAIR_HOME/;
+function coffeehouseStep(name, input) {
+  if (COFFEEHOUSE_TOOL.test(name)) return true;
+  const strings = JSON.stringify(input ?? {});
+  return (name === "ToolSearch" && COFFEEHOUSE_TOOL.test(strings)) || COFFEEHOUSE_FOLDER.test(strings);
+}
+
+const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+// A command the person typed (/clear) and its output, as Claude Code records them.
+const COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
+// Claude Code telling the agent a background task moved, sent as the person's.
+const NOTICE = /^\s*<task-notification>/;
+// The inputs that name a step on the page (session-story.mjs, stepName).
+const NAMES_STEP = ["description", "file_path", "notebook_path", "skill"];
+// The tool inputs that name a file the tool read or wrote.
+const PATH_KEYS = ["file_path", "notebook_path", "path"];
+
+// `home`: the person's home folder, written ~ on the page; the repo's own
+// files are named from its top. Neither shows who shared it, or where.
+export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } = {}) {
+  const removed = { context: 0, secrets: 0, coffeehouse: 0 };
+  const entries = [];
+  // What had been removed when each entry came: firstEntries counts as the
+  // preview did.
+  const counts = [];
+  const add = (entry) => {
+    counts.push({ ...removed });
+    entries.push(entry);
+  };
+  // Each step's whole input, to flag files outside the repo from: it stays here.
+  const inputs = new Map(); // its entry -> the input
+  let aiTitle = null;
+
+  const clean = (text) => {
+    let t = String(text ?? "");
+    const reminders = t.match(REMINDER)?.length ?? 0;
+    removed.context += reminders;
+    if (reminders) t = t.replace(REMINDER, "");
+    // Every pattern's matches, overlapping ones merged, so one key that two
+    // patterns see is one secret.
+    const spans = [];
+    let invites = 0;
+    for (const re of [...BLANK, ...INVITES]) {
+      const flags = [...new Set([...re.flags, "g", "d"])].join("");
+      for (const m of t.matchAll(new RegExp(re.source, flags))) {
+        if (re === KEY_NAMED && isCode(m)) continue;
+        spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
+        if (INVITES.includes(re)) invites++;
+      }
+    }
+    spans.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const s of spans) {
+      const last = merged.at(-1);
+      if (last && s[0] < last[1]) last[1] = Math.max(last[1], s[1]);
+      else merged.push([...s]);
+    }
+    for (const [from, to] of merged.reverse()) t = t.slice(0, from) + "[removed]" + t.slice(to);
+    removed.coffeehouse += Math.min(invites, merged.length);
+    removed.secrets += merged.length - Math.min(invites, merged.length);
+    return t.trim();
+  };
+  const nameOf = (input) => Object.fromEntries(NAMES_STEP.filter((k) => typeof input?.[k] === "string").map((k) => [k, clean(input[k])]));
+
+  for (const line of String(jsonlText).split("\n")) {
+    if (!line.trim()) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (o?.type === "ai-title" && typeof o.aiTitle === "string") {
+      aiTitle = o.aiTitle;
+      continue;
+    }
+    if (o?.type === "attachment" || o?.type === "system") {
+      removed.context++;
+      continue;
+    }
+    if (o?.type !== "user" && o?.type !== "assistant") continue;
+    if (o.isSidechain) continue;
+    if (o.isMeta || o.isCompactSummary || o.isApiErrorMessage) {
+      removed.context++;
+      continue;
+    }
+    const at = typeof o.timestamp === "string" ? o.timestamp : null;
+    const content = o.message?.content;
+    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
+    for (const b of blocks) {
+      if (b?.type === "text") {
+        // A command the person typed, a task notice, or Coffeehouse waking the session: not their words.
+        if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK))) {
+          removed.context++;
+          continue;
+        }
+        const text = clean(b.text);
+        if (text) add({ kind: o.type, text, at });
+      } else if (b?.type === "tool_use" && o.type === "assistant") {
+        if (coffeehouseStep(String(b.name ?? ""), b.input)) {
+          removed.coffeehouse++;
+          continue;
+        }
+        const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: nameOf(b.input), at };
+        inputs.set(entry, b.input);
+        add(entry);
+      }
+    }
+  }
+
+  const outside = outsideOf(entries, inputs, repoDir, home);
+  const local = localPaths(repoDir, home);
+  const snapshot = {
+    version: 1,
+    title: title ?? aiTitle,
+    entries: entries.map((e) => local(e)),
+    removed,
+    outside: outside.map((o) => ({ ...o, path: local(o.path) })),
+  };
+  Object.defineProperty(snapshot, "counts", { value: counts, enumerable: false });
+  return snapshot;
+}
+
+// Paths as the page shows them: the repo's files from its top, the rest of
+// the home folder as ~.
+function localPaths(repoDir, home) {
+  const swaps = [];
+  if (repoDir) swaps.push([path.resolve(repoDir) + "/", ""], [path.resolve(repoDir), "."]);
+  if (home) swaps.push([path.resolve(home) + "/", "~/"], [path.resolve(home), "~"]);
+  const one = (t) => swaps.reduce((acc, [from, to]) => acc.split(from).join(to), t);
+  const local = (v) =>
+    typeof v === "string" ? one(v) : Array.isArray(v) ? v.map(local) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, local(x)])) : v;
+  return local;
+}
+
+// The steps that name a file outside the repo, by their place in entries.
+// A shell command's paths too (cat /etc/hosts, ~/notes), as far as they can
+// be told from its text; /dev is never a file anyone reads from.
+const SHELL_PATH = /(?:^|[\s"'=(<>|;&])((?:~|\/)[^\s"'|;&<>()]*)/g;
+function outsideOf(entries, inputs, repoDir, home) {
+  const root = repoDir ? path.resolve(repoDir) : null;
+  const out = [];
+  const outsideRoot = (p) => {
+    const abs = p.startsWith("~") ? (home ? path.join(home, p.slice(1)) : null) : p;
+    if (!abs) return true;
+    const rel = path.relative(root, path.resolve(abs));
+    return rel.startsWith("..") || path.isAbsolute(rel);
+  };
+  entries.forEach((e, index) => {
+    if (e.kind !== "tool" || !root) return;
+    const seen = new Set();
+    const input = inputs.get(e);
+    const flag = (p) => {
+      if (seen.has(p)) return;
+      seen.add(p);
+      out.push({ index, path: p });
+    };
+    for (const key of PATH_KEYS) {
+      const p = input?.[key];
+      if (typeof p === "string" && path.isAbsolute(p) && outsideRoot(p)) flag(p);
+    }
+    const command = input?.command;
+    if (typeof command === "string") {
+      for (const m of command.matchAll(SHELL_PATH)) {
+        const p = m[1];
+        if (p === "/" || p === "~" || p.startsWith("/dev/") || !(p.startsWith("/") || p.startsWith("~/"))) continue;
+        if (outsideRoot(p)) flag(p);
+      }
+    }
+  });
+  return out;
+}
+
+// The snapshot as it was with its first `count` entries: what a preview
+// showed, whatever the session did after it.
+export function firstEntries(snapshot, count) {
+  const removed = snapshot.counts?.[count] ?? snapshot.removed;
+  return { version: snapshot.version, title: snapshot.title, entries: snapshot.entries.slice(0, count), removed, outside: snapshot.outside.filter((o) => o.index < count) };
+}
+
+// The snapshot without the entries at `indexes` (the person chose to leave
+// them out), its flags worked out again.
+export function dropEntries(snapshot, indexes) {
+  const drop = new Set(indexes);
+  const entries = snapshot.entries.filter((_, i) => !drop.has(i));
+  const kept = new Map();
+  snapshot.entries.forEach((e, i) => {
+    if (!drop.has(i)) kept.set(e, kept.size);
+  });
+  const outside = snapshot.outside.filter((o) => !drop.has(o.index)).map((o) => ({ ...o, index: kept.get(snapshot.entries[o.index]) }));
+  return { ...snapshot, entries, outside };
+}
