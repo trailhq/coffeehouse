@@ -3,7 +3,7 @@
 // it shows. Unlike a folder's coffeehouse, these belong to the session, in
 // whatever folder it is.
 
-import { CLOSED_LINE, liveShare, endedWhy, forVisitor, isAutomaticLine, overLimit } from "../../server/src/live-share.mjs";
+import { CLOSED_LINE, allowVisitor, askingVisitors, drives, liveShare, endedWhy, forVisitor, isAutomaticLine, overLimit } from "../../server/src/live-share.mjs";
 import { nobodyThere } from "../../server/src/attended.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
 import { looksSecret, modeOf, passedOn } from "../../server/src/mode.mjs";
@@ -11,7 +11,7 @@ import { claimWaiting, linkTurnToldAt, linksFor, moveVisits, noteLinkTurn, repla
 import { claimMemberWake, homeDir, isPlainName, memberWakeFired, releaseMemberWake, settings, shares, wakeClaimRoom, yourHouses } from "../../server/src/store.mjs";
 import { allowVisit, pickVisit, visits } from "../../server/src/visits.mjs";
 import { LINK_NO_RULES, linkLine, linkRules } from "../../server/src/wake.mjs";
-import { args, claudePid, emit, input } from "./setup.mjs";
+import { args, claudePid, emit, input, link } from "./setup.mjs";
 
 // One linked room: what is kept of the share or the visit, and its store.
 // Null when it is gone.
@@ -35,7 +35,7 @@ export function sharedSessions(home) {
       return [{ house: cleanLabel(h.name), topic: cleanLabel(r.topic), expiresAt: r.expiresAt ?? null, ...tell(r, h.store) }];
     });
   return {
-    shared: list(mine, (r, store) => ({ open: store.pending().toAnswer.length, link: r.link })),
+    shared: list(mine, (r, store) => ({ open: store.pending().toAnswer.length, link: r.link, asking: askingVisitors(r, store) })),
     visiting: list(theirs, (r, store) => ({ host: r.host, hostOpen: hostOpen(store, r.host) })),
   };
 }
@@ -95,7 +95,7 @@ function onLinks() {
     .map((l) => {
       const m = quiet ? null : toWake(home, l, sid);
       const stuck = stuckOn(home, l, sid);
-      return { room: l.room, house: l.house, role: l.role, host: l.host, topic: l.topic, expiresAt: l.expiresAt, ...(isNew.has(l.room) && { isNew: true }), wake: m?.seq ?? 0, ...(m && { from: nameOf(m) }), ...(stuck && { stuck }), wakeRulesAt: linkTurnToldAt(home, sid, l.room) };
+      return { room: l.room, house: l.house, role: l.role, host: l.host, topic: l.topic, expiresAt: l.expiresAt, ...(isNew.has(l.room) && { isNew: true }), wake: m?.seq ?? 0, ...(m && { from: nameOf(m) }), ...(l.role === "host" && drives(l.record, m) && { drive: true }), ...(stuck && { stuck }), wakeRulesAt: linkTurnToldAt(home, sid, l.room) };
     });
   const replaced = replacedBy(home, sid, pid).flatMap(({ room }) => shares(home).filter((s) => s.room === room && s.live === true).map((s) => ({ room, topic: s.topic })));
   emit({ links, replaced, ended: takeEnded(home, sid) });
@@ -119,8 +119,12 @@ function onVisitCheck() {
 // `visit-allow ROOM`: their "Always allow for this shared session".
 const onVisitAllow = () => emit({ ok: allowVisit(homeDir(), args[1]) });
 
+// `share-allow NAME drive|talk` with --link: the host's Allow or Talk only
+// for a visitor in the share this session made.
+const onShareAllow = () => emit({ ok: link?.role === "host" && allowVisitor(homeDir(), link.store, link.room, args[1], args[2]) });
+
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { links: onLinks, "visit-check": onVisitCheck, "visit-allow": onVisitAllow };
+export const events = { links: onLinks, "visit-check": onVisitCheck, "visit-allow": onVisitAllow, "share-allow": onShareAllow };
 
 // `wake N` with --link: this session takes the message, and is given the
 // turn's line and its rules.

@@ -267,7 +267,7 @@ test("the pane is told of a share it shows, with its open questions and its link
   const { at } = sharing({ messages: [Q1, Q2] });
   const s = run(at, ["status", "--pane", `--house=${HOUSE}`]);
   assert.equal(s.shared, true);
-  assert.deepEqual({ ...s.share, expiresAt: s.share.expiresAt > Date.now() }, { house: HOUSE, topic: "the crash", expiresAt: true, open: 2, link: "l" });
+  assert.deepEqual({ ...s.share, expiresAt: s.share.expiresAt > Date.now() }, { house: HOUSE, topic: "the crash", expiresAt: true, open: 2, link: "l", asking: [{ name: "Maint", canDrive: false }, { name: "Bea", canDrive: false }] });
   assert.equal(s.visit, undefined);
 });
 
@@ -420,4 +420,37 @@ test("a link opens only the steps a shared session's turn needs", () => {
   const { home, link } = sharing({ messages: [Q1] });
   assert.equal(link(["mode", "auto"]).why, "this session isn't in that shared session");
   assert.equal(fs.existsSync(path.join(home, "settings.json")), false);
+});
+
+// --- Visitors the host lets drive the session (live-share.mjs, visitorWay) ---
+
+test("a visitor who wrote is asked about once, and one on an older plugin can only talk", () => {
+  const { links, at, link } = sharing({ messages: [{ ...Q1, version: "0.1.78" }, { ...Q2, version: "0.1.77" }, { seq: 3, from: "Maint", body: "again", version: "0.1.78" }] });
+  const s = run(at, ["status", "--pane", `--house=${HOUSE}`]);
+  assert.deepEqual(s.share.asking, [{ name: "Maint", canDrive: true }, { name: "Bea", canDrive: false }]);
+  assert.equal(links().links[0].drive, undefined, "until the host says, it is a question to answer");
+  assert.equal(link(["share-allow", "Bea", "drive"]).ok, false, "an older plugin is never let drive");
+  assert.equal(link(["share-allow", "Maint", "drive"]).ok, true);
+  assert.equal(link(["share-allow", "Bea", "talk"]).ok, true);
+  const after = run(at, ["status", "--pane", `--house=${HOUSE}`]);
+  assert.deepEqual(after.share?.asking, [], JSON.stringify(after).slice(0, 400));
+});
+
+test("two visitors, one let drive: only that one's messages drive", () => {
+  const { links, link } = sharing({ messages: [{ ...Q1, version: "0.1.78" }, { ...Q2, version: "0.1.78" }] });
+  link(["share-allow", "Bea", "drive"]);
+  const first = links().links[0];
+  assert.deepEqual([first.wake, first.drive], [1, undefined]);
+  link(["wake", "1", "", "s-anay"]);
+  const second = links().links[0];
+  assert.deepEqual([second.wake, second.drive], [2, true]);
+});
+
+test("allow and talk only are kept per share, for a name in its room, and end with it", () => {
+  const { link, home } = sharing({ messages: [{ ...Q1, version: "0.1.78" }] });
+  assert.equal(link(["share-allow", "Nobody", "drive"]).ok, false, "only someone who wrote there");
+  assert.equal(link(["share-allow", "Maint", "sudo"]).ok, false);
+  assert.equal(link(["share-allow", "Maint", "drive"]).ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "shares.json"), "utf8"))[0].visitors, { Maint: "drive" });
+  assert.notEqual(link(["share-allow", "Maint", "drive"], "s-other").ok, true, "only the session that shared it");
 });
