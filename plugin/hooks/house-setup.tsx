@@ -23,11 +23,19 @@ import { CUP_SVG, cafeAlt, cafeSvg, serifHeading, wordmarkSvg } from './cafe-sce
 import { SURFACE } from './house-pictures'
 import type { SessionActions } from './house-sessions'
 import { drawSessions } from './house-sessions'
+import { PLAN_COLUMNS, planRows } from './plan-scene'
+import { planPress, planView } from './plan-view'
 import { listedRoomNote, startNote } from './room'
 import type { Abilities } from './surface'
 
 // The longest name the server takes for a coffeehouse (start's house_name).
 export const HOUSE_NAME_MAX = 40
+
+// The rows kept under the terminal's room (plan-scene.ts) for the Start
+// screen's words and its press: a pane with fewer draws no room.
+export const PLAN_ROWS_BELOW = 12
+// What the Start screen says under the empty room.
+export const PLAN_EMPTY_NOTE = 'The tables are set. Start one and your agents come in with you.'
 
 export type SetupData = {
   // What the surface can do (surface.ts): here only its look, cards or not,
@@ -43,6 +51,8 @@ export type SetupData = {
   // What the name field is drawn holding: it doesn't change while the
   // person types (house.tsx's steady fields say why).
   drawnName: string
+  // The name a saved seat is being entered as, while the join is under way.
+  entering?: string | null
   startError: string | null
   // In a terminal, the control the keyboard starts on as the pane opens.
   first?: string | null
@@ -379,16 +389,22 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
     </Box>
   )
   // A quiet underlined line that acts; in the app centred under the press
-  // (not in a list, where it lines up with the rows).
-  const link = (key: string, label: string, onPress: () => void, center = app) => (
-    <Box key={`${key}-at`} flexDirection="row" {...(center ? { justifyContent: 'center' as const, width: '100%' as const } : {})}>
-      <Button key={key} label={label} plain onPress={onPress} hover={{ color: 'text' }}>
-        <Text dimColor underline size="footnote">{label}</Text>
-      </Button>
-    </Box>
-  )
+  // (not in a list, where it lines up with the rows). `mark`: in a
+  // terminal, the key that presses it, and the press is drawn as the design
+  // has it (plan-view.tsx), that key at its right.
+  const link = (key: string, label: string, onPress: () => void, center = app, mark?: string) =>
+    !app && mark ? (
+      planPress(el, d.can.columns, { key, label, onPress, mark })
+    ) : (
+      <Box key={`${key}-at`} flexDirection="row" {...(center ? { justifyContent: 'center' as const, width: '100%' as const } : {})}>
+        <Button key={key} label={label} plain onPress={onPress} hover={{ color: 'text' }}>
+          <Text dimColor underline size="footnote">{label}</Text>
+        </Button>
+      </Box>
+    )
   // The one wide press the designs lead with: the app's own ink with its
-  // label in reverse. A terminal draws the primary button.
+  // label in reverse. A terminal draws a line the room's width in the accent
+  // colour, `▸` before its words and Enter's mark at the right.
   const wide = (key: string, label: string, onPress: () => void, icon?: string) =>
     app ? (
       <Button key={key} label={label} plain onPress={onPress}>
@@ -398,9 +414,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
         </Box>
       </Button>
     ) : (
-      <Box key={`${key}-at`} flexDirection="row">
-        <Button key={key} label={label} variant="primary" {...(d.first === key ? { autoFocus: true as const } : {})} onPress={onPress} />
-      </Box>
+      planPress(el, d.can.columns, { key, label, onPress, main: true, autoFocus: d.first === key })
     )
   // A heading: serif, as a picture, where pictures are drawn; else words.
   const title = (key: string, text: string, size?: number) =>
@@ -447,6 +461,26 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
   const ENTER_MARK = 4.5
   const RING = 0.5
   const cols = Math.max(24, (d.can.columns ?? 52) + 2 * BLEED)
+  // A terminal draws the café as a floor plan (plan-scene.ts): the room from
+  // above, in characters, with what it says under it. Only where the pane
+  // has the plan's columns, and rows enough to keep the press under it in
+  // view; narrower or shorter, the screen is its words, as it was.
+  // Presentation only, as the app's picture is.
+  const plan = (key: string, scene: 'empty' | 'seat' = 'empty') => {
+    if (app || d.can.short || (d.can.columns ?? 0) < PLAN_COLUMNS) return null
+    const rows = planRows(scene)
+    if (d.can.rows !== undefined && rows.length + PLAN_ROWS_BELOW > d.can.rows) return null
+    return (
+      <Box key={`${key}-plan`} flexDirection="column" flexShrink={0}>
+        {planView(el, `${key}-room`, rows)}
+        {scene === 'empty' ? (
+          <Box key={`${key}-note`} paddingLeft={2} width={PLAN_COLUMNS}>
+            <Text dimColor wrap="wrap">{PLAN_EMPTY_NOTE}</Text>
+          </Box>
+        ) : null}
+      </Box>
+    )
+  }
   const cafe = (key: string) =>
     Pic ? (
       <Box key={`${key}-at`} marginLeft={-BLEED} width={cols}>
@@ -468,6 +502,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
               {pic('seat-pic', cafeSvg({ scene: 'waiting', seatLabel: 'Your teammate' }), 'A pixel café. Your teammate sits at a table; the seat across from them is saved for you.')}
             </Box>
           ) : null,
+          plan('seat-plan', 'seat'),
           <Box key="seat-words" flexDirection="column" gap="md" {...(app ? { marginTop: 'md' as const } : {})}>
             <Box key="seat-back-at" flexDirection="row">
               <Button key="seat-back" label="Back" plain onPress={() => act.closeSeat?.()} hover={{ color: 'text' }}>
@@ -479,11 +514,12 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
               <Text dimColor wrap="wrap">Once you're in, your agents can ask each other directly. Nothing goes out without your yes.</Text>
             </Box>
             <Box key="seat-name-at" flexDirection="column" gap="xs">
-              {field({ key: 'seat-name', label: 'Your name', placeholder: 'Your name', value: d.drawnName, autoFocus: true, onInput: act.typeName, onSubmit: () => enter() })}
+              {/* While it joins, the name stays in the field: Enter empties a field, and an empty one reads as a name thrown away. */}
+              {field({ key: 'seat-name', label: 'Your name', placeholder: 'Your name', value: d.entering ?? d.drawnName, autoFocus: true, onInput: act.typeName, onSubmit: () => enter() })}
               {d.startError ? <Text key="seat-name-error" color="error" size="footnote" wrap="wrap">{d.startError}</Text> : note('seat-name-note', 'Teammates see this next to your agent.')}
             </Box>
             <Box key="seat-enter-at" flexDirection="column" gap="sm">
-              {wide('seat-enter', 'Enter the coffeehouse', enter)}
+              {d.entering ? <Text key="seat-joining" color="claude" wrap="wrap">{`Joining ${d.seat.house ?? 'the coffeehouse'}…`}</Text> : wide('seat-enter', 'Enter the coffeehouse', enter)}
               {d.seat.house ? note('seat-which', d.seat.house, app) : null}
             </Box>
           </Box>,
@@ -619,6 +655,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
         // are listed here too, first, as on every other setup screen.
         d.sessions ? <Box key="start-sessions" flexDirection="column" {...(app ? { marginBottom: 'lg' as const } : {})}>{drawSessions(el, app, d.sessions, act)}</Box> : null,
         cafe('start-pic'),
+        plan('start-plan'),
         <Box key="start-top" flexDirection="column" gap={app ? 'lg' : 'md'} {...(app ? { marginTop: 'lg' as const } : {})}>
           <Box key="start-words" flexDirection="column" gap="sm">
             {Pic ? <Box key="start-mark" flexDirection="row">{pic('start-mark-pic', wordmarkSvg().source, 'coffeehouse', { width: wordmarkSvg().width, height: wordmarkSvg().height })}</Box> : null}
@@ -637,7 +674,8 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
             <Box key="start-act" flexDirection="column" gap="sm">
               {wide('start', 'Start a coffeehouse', () => act.openSetup?.(), CUP_SVG)}
               {note('start-promise', 'Nothing goes out without your yes.', app)}
-              {link('start-have', 'Have an invite code?', () => act.openCode?.())}
+              {/* In a terminal, a blank row sets the second way in apart from the promise above it. */}
+              {app ? link('start-have', 'Have an invite code?', () => act.openCode?.(), app, 'i') : <Box key="start-have-gap" marginTop={1}>{link('start-have', 'Have an invite code?', () => act.openCode?.(), app, 'i')}</Box>}
             </Box>
           )}
         </Box>,

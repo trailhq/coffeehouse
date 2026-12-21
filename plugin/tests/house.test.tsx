@@ -4,6 +4,7 @@ import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peo
 import type { Screen } from '../hooks/house-scene'
 import { arrivalOf, joinedOf } from '../hooks/house-model'
 import { cafeSeatsAlt, cafeSvg } from '../hooks/cafe-scene'
+import { PLAN_COLUMNS, planRows, planText } from '../hooks/plan-scene'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
 import type { Heard } from '../types'
@@ -214,7 +215,11 @@ type Call = { tool: string; args: Record<string, unknown> }
 // `opts.viaToolCall`: a Claude Code that refuses a plugin's own MCP calls
 // (before 2.1.335), so each press goes as a tool call, with its consent.
 // `opts.steps`: what check-inbox answers other steps (rooms, publish, unlist), when it should.
-type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined }
+// `opts.measure`: what the terminal's first drawing after the start says of
+// its window (the line above the prompt), which is when a terminal learns
+// whether a pane docks beside the chat. `opts.heldBack`: the engine places
+// no pane opened unasked (a terminal it finds too narrow for one).
+type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined; measure?: { columns: number; rows: number; isFullscreen: boolean }; heldBack?: boolean }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
@@ -297,6 +302,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     opened.push(id)
     opens.push(e as unknown as { id: string; focus?: true; rows?: number })
     if (!up.includes(id)) up.push(id)
+    if (opts.heldBack && !(e as unknown as { focus?: true }).focus) return { value: { isPlaced: false, reason: 'under 144 columns' } }
     return { value: { isPlaced: true } }
   })
   on('ui.close', (_, e) => {
@@ -335,6 +341,12 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   on('clock.sleep', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
+  if (opts.measure) {
+    const band = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { isShortcutsShown: false, hasSurvey: false, hasAsk: false, queueCount: 0, bodyColumns: opts.measure.columns }, viewport: opts.measure } as unknown as Parameters<typeof $.ui.mount>[0])
+    await band.unmount()
+    // What waited for the measure runs by itself: given a moment.
+    for (let i = 0; i < 20 && opened.length === 0; i++) await new Promise(r => setTimeout(r, 5))
+  }
   const auto = [...opened]
   const timersAtStart = timers.length
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
@@ -1512,6 +1524,155 @@ test('a terminal with a phone attached opens the pane only with /house', async (
   expect(phone.auto).toEqual([])
   expect(phone.opened).toEqual(['house-next'])
 })
+// A terminal's fullscreen layout docks a pane beside the chat from 110
+// columns: there the pane opens by itself as it does in an app, and never
+// takes the keyboard. Narrower, or off that layout, it would sit over the
+// chat, so only /house opens it.
+const WIDE = { columns: 160, rows: 50, isFullscreen: true }
+test('a wide terminal opens the pane by itself in a room, beside the chat, without the keyboard', async ($, on) => {
+  const wide = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { measure: WIDE })
+  expect(wide.auto).toEqual(['house-next'])
+  expect(wide.opens[0]?.focus).toBeUndefined()
+})
+for (const [why, measure] of [
+  ['narrow', { ...WIDE, columns: 100 }],
+  ['off the fullscreen layout', { ...WIDE, isFullscreen: false }],
+] as const) {
+  test(`a terminal where the pane would sit over the chat opens it only with /house (${why})`, async ($, on) => {
+    const term = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { measure })
+    expect(term.auto).toEqual([])
+    expect(term.opened).toEqual(['house-next'])
+  })
+}
+test('a pane the person closed stays shut at the next start in a wide terminal too', async ($, on) => {
+  const shut = await house($, on, 'terminal', true, STATUS, { roomClosed: true }, HISTORY, {}, { measure: WIDE })
+  expect(shut.auto).toEqual([])
+})
+test('a pane the engine holds back in a terminal is put away, and /house opens it', async ($, on) => {
+  const held = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { measure: WIDE, heldBack: true })
+  expect(held.auto).toEqual(['house-next'])
+  expect(held.closed).toEqual(['house-next'])
+  expect(held.up).toEqual(['house-next'])
+  expect(held.opens.at(-1)?.focus).toBe(true)
+})
+// Someone who has just installed Coffeehouse (no name kept, in no
+// coffeehouse) gets the Start screen without finding /house first, where
+// the pane sits beside the chat. Anyone else's folder with no coffeehouse
+// opens nothing, as before.
+const NOBODY = (argv: readonly string[]) => (argv.includes('rooms') ? { ...REPO(), name: null } : undefined)
+const SOMEBODY = (argv: readonly string[]) => (argv.includes('rooms') ? REPO() : undefined)
+test('someone new to Coffeehouse gets the Start screen by itself: the app', async ($, on) => {
+  const fresh = await house($, on, 'desktop', false, { inRoom: false } as unknown as Status, {}, [], {}, { steps: NOBODY })
+  expect(fresh.auto).toEqual(['house-next'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'start' })).toBeTruthy()
+  await ui.unmount()
+})
+test('someone new to Coffeehouse gets the Start screen by itself: a wide terminal', async ($, on) => {
+  const fresh = await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: NOBODY, measure: WIDE })
+  expect(fresh.auto).toEqual(['house-next'])
+  expect(fresh.opens[0]?.focus).toBeUndefined()
+})
+test('someone new in a narrow terminal, and anyone who has used Coffeehouse before, open it with /house', async ($, on) => {
+  const narrow = await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: NOBODY, measure: { ...WIDE, columns: 100 } })
+  expect(narrow.auto).toEqual([])
+})
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`a folder with no coffeehouse opens nothing by itself for someone who has a name here (${surface})`, async ($, on) => {
+    const known = await house($, on, surface, surface === 'terminal', { inRoom: false } as unknown as Status, {}, [], {}, { steps: SOMEBODY, ...(surface === 'terminal' ? { measure: WIDE } : {}) })
+    expect(known.auto).toEqual([])
+  })
+}
+test('someone new who closed the pane is not shown it again', async ($, on) => {
+  const shut = await house($, on, 'desktop', false, { inRoom: false } as unknown as Status, { roomClosed: true }, [], {}, { steps: NOBODY })
+  expect(shut.auto).toEqual([])
+})
+
+// The terminal's café is a floor plan in characters (plan-scene.ts). Its
+// rows must line up: a row a cell short or long breaks the walls.
+test('the floor plan lines up: every row inside the walls is the same width, and nothing is wider than the plan', () => {
+  const rows = planText('empty')
+  const walled = rows.filter(r => r.startsWith(' ▌'))
+  expect(walled.length).toBeGreaterThan(10)
+  for (const r of walled) expect([...r].length).toBe(PLAN_COLUMNS - 1)
+  for (const r of rows) expect([...r].length).toBeLessThanOrEqual(PLAN_COLUMNS - 1)
+  // The room says where it stands, top right and on its floor.
+  expect(rows[0]).toContain('empty · doors open')
+  expect(rows.join('\n')).toContain('nobody here yet')
+  // Everything on the floor carries the floor's colour, so the room is one block.
+  for (const r of planRows('empty').filter(r => r[1]?.text === '▌')) expect(r.slice(2, -1).every(x => x.backgroundColor !== undefined)).toBe(true)
+})
+test('a terminal wide enough draws the empty room on Start, over the same words and presses; a narrower one and the app draw no plan', async ($, on) => {
+  await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : undefined) })
+  const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'terminal' })
+  const said = await texts(wide)
+  expect(said.some(t => t.includes('nobody here yet'))).toBe(true)
+  expect(said).toContain('The tables are set. Start one and your agents come in with you.')
+  expect(said).toContain('Let your agents talk')
+  expect(await wide.find({ type: 'Button', key: 'start' })).toBeTruthy()
+  await wide.unmount()
+  const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await texts(narrow)).some(t => t.includes('nobody here yet'))).toBe(false)
+  expect(await narrow.find({ type: 'Button', key: 'start' })).toBeTruthy()
+  await narrow.unmount()
+  const app = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'desktop' })
+  expect((await texts(app)).some(t => t.includes('nobody here yet'))).toBe(false)
+  await app.unmount()
+})
+
+test('a terminal wide enough draws you in the room once your coffeehouse is open, with the same presses; a narrower one and the app draw no plan', async ($, on) => {
+  await house($, on, 'terminal', true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+  const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'terminal' })
+  const said = await texts(wide)
+  // You, by the first table, and what the room says of itself.
+  expect(said.some(t => t.includes('• •'))).toBe(true)
+  expect(said).toContain('you')
+  expect(said).toContain('1 person')
+  expect(said.some(t => t.includes('table 2 is free'))).toBe(true)
+  expect(said.some(t => t.includes('opened the coffeehouse'))).toBe(true)
+  // The invite's code is still there to read, and Copy invite to press.
+  expect(said.join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
+  expect(String((await wide.find({ type: 'Button', key: 'alone-copy' }))?.props.label)).toBe('Copy invite')
+  expect(said).toContain('▸'.padStart(2).padEnd(3))
+  await wide.unmount()
+  const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await texts(narrow)).some(t => t.includes('table 2 is free'))).toBe(false)
+  expect(await narrow.find({ type: 'Button', key: 'alone-copy' })).toBeTruthy()
+  await narrow.unmount()
+  const app = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'desktop' })
+  expect((await texts(app)).some(t => t.includes('table 2 is free'))).toBe(false)
+  await app.unmount()
+})
+test('a terminal wide enough draws the teammate who sat down in the room beside you, over the same presses', async ($, on) => {
+  await house($, on, 'terminal', true, ARRIVED, {}, [])
+  const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'terminal' })
+  const said = await texts(wide)
+  expect(said).toContain('2 people')
+  expect(said).toContain('you')
+  expect(said).toContain('Priya')
+  expect(said.some(t => t.includes('Priya just came in'))).toBe(true)
+  expect(await wide.find({ type: 'Button', key: 'arrival-try-0' })).toBeTruthy()
+  await wide.unmount()
+  const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await texts(narrow)).some(t => t.includes('just came in'))).toBe(false)
+  expect(await narrow.find({ type: 'Button', key: 'arrival-try-0' })).toBeTruthy()
+  await narrow.unmount()
+})
+test('every room scene lines up, a long name is cut, and a saved seat is marked', () => {
+  const scenes = [planText('seat'), planText('two', { mate: 'Priya', floor: 'Priya just came in' }), planText('two', { mate: 'A very long name indeed', floor: 'you just came in' })]
+  for (const rows of scenes) {
+    for (const r of rows.filter(r => r.startsWith(' ▌'))) expect([...r].length).toBe(PLAN_COLUMNS - 1)
+    expect(rows).toHaveLength(planText('empty').length)
+  }
+  expect(scenes[0]!.join('\n')).toContain('your seat')
+  expect(scenes[2]!.join('\n')).toContain('A very long…')
+})
+test('the room with you in it lines up as the empty one does', () => {
+  const rows = planText('alone')
+  for (const r of rows.filter(r => r.startsWith(' ▌'))) expect([...r].length).toBe(PLAN_COLUMNS - 1)
+  expect(rows).toHaveLength(planText('empty').length)
+})
+
 test('VS Code opens the pane by itself in a room', async ($, on) => {
   const code = await house($, on, 'desktop', false, STATUS, {}, HISTORY, {}, { surfaces: ['vscode'] })
   expect(code.auto).toEqual(['house-next'])

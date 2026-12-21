@@ -36,7 +36,44 @@ export function paneRows(rows: number | null = windowRows): number {
   return Math.max(FEWEST, Math.min(PANE_ROWS, Math.floor(rows / 2) - AROUND))
 }
 
+// Whether a terminal seats the pane beside the chat, so one opened unasked
+// is a sidebar and not a box over the conversation: its fullscreen layout,
+// at the width that layout docks a pane from (110 columns, as the engine
+// says). The engine holds an unasked pane back on its own below 144 columns
+// (110 once the person has opened it), so this is only the first gate. Null
+// until a drawing has measured the terminal.
+export const DOCK_COLUMNS = 110
+let windowColumns: number | null = null
+let fullscreen: boolean | null = null
+let waiting: (() => void)[] = []
+
+export function terminalDocks(): boolean | null {
+  if (fullscreen === null || windowColumns === null) return null
+  return fullscreen && windowColumns >= DOCK_COLUMNS
+}
+
+// What a terminal's drawing measured of the window: its height, as
+// noteWindow takes it, and its width and layout. The first measure runs
+// what waited for one (a session's start comes before any drawing).
+export function noteViewport(v: { rows?: number; columns?: number; isFullscreen?: boolean } | undefined): void {
+  noteWindow(v?.rows)
+  if (typeof v?.columns === 'number' && Number.isFinite(v.columns) && v.columns > 0) windowColumns = Math.floor(v.columns)
+  if (typeof v?.isFullscreen === 'boolean') fullscreen = v.isFullscreen
+  if (terminalDocks() === null || waiting.length === 0) return
+  const run = waiting
+  waiting = []
+  for (const go of run) go()
+}
+
+// Runs once the terminal is measured; only the latest asker waits.
+export function whenMeasured(go: () => void): void {
+  waiting = [go]
+}
+
 // Forgotten as the hooks register: a reload measures again.
 export function forgetWindow(): void {
   windowRows = null
+  windowColumns = null
+  fullscreen = null
+  waiting = []
 }

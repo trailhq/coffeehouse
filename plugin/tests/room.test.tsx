@@ -818,23 +818,34 @@ test('with no coffeehouse, Start a coffeehouse opens Set up, and Open coffeehous
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
-  expect(await texts()).toEqual([
+  // A terminal draws its presses as lines: `▸` and Enter's mark around the
+  // main one, and the key that presses the second at its right. `said`
+  // reads the words, without the blank cells that line the marks up.
+  const said = async () => (await texts()).map(t => t.trim()).filter(Boolean)
+  expect(await said()).toEqual([
     'Let your agents talk',
     'So nobody waits on you, and you only make the calls.',
+    '▸',
+    'Start a coffeehouse',
+    '⏎',
     'Nothing goes out without your yes.',
     'Have an invite code?',
+    'i',
     'Keyboard: ctrl+x tab, twice from the prompt',
   ])
   // Start a coffeehouse starts nothing: it opens Set up.
   await ui.press({ key: 'start' })
   expect(calls).toHaveLength(0)
-  expect(await texts()).toEqual([
+  expect(await said()).toEqual([
     '‹ Back',
     'Set up your coffeehouse',
     'Your name',
     'Teammates see this next to your agent.',
     // No line under it: this name is the folder's, not a GitHub repo's.
     'Coffeehouse name',
+    '▸',
+    'Open coffeehouse',
+    '⏎',
     'Private, so only people you invite can join.',
     // Said before it starts: it is listed for the repo, with this person as
     // whom to ask (#226).
