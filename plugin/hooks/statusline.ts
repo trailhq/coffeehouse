@@ -49,12 +49,17 @@ type Waiting = { who: string[]; quote: string; seen: boolean }
 // needsYou: what still needs the person there; absent from an older script.
 // forYou: how many items the pane's For you lists from there, the count the
 // line gives the room; absent from a script before it, when needsYou stands in.
-type Elsewhere = { name: string; unread: number; forMe: number; needsYou?: number; forYou?: number; ask?: AskThere | null }
+// newest / newestForMe: the numbers of the newest message there and of the
+// newest unread one for me (0: none); absent from an older script.
+type Elsewhere = { name: string; unread: number; forMe: number; newest?: number; newestForMe?: number; needsYou?: number; forYou?: number; ask?: AskThere | null }
 type AskThere = { from: string; quote: string }
 // Another coffeehouse of mine on this computer with something for me: how
 // much, and the oldest open question put to me there (in which room).
 // Nothing there wakes this session: a toast and the line say it.
-type OtherHouse = { house: string; forMe: number; ask?: (AskThere & { room?: string }) | null }
+// key: the coffeehouse whatever it is called now; fresh: how many are unread;
+// newestAt: when the newest unread one was sent (0: none). All three absent
+// from an older script.
+type OtherHouse = { house: string; key?: string; forMe: number; fresh?: number; newestAt?: number; ask?: (AskThere & { room?: string }) | null }
 
 type Status = {
   inRoom: boolean
@@ -283,6 +288,8 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 
 // `lastJoinAt`: when the newest join already toasted happened.
 // `elsewhere`: per other room, how many messages for me were last counted.
+// `elsewhereSeq` / `otherHousesAt`: per other room, the newest message seen
+// there; per other coffeehouse, by key, when the newest one toasted was sent.
 // `toastSeq` / `wakeSeq`: per room, the newest message toasted and woken for.
 // Each room inside a coffeehouse numbers its messages from 1, so one number
 // for the session would let main's count hide every message in a quieter
@@ -290,7 +297,7 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 // `otherHouses`: the same, per other coffeehouse of mine.
 // `archived` / `handedOverAt`: the archived room and the hand-over already
 // said this session, so a mark that fails to save doesn't say it every poll.
-export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number; links: Set<string> }
+export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; elsewhereSeq?: Record<string, number>; otherHousesAt?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number; links: Set<string> }
 
 export function freshSeen(): Seen {
   return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true, links: new Set() }
@@ -833,14 +840,22 @@ export function toastFor(s: Status, seen: Seen, folder?: string): string | undef
 
 // A toast for something new meant for me in another room this folder
 // follows: nothing there wakes the session, so the toast and the count on
-// the line are how the person hears of it. The first poll sets the baseline.
+// the line are how the person hears of it. The first poll sets the baseline,
+// and so does the first look at a room (one just joined, or the one this
+// session just left). It is for a message newer than any seen there, not for
+// the count: that also rises when the others go offline and what they wrote
+// to the room becomes a pair's.
 export function elsewhereToasts(s: Status, seen: Seen, folder?: string): string[] {
   const before = seen.elsewhere ?? {}
   const now: Record<string, number> = {}
   const toasts: string[] = []
   for (const e of s.elsewhere ?? []) {
     now[e.name] = e.forMe
-    if (seen.isFirstPoll || e.forMe <= (before[e.name] ?? 0)) continue
+    if (e.newest !== undefined) {
+      const at = (seen.elsewhereSeq ??= {})[e.name]
+      seen.elsewhereSeq[e.name] = Math.max(at ?? 0, e.newest, e.newestForMe ?? 0)
+      if (seen.isFirstPoll || at === undefined || (e.newestForMe ?? 0) <= at) continue
+    } else if (seen.isFirstPoll || e.forMe <= (before[e.name] ?? 0)) continue
     const what = e.ask ? `${e.ask.from} asked you in ${e.name}${e.ask.quote ? `: "${shorter(e.ask.quote, TOAST_QUOTE)}"` : ''}` : `${e.forMe} new for you in ${e.name}`
     toasts.push(`${what}${folder ? ` · ${folder}` : ''}`)
   }
@@ -852,16 +867,22 @@ export function elsewhereToasts(s: Status, seen: Seen, folder?: string): string[
 // this computer: nothing there wakes this session, so the toast and the line
 // are how the person hears of it. The first poll sets the baseline, as for
 // the other rooms; a coffeehouse first seen later starts from nothing, so
-// what is already waiting there is said once.
+// what is already waiting there is said once. Once a message, kept by the
+// coffeehouse's key: its name can change, and its count can fall and rise
+// again, with nothing new there.
 export function otherHouseToasts(s: Status, seen: Seen): string[] {
   const before = seen.otherHouses ?? {}
   const now: Record<string, number> = {}
   const toasts: string[] = []
   for (const h of s.otherHouses ?? []) {
     now[h.house] = h.forMe
-    if (seen.isFirstPoll || h.forMe <= (before[h.house] ?? 0)) continue
+    if (h.key !== undefined && h.newestAt !== undefined) {
+      const at = (seen.otherHousesAt ??= {})[h.key] ?? 0
+      seen.otherHousesAt[h.key] = Math.max(at, h.newestAt)
+      if (seen.isFirstPoll || h.newestAt <= at) continue
+    } else if (seen.isFirstPoll || h.forMe <= (before[h.house] ?? 0)) continue
     const where = h.ask?.room && h.ask.room !== 'main' ? `${h.house} #${h.ask.room}` : h.house
-    toasts.push(h.ask ? `${h.ask.from} asked you in ${where}${h.ask.quote ? `: "${shorter(h.ask.quote, TOAST_QUOTE)}"` : ''}` : `${h.forMe} new for you in ${h.house}`)
+    toasts.push(h.ask ? `${h.ask.from} asked you in ${where}${h.ask.quote ? `: "${shorter(h.ask.quote, TOAST_QUOTE)}"` : ''}` : `${h.fresh ?? h.forMe} new for you in ${h.house}`)
   }
   seen.otherHouses = now
   return toasts
