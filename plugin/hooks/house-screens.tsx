@@ -49,7 +49,7 @@ import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow
 import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
 import { drawSessions, drawVisit, leaveSession, sessionsLine, visitModel } from './house-sessions'
-import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, SURFACE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
+import { CARD, CHIP, CLEAR, SVG_NS, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, SURFACE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
 
 // The open screen's café reaches this many cells past the pane's margin at
 // each side (as the start screen's does); a wide press's padding above and
@@ -726,7 +726,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // top on two legs, and a cup that steams while they're active.
   const tableW = (agents: number) => 32 + Math.min(2, agents) * 20 + 12
   const tableSvg = (w: number, active: boolean) =>
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="14" viewBox="0 0 ${w} 14" shape-rendering="crispEdges">` +
+    `<svg xmlns="${SVG_NS}" width="${w}" height="14" viewBox="0 0 ${w} 14" shape-rendering="crispEdges">` +
     (active ? `<style>.s{animation:s 1.6s steps(2) infinite}@keyframes s{50%{opacity:.25}}@media (prefers-reduced-motion:reduce){.s{animation:none}}</style>` : '') +
     `<rect x="0" y="4" width="${w}" height="4" rx="1" fill="#7a5638"/><rect x="0" y="7" width="${w}" height="1" fill="#5e412a"/>` +
     `<rect x="3" y="8" width="3" height="6" fill="#5e412a"/><rect x="${w - 6}" y="8" width="3" height="6" fill="#5e412a"/>` +
@@ -817,7 +817,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const here = people.others.filter(s => !s.ghost && s.state !== 'offline')
     const open = new Set([...(moves?.yours ?? []), ...(moves?.waiting ?? [])].map(x => x.who))
     const heardAt = new Map<string, number>()
-    heard.forEach((h, i) => { if (!heardAt.has(h.from)) heardAt.set(h.from, i) })
+    heard.forEach((said, i) => { if (!heardAt.has(said.from)) heardAt.set(said.from, i) })
     const score = (s: Seat) => (open.has(s.name) ? 0 : heardAt.has(s.name) ? 1 : s.state === 'idle' ? 3 : 2)
     const rest = [...here].sort((x, y) => score(x) - score(y) || (heardAt.get(x.name) ?? 1e9) - (heardAt.get(y.name) ?? 1e9) || x.name.localeCompare(y.name))
     return [...(people.me ? [people.me] : []), ...rest]
@@ -1087,7 +1087,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     if (!s) return <Box key="person" flexDirection="column" gap="sm" {...edge}>{[backRow(), small('left', `${name} isn't in this room now.`)]}</Box>
     const owner = s.isAgent && s.owner ? seatOf(people, s.owner) : null
     const mineAgent = Boolean(s.isAgent && owner?.me)
-    const theirs = heard.filter(h => h.from === s.name).slice(0, 5)
+    const theirs = heard.filter(said => said.from === s.name).slice(0, 5)
     const state = s.state === 'offline' ? 'Offline' : s.state === 'idle' ? 'Idle' : 'Here now'
     return (
       <Box key="person" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
@@ -1552,7 +1552,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // When the history kept here starts after that message, the For you item
   // that opened it says which it is.
   const opened = fs.kind === 'message' ? find(rootOf(fs.seq, heard)) : null
-  const first = fs.kind === 'message' && opened && !heard.some(h => h.seq === rootOf(fs.seq, heard) && h.replyTo === undefined)
+  const first = fs.kind === 'message' && opened && !heard.some(said => said.seq === rootOf(fs.seq, heard) && said.replyTo === undefined)
     ? (moves ? [...moves.yours, ...moves.waiting].find(x => x.seq === fs.seq && (!x.room || x.room === room))?.thread : undefined)
     : undefined
   const target: Target = first

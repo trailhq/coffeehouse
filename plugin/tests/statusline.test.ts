@@ -10,8 +10,8 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `skill`: what check-inbox says of a skill such a turn wants to load.
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts (true: /house's, or the id of the pane shown).
-// `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean | string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; pid?: string }
+// `noNode`: there is no `node` to run, or `oldNode` is the version `node --version` prints.
+type Options = { noNode?: boolean; oldNode?: string; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean | string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; pid?: string }
 const OKAY = { to: ['Anay'], about: 'PR 193', at: 1234 }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
@@ -102,9 +102,13 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   on('process.run', (_: unknown, e: { argv: readonly string[]; init?: { env?: unknown } }) => {
     // The room pane's own reads: outside a room for these tests, and not
     // counted among the headline's.
+    // After a failed run the module asks `node --version`, to tell a Node
+    // too old from a script that failed: one new enough, unless the test says.
+    if (e.argv[1] === '--version' && !opts.oldNode) return { value: { exitCode: 0, stdout: 'v22.11.0\n', stderr: '' } }
     shown.ran.push([...e.argv])
-    if (opts.noSh && e.argv[0] === 'sh') return { deny: 'sh failed to start: ENOENT: Executable not found in $PATH: "sh"' }
-    if (opts.noNode) return { value: { exitCode: 127, stdout: '', stderr: `${opts.noNode}\n` } }
+    if (opts.noNode && e.argv[0] === 'node') return { deny: 'node failed to start: ENOENT: Executable not found in $PATH: "node"' }
+    if (opts.oldNode && e.argv[1] === '--version') return { value: { exitCode: 0, stdout: `v${opts.oldNode}\n`, stderr: '' } }
+    if (opts.oldNode) return { value: { exitCode: 1, stdout: '', stderr: 'SyntaxError: Unexpected token\n' } }
     if (e.argv.at(-1) === '--pane') return { value: { exitCode: 0, stdout: JSON.stringify({ inRoom: false }), stderr: '' } }
     shown.envs.push(e.init?.env)
     if (opts.denyRun) return { deny: opts.denyRun }
@@ -614,25 +618,35 @@ test('wakes for a message once the running turn ends', async ($, on) => {
   expect(shown.prompts.length).toBe(1)
 })
 
-// scripts/node.sh found no Node: the headline is what went wrong, whole, and
-// where the steps are, not "can't read the room" cut short.
+// No `node` to run: the headline is what went wrong, whole, and where the
+// steps are, not "can't read the room" cut short.
 test('says Coffeehouse needs Node, and where the steps to fix it are, when there is none to run with', async ($, on) => {
   const wrong = "Coffeehouse couldn't start: it needs Node 18 or later and couldn't find it."
-  const { ran } = engine(on, [{}], 0, { noNode: `${wrong}\nTo fix it:\n1. In a terminal, run \`node --version\`.` })
+  const { ran } = engine(on, [{}], 0, { noNode: true })
   await start($)
 
   expect(await band($)).toBe(`☕️ ○ ${wrong} Run /coffeehouse:start for the steps to fix it.`)
-  expect(ran[0]!.slice(0, 2).join(' ')).toMatch(/^sh .*\/scripts\/node\.sh$/)
-  expect(ran[0]![2]).toMatch(/\/hooks\/check-inbox\.mjs$/)
+  expect(ran[0]![0]).toBe('node')
+  expect(ran[0]![1]).toMatch(/\/hooks\/check-inbox\.mjs$/)
 })
 
-// Windows outside Git Bash has no sh: node runs as it always did.
-test('runs node itself where there is no sh to run the launcher', async ($, on) => {
-  const { ran } = engine(on, [{ ...ME, connected: false, others: [], unread: 0, latest: null }], 0, { noSh: true })
+// A Node older than the plugin needs: the headline names the version found.
+test('says which Node it found when that Node is too old', async ($, on) => {
+  engine(on, [{}], 0, { oldNode: '16.20.2' })
+  await start($)
+
+  expect(await band($)).toBe("☕️ ○ Coffeehouse couldn't start: it needs Node 18 or later, and Claude Code found Node 16.20.2. Run /coffeehouse:start for the steps to fix it.")
+})
+
+// The scripts run with `node` by name, never through a shell: the plugin
+// directory refuses a mod that starts one.
+test('runs node itself, not a shell', async ($, on) => {
+  const { ran } = engine(on, [{ ...ME, connected: false, others: [], unread: 0, latest: null }], 0)
   await start($)
 
   expect(await band($)).toBe('☕️ ○ Coffeehouse offline · reconnecting')
-  expect(ran.slice(0, 2).map(argv => argv[0])).toEqual(['sh', 'node'])
+  expect(ran.every(argv => argv[0] !== 'sh')).toBe(true)
+  expect(ran[0]![0]).toBe('node')
 })
 
 test("says why when the engine can't run the status script", async ($, on) => {

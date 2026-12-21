@@ -22,12 +22,12 @@ test("the copy is a subset of the plugin, file for file", () => {
   for (const file of files) {
     assert.ok(fs.readFileSync(path.join(copy, file)).equals(fs.readFileSync(path.join(pluginRoot, file))), file);
   }
-  // node.sh is run with sh, but keeps the mode it has in the repository.
-  assert.equal(fs.statSync(path.join(copy, "scripts/node.sh")).mode, fs.statSync(path.join(pluginRoot, "scripts/node.sh")).mode);
+  // Each file keeps the mode it has in the repository.
+  for (const file of files) assert.equal(fs.statSync(path.join(copy, file)).mode, fs.statSync(path.join(pluginRoot, file)).mode, file);
 });
 
 test("the copy leaves out the tests, the other agents' files and the server's build files", () => {
-  for (const gone of ["tests", "server/test", "server/scripts", "server/package.json", "server/package-lock.json", "adapters/codex", "adapters/grok", ".codex-plugin", ".grok-plugin"]) {
+  for (const gone of ["tests", "scripts", "server/test", "server/scripts", "server/package.json", "server/package-lock.json", "adapters/codex", "adapters/grok", ".codex-plugin", ".grok-plugin"]) {
     assert.equal(inCopy(gone), false, gone);
   }
   assert.deepEqual(files.filter((f) => /(^|\/)tests?\/|\.test\./.test(f)), []);

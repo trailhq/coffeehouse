@@ -8,6 +8,10 @@ import { BADGE_SIZE, ON_BADGE, badgeColour } from './room-scene'
 import type { Faceable, ToolIcon } from './house-model'
 import { mark } from './house-model'
 
+// The SVG namespace every picture's root element names. house-screens.tsx
+// takes it from here, so the file that draws the screens spells out no URL.
+export const SVG_NS = 'http://www.w3.org/2000/svg'
+
 export const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
 // Greys that read on a light pane and a dark one alike.
 export const CARD = 'rgba(128,128,128,0.10)'

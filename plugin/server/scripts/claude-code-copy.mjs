@@ -19,11 +19,10 @@ import { fileURLToPath } from "node:url";
 // git tracks under it.
 //   server/src  check-inbox.mjs, the hooks' script, imports it; it is also
 //               the readable source of the bundle in server/dist.
-//   scripts     node.sh, which the hooks module runs to say when there is no
-//               Node.
 //   cafe        the café page and the server that serves it, which the room
 //               pane's Café button starts.
-// Left out: tests/ and server/test, the Codex and Grok adapters and
+// Left out: tests/ and server/test, scripts/ (node.sh is for Codex and
+// Grok, and the rest are CI's checks), the Codex and Grok adapters and
 // manifests, and the server's package files and build scripts (the server
 // reads its version from plugin.json when it has no package.json).
 export const SHIPPED = [
@@ -31,7 +30,6 @@ export const SHIPPED = [
   "adapters/claude-code",
   "cafe",
   "hooks",
-  "scripts",
   "server/dist",
   "server/src",
   "skills",
