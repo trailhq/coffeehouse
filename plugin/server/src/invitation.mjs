@@ -2,14 +2,14 @@
 // room's one-time code, or the full invite.
 
 import { createHash, randomBytes } from "node:crypto";
-import { installText, inviteReply, inviteText, PLACEHOLDER_NAME, startedReply } from "./agent.mjs";
+import { agentName, installText, inviteReply, inviteText, plainClient, PLACEHOLDER_NAME, startedReply } from "./agent.mjs";
 import { BUILT_IN_RELAY } from "./relays.mjs";
 import { cleanLabel, encodeInvite, githubRemoteRepo, relayPrefix } from "./invite.mjs";
 import { uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken } from "./rooms.mjs";
 import { originUrl } from "./repo.mjs";
-import { repository, store, resolvePublished, standingCodeRun, setStandingCodeRun } from "./context.mjs";
+import { repository, server, store, resolvePublished, standingCodeRun, setStandingCodeRun } from "./context.mjs";
 import { connect, connected, roomVisibility } from "./connection.mjs";
 
 // Where the seat is, sealed into each code for the site's /join page: the
@@ -111,7 +111,9 @@ export async function invitation({ youreIn } = {}) {
   if (got.code) {
     // The npx join; on a relay of the team's own, the code names that relay.
     const code = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
-    const message = inviteText(null, { code, house: cleanLabel(room.label ?? "") });
+    // It says whose sessions will talk: the agent it is sent from.
+    const agent = agentName(plainClient(server.server.getClientVersion()));
+    const message = inviteText(null, { code, house: cleanLabel(room.label ?? ""), agent });
     // The npx join installs Coffeehouse itself, so no install command goes with it.
     if (youreIn) return startedReply(youreIn, message, { isPrivate });
     return inviteReply("Here is the invite for a teammate.", installText(repository()), message, caveat);

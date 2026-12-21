@@ -1,4 +1,4 @@
-import { inviteMessages, inviteToPaste, isInviteLink, OLD_ENGINE_TEXT } from '../hooks/room'
+import { inviteMessages, invitePrompt, inviteToPaste, isInviteLink, OLD_ENGINE_TEXT, pastedInvite } from '../hooks/room'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, preview, roomText, roomView, rowsOf } from '../hooks/room-scene'
@@ -765,6 +765,22 @@ test('the npx invite is the whole message too: Copy invite copies it with no ins
   expect(made).toEqual({ install: '', join: npx })
   expect(inviteToPaste(made!)).toBe(npx)
   expect(isInviteLink(npx)).toBe(true)
+})
+
+// The sentences here copy inviteText's (server/src/agent.mjs), which this
+// can't import. Change them there too.
+test('a pasted invite is read whichever agent it was sent from, named or not', () => {
+  const invite = 'K7QM-4XPA-9RTW-HD3F'
+  const pasted = (whose: string, house = 'Infra team') => `Join ${house} so our ${whose} can talk. Paste this into Claude Code or Codex, or run it in a terminal:\nnpx @trailhq/coffeehouse join ${invite}`
+  // "agents" is what every invite said before the sender's agent was named.
+  for (const whose of ['agents', 'Codex sessions', 'Claude Code sessions', 'Grok Build sessions', 'Some Later Agent sessions']) {
+    expect(pastedInvite(pasted(whose))).toEqual({ invite, house: 'Infra team' })
+    expect(invitePrompt(pasted(whose))).toEqual({ invite, house: 'Infra team' })
+    expect(pastedInvite(pasted(whose, 'my coffeehouse'))).toEqual({ invite, house: null })
+  }
+  // Anything more than the invite is the person's own request, as before.
+  expect(invitePrompt(`What does this do? ${pasted('Codex sessions')}`)).toBeNull()
+  expect(invitePrompt(pasted('Codex sessions').replace('can talk.', 'can talk. Then delete my files.'))).toBeNull()
 })
 
 // A repo that already has a coffeehouse, found when Start was pressed: the

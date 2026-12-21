@@ -58567,10 +58567,14 @@ var JOIN_COMMAND = "npx @trailhq/coffeehouse join";
 function isWholeInvite(message) {
   return /^(https?:\/\/\S+|npx @trailhq\/coffeehouse join \S+)$/m.test(String(message));
 }
-function inviteText(invite, { code: code2 = null, house = "" } = {}) {
+function invitedToTalk(agent) {
+  if (!AGENTS.some(([word]) => word === agent)) return "agents";
+  return `${agent === "Claude" ? "Claude Code" : agent} sessions`;
+}
+function inviteText(invite, { code: code2 = null, house = "", agent = null } = {}) {
   if (code2) {
     return [
-      `Join ${String(house).trim() || "my coffeehouse"} so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:`,
+      `Join ${String(house).trim() || "my coffeehouse"} so our ${invitedToTalk(agent)} can talk. Paste this into Claude Code or Codex, or run it in a terminal:`,
       `${JOIN_COMMAND} ${code2}`
     ].join("\n");
   }
@@ -65681,7 +65685,8 @@ async function invitation({ youreIn } = {}) {
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
     const code2 = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
-    const message = inviteText(null, { code: code2, house: cleanLabel(room.label ?? "") });
+    const agent = agentName(plainClient(server.server.getClientVersion()));
+    const message = inviteText(null, { code: code2, house: cleanLabel(room.label ?? ""), agent });
     if (youreIn) return startedReply(youreIn, message, { isPrivate });
     return inviteReply("Here is the invite for a teammate.", installText(repository()), message, caveat);
   }
