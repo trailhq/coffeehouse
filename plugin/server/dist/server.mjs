@@ -65220,8 +65220,8 @@ function dropVisit(home2, room) {
 
 // src/live-share.mjs
 var HOUR_MS = 60 * 6e4;
-var DEFAULT_HOURS = 24;
-var MAX_HOURS = 168;
+var DEFAULT_HOURS = 3;
+var MAX_HOURS = 24;
 var ANSWERS_AN_HOUR = 30;
 var PAGE_FILE = "page.json";
 var ENDED = { "this shared session expired": "expired", "this coffeehouse was closed": "closed" };

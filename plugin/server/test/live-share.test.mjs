@@ -150,7 +150,7 @@ test("a share needs the yes to the hours its preview showed, and says what the r
   const transcript = path.join(config, "projects", "-w", "s.jsonl");
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
   fs.copyFileSync(path.join(here, "fixtures", "transcript.jsonl"), transcript);
-  const rooms = { visibilities: ["public", "private"], shareHours: 168 };
+  const rooms = { visibilities: ["public", "private"], shareHours: 24 };
   const relay = http.createServer((req, res) => {
     if (req.url === "/config") return res.end(JSON.stringify({ rooms }));
     res.writeHead(404).end("no");
@@ -173,11 +173,13 @@ test("a share needs the yes to the hours its preview showed, and says what the r
     return { text: res.content[0].text, isError: res.isError === true };
   };
   try {
-    assert.match((await call({})).text, /24 hours/, "a day, unless they choose");
-    const other = await call({ hours: 48, confirm: true });
+    assert.match((await call({})).text, /\b3 hours/, "3 hours, unless they choose");
+    const other = await call({ hours: 24, confirm: true });
     assert.equal(other.isError, true);
-    assert.match(other.text, /24 hours.*[Pp]review again/s);
-    assert.equal((await call({ hours: 169 })).isError, true);
+    assert.match(other.text, /\b3 hours.*[Pp]review again/s);
+    assert.equal((await call({ hours: 25 })).isError, true);
+    assert.match((await call({ hours: 24 })).text, /24 hours/, "the longest");
+    await call({});
     delete rooms.shareHours;
     const changed = await call({ confirm: true });
     assert.equal(changed.isError, true, "the preview promised an end this relay no longer keeps");

@@ -7,7 +7,7 @@
 
 export const MAX_TTL_HOURS = 12;
 // The longest a shared session may stay open before it ends by itself.
-export const MAX_SHARE_HOURS = 168;
+export const MAX_SHARE_HOURS = 24;
 
 export function policyOf(env = {}) {
   const hours = Number.parseInt(env.INVITE_TTL_HOURS ?? "", 10);
