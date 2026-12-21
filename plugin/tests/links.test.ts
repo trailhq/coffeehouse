@@ -382,3 +382,9 @@ test("the host typing during a visitor's turn takes it over, with every tool", a
   expect(r.deny).toBe(undefined)
   expect(shown.ran.map((x: any) => x.tool)).toEqual(['Bash'])
 })
+
+test('a visitor who wants to use the session is said once, with where to choose', async ($, on) => {
+  const shown = engine(on, { link: { ...HOST, asking: ['Maint'] }, asks: [], ticks: 2 })
+  await start($)
+  expect(shown.toasts.filter(t => t.includes('wants to use'))).toEqual(['Maint wants to use your shared session "the crash". Open /house to let them, or keep them to questions.'])
+})

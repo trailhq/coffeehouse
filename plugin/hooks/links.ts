@@ -6,7 +6,7 @@ import { coffeehouseTool } from './tool-names'
 // starts the turn and holds it to what is decided here. Nothing in this file
 // touches the engine.
 
-export type Link = { room: string; house: string; role: 'host' | 'visitor'; host: string; topic: string; expiresAt: number | null; isNew?: boolean; wake: number; from?: string; drive?: boolean; driveMode?: string; stuck?: { seq: number; from: string }; wakeRulesAt: number }
+export type Link = { room: string; house: string; role: 'host' | 'visitor'; host: string; topic: string; expiresAt: number | null; isNew?: boolean; wake: number; from?: string; drive?: boolean; driveMode?: string; asking?: string[]; stuck?: { seq: number; from: string }; wakeRulesAt: number }
 type Ended = { role: 'host' | 'visitor'; host: string; topic: string; why: 'expired' | 'closed' }
 export type Links = { links: Link[]; replaced: { room: string; topic: string }[]; ended: Ended[] }
 
@@ -51,6 +51,7 @@ export function linkToasts(now: Links, said: Set<string>): string[] {
     out.push(text)
   }
   for (const l of now.links) if (l.role === 'host' && l.wake) once(`ask ${l.room} ${l.wake}`, `Someone asked your shared session "${l.topic}"`)
+  for (const l of now.links) for (const name of l.asking ?? []) once(`asking ${l.room} ${name}`, `${name} wants to use your shared session "${l.topic}". Open /house to let them, or keep them to questions.`)
   for (const l of now.links) if (l.stuck) once(`stuck ${l.room} ${l.stuck.seq}`, `${l.stuck.from}'s question in your shared session "${l.topic}" has no answer yet. Open it with /house to answer it yourself.`)
   for (const r of now.replaced) once(`replaced ${r.room}`, `This session replaced the one you shared ("${r.topic}"). Resume that one to keep answering.`)
   // The hook script tells each end once itself.

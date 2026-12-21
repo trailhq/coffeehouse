@@ -140,7 +140,7 @@ function lookAt(named, roomNamed) {
 // The shared session a step names, only for a session linked to it and a step
 // that has one; anything else stops here with nothing done.
 async function linkTo(named) {
-  const STEPS = ["wake", "answerable", "sendcheck", "sent", "answered", "suggest", "share-allow", "share-wait"];
+  const STEPS = ["wake", "answerable", "sendcheck", "sent", "answered", "suggest", "share-wait"];
   const [sid, id] = named.split("/");
   const { linksFor } = await import("../../server/src/session-links.mjs");
   const { linked } = await import("./links.mjs");

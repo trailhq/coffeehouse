@@ -3,6 +3,7 @@
 // it shows. Unlike a folder's coffeehouse, these belong to the session, in
 // whatever folder it is.
 
+import path from "node:path";
 import { CLOSED_LINE, allowVisitor, noteWait, askingVisitors, drives, liveShare, endedWhy, forVisitor, isAutomaticLine, overLimit } from "../../server/src/live-share.mjs";
 import { nobodyThere } from "../../server/src/attended.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
@@ -105,7 +106,7 @@ function onLinks() {
     .map((l) => {
       const m = quiet ? null : toWake(home, l, sid);
       const stuck = stuckOn(home, l, sid);
-      return { room: l.room, house: l.house, role: l.role, host: l.host, topic: l.topic, expiresAt: l.expiresAt, ...(isNew.has(l.room) && { isNew: true }), wake: m?.seq ?? 0, ...(m && { from: nameOf(m) }), ...(l.role === "host" && drives(l.record, m) && { drive: true }), ...(stuck && { stuck }), wakeRulesAt: linkTurnToldAt(home, sid, l.room), ...(linkTurnMode(home, sid, l.room) && { driveMode: linkTurnMode(home, sid, l.room) }) };
+      return { room: l.room, house: l.house, role: l.role, host: l.host, topic: l.topic, expiresAt: l.expiresAt, ...(isNew.has(l.room) && { isNew: true }), wake: m?.seq ?? 0, ...(m && { from: nameOf(m) }), ...(l.role === "host" && drives(l.record, m) && { drive: true }), ...(l.role === "host" && { asking: askingVisitors(l.record, l.store).filter((a) => a.canDrive).map((a) => a.name) }), ...(stuck && { stuck }), wakeRulesAt: linkTurnToldAt(home, sid, l.room), ...(linkTurnMode(home, sid, l.room) && { driveMode: linkTurnMode(home, sid, l.room) }) };
     });
   const replaced = replacedBy(home, sid, pid).flatMap(({ room }) => shares(home).filter((s) => s.room === room && s.live === true).map((s) => ({ room, topic: s.topic })));
   emit({ links, replaced, ended: takeEnded(home, sid) });
@@ -129,9 +130,14 @@ function onVisitCheck() {
 // `visit-allow ROOM`: their "Always allow for this shared session".
 const onVisitAllow = () => emit({ ok: allowVisit(homeDir(), args[1]) });
 
-// `share-allow NAME drive|talk` with --link: the host's Allow or Talk only
-// for a visitor in the share this session made.
-const onShareAllow = () => emit({ ok: link?.role === "host" && allowVisitor(homeDir(), link.store, link.room, args[1], args[2]) });
+// `share-allow HOUSE NAME drive|talk`: the person's Allow or Talk only, from
+// the pane in any of their sessions, for a visitor in a share of theirs.
+function onShareAllow() {
+  const home = homeDir();
+  const share = shares(home).find((s) => s.live === true && typeof s.folder === "string" && path.basename(s.folder) === args[1]);
+  const l = share && linked(home, { room: share.room, role: "host" });
+  emit({ ok: Boolean(l) && allowVisitor(home, l.store, l.room, args[2], args[3]) });
+}
 
 // `share-wait STEP` with --link: a visitor's turn waits for the host to allow
 // a step, which the share is told (share-stream.mjs).
