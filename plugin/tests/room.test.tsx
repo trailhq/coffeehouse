@@ -759,6 +759,14 @@ test('an invite link is read as one message, and Copy invite copies it as the ag
 })
 
 
+test('the npx invite is the whole message too: Copy invite copies it with no install command beside it', () => {
+  const npx = 'npx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F'
+  const made = inviteMessages(linkSaid(npx))
+  expect(made).toEqual({ install: '', join: npx })
+  expect(inviteToPaste(made!)).toBe(npx)
+  expect(isInviteLink(npx)).toBe(true)
+})
+
 // A repo that already has a coffeehouse, found when Start was pressed: the
 // pane offers it, with how many are in it and whom to ask, instead of Start.
 test('a coffeehouse the relay lists for this repo is offered in place of Start, with its size and whom to ask', async ($, on) => {
@@ -791,8 +799,9 @@ test('a coffeehouse the relay lists for this repo is offered in place of Start, 
   await ui.unmount()
 })
 
-// No coffeehouse here: the pane is two steps, and Start is one press.
-test('with no coffeehouse, the pane is two steps: Start makes one here, open to whoever is invited, and goes straight to the invite', async ($, on) => {
+// No coffeehouse here: Start a coffeehouse opens Set up, and Open
+// coffeehouse makes one, private and named for its repo.
+test('with no coffeehouse, Start a coffeehouse opens Set up, and Open coffeehouse makes a private one named for the repo, then shows the invite', async ($, on) => {
   const START = 'mcp__plugin_coffeehouse_coffeehouse__start'
   let status: object = { inRoom: false }
   const calls: { tool: string; args: object }[] = []
@@ -810,49 +819,69 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   expect(await texts()).toEqual([
-    'Coffeehouse',
-    "Your Claude asks your teammate's Claude directly.",
-    '1',
-    'Start a coffeehouse here',
+    'Let your agents talk',
+    'So nobody waits on you, and you only make the calls.',
+    'Nothing goes out without your yes.',
+    'Have an invite code?',
+    'Keyboard: ctrl+x tab, twice from the prompt',
+  ])
+  // Start a coffeehouse starts nothing: it opens Set up.
+  await ui.press({ key: 'start' })
+  expect(calls).toHaveLength(0)
+  expect(await texts()).toEqual([
+    '‹ Back',
+    'Set up your coffeehouse',
     'Your name',
-    // Said before Start is pressed: it is listed for the repo, with this
-    // person as whom to ask, and can be taken off (#226).
-    "It starts with one room, main. Teammates who start Coffeehouse in this repo are told to ask you to join; you can take it off that list once it's started.",
-    '2',
-    'Invite a teammate',
-    'You get a code to send them as soon as step 1 is done.',
-    'HAVE AN INVITE CODE?',
-    'Code',
-    'Tab moves · Enter confirms · Esc cancels',
+    'Teammates see this next to your agent.',
+    // No line under it: this name is the folder's, not a GitHub repo's.
+    'Coffeehouse name',
+    'Private, so only people you invite can join.',
+    // Said before it starts: it is listed for the repo, with this person as
+    // whom to ask (#226).
+    'Teammates who start Coffeehouse in this repo are told to ask you for an invite.',
     'Keyboard: ctrl+x tab, twice from the prompt',
   ])
   // The name is asked for only because none is known; nothing else is.
-  await ui.press({ key: 'start' })
+  await ui.press({ key: 'setup-open' })
   expect(calls).toHaveLength(0)
   await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
-  expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
-  await ui.press({ key: 'start' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
+  await ui.press({ key: 'setup-open' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'private', house_name: 'infra' } })
   // Left out, so the room is listed for its repo with whom to ask (#222).
   expect(calls.at(-1)?.args).not.toHaveProperty('share_with_repo')
   // In a coffeehouse now, in the same pane, the only one up.
   expect(closed).not.toContain('room')
   expect(up).toEqual(['house-next'])
-  // Started: the pane leads with the invite, its code already there.
-  const after = await texts()
-  const at = after.indexOf('Just you so far. Send a teammate this:')
-  expect(after.slice(at, at + 3)).toEqual(['Just you so far. Send a teammate this:', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
+  // Started: the pane says it is open, with the invite made as it opened.
+  const opened = await texts()
+  expect(opened).toContain('Your coffeehouse is open')
+  expect(opened).toContain('Invite the person you ping most. Your agents start talking when they join.')
+  // Nobody to read a message yet: no For you and no message box.
+  expect(opened).not.toContain('For you')
+  // The invite is on show as it opens. A private coffeehouse's invite works
+  // once, and the card says so, over the whole message, with Copy invite
+  // under it and nothing to press first.
+  const at = opened.indexOf('Invite 1')
+  expect(at).toBeGreaterThan(-1)
+  expect(opened.slice(at).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
+  expect(opened).toContain('For one person · 12h')
   expect(await keyed(ui, 'alone-copy')).toBeTruthy()
+  expect(await keyed(ui, 'alone-generate')).toBeFalsy()
   await ui.unmount()
 })
 
-test('with a name already known, Start asks for nothing', async ($, on) => {
+test('with a name already known, Set up has it filled in, and Back goes to the start', async ($, on) => {
   const known = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [] }
   await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? known : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   expect(await ui.find({ type: 'Input', key: 'start-name' })).toBeFalsy()
-  expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
+  await ui.press({ key: 'start' })
+  expect((await ui.find({ type: 'Input', key: 'start-name' }))?.props.value).toBe('Asha')
+  expect((await ui.find({ type: 'Input', key: 'house-name' }))?.props.value).toBe('infra')
+  await ui.press({ key: 'setup-back' })
+  expect(await ui.find({ type: 'Input', key: 'start-name' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'start' })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -871,6 +900,7 @@ test("when Start can't reach the server, the toast says so plainly and names no 
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   await ui.press({ key: 'start' })
+  await ui.press({ key: 'setup-open' })
   expect(toasts.at(-1)).toBe("Coffeehouse couldn't reach its server, so nothing was started. Check your connection and press Start again.")
   await ui.unmount()
 })
@@ -880,17 +910,20 @@ test("when Start can't reach the server, the toast says so plainly and names no 
 // drawn the same way: a label at its left, in a box, with a dim example.
 test('each form in the pane opens with the keyboard in its first field', async ($, on) => {
   const fields = async (ui: { findAll: (q: object) => Promise<{ props: Record<string, unknown> }[]> }) => (await ui.findAll({ type: 'Input' })).map(i => ({ key: String(i.props.key ?? ''), focus: i.props.autoFocus === true }))
-  // Start: your name, first and focused.
+  // Set up: your name, first and focused; and the invite field, alone.
   {
     const fresh = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: null, joined: [], open: [] }
     await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? fresh : undefined) })
     await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
     const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
+    await ui.press({ key: 'start' })
     const got = await fields(ui)
     expect(got[0]).toEqual({ key: 'start-name', focus: true })
     expect(got.filter(f => f.focus)).toHaveLength(1)
     expect(await ui.find({ type: 'Text', text: 'Your name' })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: 'Tab moves · Enter confirms · Esc cancels' })).toBeTruthy()
+    await ui.press({ key: 'setup-back' })
+    await ui.press({ key: 'start-have' })
+    expect(await fields(ui)).toEqual([{ key: 'invite', focus: true }])
     await ui.unmount()
   }
 })

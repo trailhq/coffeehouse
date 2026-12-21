@@ -4,7 +4,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { installText, inviteReply, inviteText, PLACEHOLDER_NAME, startedReply } from "./agent.mjs";
 import { BUILT_IN_RELAY } from "./relays.mjs";
-import { encodeInvite, githubRemoteRepo, inviteLink, relayPrefix } from "./invite.mjs";
+import { cleanLabel, encodeInvite, githubRemoteRepo, relayPrefix } from "./invite.mjs";
 import { uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken } from "./rooms.mjs";
@@ -109,12 +109,11 @@ export async function invitation({ youreIn } = {}) {
   if (got.unreachable) return `No invite was made: ${UNREACHABLE(room.relayUrl)}`;
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
-    // A link on the built-in relay; on a relay of the team's own, a join
-    // command naming that relay (see inviteLink).
-    const link = inviteLink(got.code, room.relayUrl, { builtIn: BUILT_IN_RELAY });
+    // The npx join; on a relay of the team's own, the code names that relay.
     const code = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
-    const message = inviteText(null, { code, oneTime: got.oneTime === true, link });
-    if (youreIn) return startedReply(youreIn, message, { isPrivate, install: link ? null : installText(repository()) });
+    const message = inviteText(null, { code, house: cleanLabel(room.label ?? "") });
+    // The npx join installs Coffeehouse itself, so no install command goes with it.
+    if (youreIn) return startedReply(youreIn, message, { isPrivate });
     return inviteReply("Here is the invite for a teammate.", installText(repository()), message, caveat);
   }
   if (isPrivate) {

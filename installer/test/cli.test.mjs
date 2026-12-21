@@ -66,6 +66,12 @@ test("the server's answers are read into plain results", () => {
   // Today's invites put the join command first and the install line last.
   const joinFirst = parseInvite("Room created. Show the user...\n\n```text\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name\n```\nIf they don't have Coffeehouse:\n```text\nclaude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse\n```\nSend it by DM.");
   assert.equal(joinFirst.code, "K7QM-4XPA-9RTW-HD3F");
+  // That a private invite works once is said beside it now, not in it: it
+  // is still read as one-time, as an older server's (said inside it) is.
+  const beside = parseInvite("Private coffeehouse started, with its first room, main: each invite works once, for one person.\n\n```text\nJoin infra so our agents can talk.\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F\n```");
+  assert.deepEqual([beside.code, beside.oneTime, beside.blocks.length], ["K7QM-4XPA-9RTW-HD3F", true, 1]);
+  assert.equal(parseInvite("Coffeehouse started.\n\n```text\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F\n```").oneTime, false);
+  assert.equal(parseInvite("```text\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name\nIt works once.\n```").oneTime, true);
   const rooms = parseRepoRooms('No room was started: this repo already has one, and a second room splits the team.\n0. "assign" (public, named in the repo\'s .coffeehouse.json): join it with the join tool and repo_room: 0.\n1. "infra" (private): ask "Sam" for an invite; they make one with /coffeehouse:invite.\n\nShow the user these');
   assert.deepEqual(rooms.map((r) => [r.index, r.label, r.joinable]), [[0, "assign", true], [1, "infra", false]]);
   assert.equal(parseRepoRooms("Room created."), null);

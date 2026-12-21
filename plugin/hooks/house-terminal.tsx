@@ -120,7 +120,7 @@ export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, hap
     )
   }
 
-  const youFirst = short && !(m.alone && !m.yours.length)
+  const youFirst = short && !m.arriving && !m.joined && !(m.alone && !m.yours.length)
   return (
     // The pane is as tall as the window, so home is the part that scrolls
     // (the header above and the message box below stay put): otherwise the
@@ -128,7 +128,9 @@ export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, hap
     <Box key="moves" flexDirection="column" gap={short ? 'sm' : 'md'} overflowY="scroll" paddingRight={3}>
       {kit.reconnecting(m.reconnecting)}
       {youFirst ? null : happening()}
-      {kit.forYouSection(m, moveRow)}
+      {/* Nobody else here and nothing for you: the open screen says it all,
+          as the arrival does when the first teammate has just sat down. */}
+      {m.arriving || m.joined || (m.alone && !m.yours.length) ? null : kit.forYouSection(m, moveRow)}
       {youFirst ? happening() : null}
       {kit.waitingSection(m, moveRow)}
       {kit.sentFor(m)}

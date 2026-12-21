@@ -83,6 +83,9 @@ export function roomsHere({ home, here, env = process.env, userHome = os.homedir
       ...place(here, userHome),
       noFolder: isSpareFolder(here),
       repo: repoRoot(here, userHome) !== null,
+      // The label above is its GitHub repo's name, not its folder's: the
+      // start screen says so under the coffeehouse's name.
+      github: cleanLabel(githubRemoteRepo(originUrl(here))?.split("/").at(-1) ?? "") !== "",
       published: hereRoom !== null,
     },
     name: usualName(home),

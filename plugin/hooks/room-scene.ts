@@ -82,6 +82,10 @@ export type Status = {
   needCount?: number
   // Public or private, as the relay says (absent from older scripts: public).
   visibility?: 'public' | 'private'
+  // Who came into the coffeehouse for the first time a little while ago.
+  joined?: { name: string; at: number }[]
+  // Whose invite I joined with, when the invite said.
+  invitedBy?: string
   // My questions nobody has answered yet, and who each is addressed to.
   waitingOn?: { who: string[] }[]
   // How many messages new to me each teammate sent.
@@ -370,6 +374,9 @@ export function roomView(s: Status): RoomView {
     // What teammates are good for and doing, by name. Empty from an older
     // script.
     work: s.work && typeof s.work === 'object' ? s.work : {},
+    ...(Array.isArray(s.joined) && s.joined.length ? { arrived: [...new Set(s.joined.map(j => j?.name).filter((n): n is string => typeof n === 'string' && n !== ''))] } : {}),
+    ...(Array.isArray(s.joined) && s.joined.some(j => Number.isFinite(j?.at)) ? { arrivedAt: Math.min(...s.joined.map(j => j?.at).filter((n): n is number => Number.isFinite(n))) } : {}),
+    ...(typeof s.invitedBy === 'string' && s.invitedBy.trim() ? { invitedBy: s.invitedBy.trim().slice(0, 40) } : {}),
     moves: s.moves && Array.isArray(s.moves.yours) ? { yours: s.moves.yours, waiting: s.moves.waiting ?? [], closed: s.moves.closed ?? [], github: s.moves.github === 'on' ? 'on' : 'off' } : null,
     sentForYou: (Array.isArray(s.sentForYou) ? s.sentForYou : []).filter(m => typeof m?.seq === 'number' && typeof m.body === 'string').map(m => ({ seq: m.seq, to: (m.to ?? []).map(String), body: m.body, ago: String(m.ago ?? '') })),
     // An older script sends no count: what it lists.

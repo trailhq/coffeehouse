@@ -36,6 +36,9 @@ function printHistory() {
       to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
       ago: ago(now - m.ts),
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
+      // When it was said, so the pane can tell a message from after the
+      // person joined, or a teammate arrived, from the room's older ones.
+      ...(Number.isFinite(m.ts) ? { at: m.ts } : {}),
       body: whole(m.body),
       ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
       reactions: reactions.get(m.seq) ?? [],

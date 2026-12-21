@@ -210,9 +210,12 @@ const PANES: Pane[] = [
       { screen: 'room timeline', status: ACTIVITY, path: ['tab-rooms', 'room-general'] },
       { screen: 'message for you, opened', status: ACTIVITY, path: ['tab-rooms', 'room-general', 'tl-194'] },
       { screen: 'message not for you, opened', status: ACTIVITY, path: ['tab-rooms', 'room-general', 'tl-200'] },
-      { screen: 'settings', status: ACTIVITY, path: ['settings'] },
-      { screen: 'settings, characters', status: ACTIVITY, path: ['settings', 'faces-characters'] },
-      { screen: 'guide', status: ACTIVITY, path: ['howto'] },
+      { screen: 'settings', status: ACTIVITY, path: ['more-top', 'settings'], terminalPath: ['settings'] },
+      { screen: 'settings, characters', status: ACTIVITY, path: ['more-top', 'settings', 'faces-characters'], terminalPath: ['settings', 'faces-characters'] },
+      { screen: 'guide', status: ACTIVITY, path: ['more-top', 'howto'], terminalPath: ['howto'] },
+      // The app keeps the café, the guide and Settings in the header's menu;
+      // the terminal draws them in the header, so the open menu is held to it.
+      { screen: 'activity, the header menu open', status: ACTIVITY, path: ['more-top'], terminalPath: [] },
       { screen: 'your coffeehouses', status: ACTIVITY, path: ['to-houses'], over: 'activity' },
       { screen: 'another coffeehouse', status: ACTIVITY, path: ['to-houses', 'house-pricing'] },
       { screen: 'shared sessions', status: SESSIONS, path: ['to-sessions'] },
@@ -223,7 +226,7 @@ const PANES: Pane[] = [
       { screen: 'activity, editing a held reply', status: HELD_ACTIVITY, path: ['mv-seq_207_Prats-edit'] },
       { screen: 'for you, opened (a held reply)', status: HELD_ACTIVITY, path: ['mv-seq_207_Prats'] },
       { screen: 'activity, offered the coffeehouse', status: OFFERED, path: [] },
-      { screen: 'settings, offered the coffeehouse', status: OFFERED, path: ['settings'] },
+      { screen: 'settings, offered the coffeehouse', status: OFFERED, path: ['more-top', 'settings'], terminalPath: ['settings'] },
       { screen: 'activity, your offer waiting', status: OFFERING, path: [] },
       { screen: 'activity, handed over', status: HANDED, path: [] },
       // Without Whose move (an older check-inbox): the room is home.
