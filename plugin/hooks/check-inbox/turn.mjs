@@ -82,7 +82,8 @@ export function startHookEvent() {
 // A Claude Code session that waits on the person (a permission, a question),
 // for the room pane's Decisions in any session on this computer
 // (server/src/waiting.mjs), in or out of a coffeehouse: its notification
-// notes it, and anything it does after takes it off. Only Claude Code's: its
+// notes it, and what it does after takes it off: the tool it asked for
+// running, a prompt, the end of its turn. Only Claude Code's: its
 // notifications are the ones read here. Never worth failing a hook for.
 export function noteWaitingSession() {
   if (AGENT || FEATURES.serverWake) return;
@@ -94,7 +95,11 @@ export function noteWaitingSession() {
       if (!kind) return;
       const chat = /^local_[A-Za-z0-9-]{1,64}$/.test(process.env.CLAUDE_CODE_HOST_SESSION_ID ?? "") ? process.env.CLAUDE_CODE_HOST_SESSION_ID : null;
       noteWaiting(homeDir(), { session: sid, kind, message: input.message, folder: store.projectDir, chat, pid: claudePid });
-    } else if (["session", "prompt", "tool", "stop"].includes(event)) {
+    } else if (event === "tool") {
+      // Only the tool it asked for: another that ran beside the prompt (a
+      // parallel call, a subagent's) leaves it waiting.
+      clearWaiting(homeDir(), sid, { tool: typeof input.tool_name === "string" ? input.tool_name : "" });
+    } else if (["session", "prompt", "stop"].includes(event)) {
       clearWaiting(homeDir(), sid);
     }
   } catch {
