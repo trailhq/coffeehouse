@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeCopy } from "../scripts/claude-code-copy.mjs";
-import { checkCopy, commandProblem, crossFileDollar } from "../../scripts/check-directory.mjs";
+import { checkCopy, commandProblem, crossFileDollar, jsxNames, sharedDollarNames } from "../../scripts/check-directory.mjs";
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tmp = (prefix) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -62,4 +62,31 @@ test("a copy that breaks the rules gets each one reported", () => {
   for (const want of [/^\.DS_Store/, /README\.md has 2 words/, /no license/, /MCP server s runs a command substitution/, /hooks\/a\.ts:2 hands \$ to f/]) {
     assert.ok(blocks.some((b) => want.test(b)), `${want} in ${JSON.stringify(blocks)}`);
   }
+});
+
+// check-inbox's skill check names the plugin itself rather than reading
+// plugin.json (the directory refuses code that opens the file naming the
+// icon), so the name written there must stay the manifest's.
+test("the plugin's name written in the skill check is the manifest's", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
+  const checks = fs.readFileSync(path.join(pluginRoot, "hooks", "check-inbox", "checks.mjs"), "utf8");
+  assert.equal(/export const PLUGIN_NAME = "([^"]+)";/.exec(checks)?.[1], manifest.name);
+  assert.doesNotMatch(checks, /plugin\.json["'`]/);
+});
+
+test("a function that receives $, named other than in a call, is caught", () => {
+  const src = [
+    "async function setFaces($: EngineInterface, style: string) {}",
+    "const act = { setFaces: style => void setFaces($, style) }",
+    "const ok = { doSet: style => void setFaces($, style) }",
+    "// setFaces in a comment",
+    "const said = 'setFaces in a string'",
+  ].join("\n");
+  assert.deepEqual(sharedDollarNames("hooks/a.tsx", src), ["hooks/a.tsx:2 names setFaces, which receives $, other than in a call"]);
+});
+
+test("a .tsx file that names something h or Fragment is caught", () => {
+  const src = ["const x = list.map(h => h.from)", "items.forEach((h, i) => i)", "const hh = 1", "h('div', {})"].join("\n");
+  assert.deepEqual(jsxNames("hooks/a.tsx", src), ["hooks/a.tsx:1 declares h, a name JSX may compile to", "hooks/a.tsx:2 declares h, a name JSX may compile to"]);
+  assert.deepEqual(jsxNames("hooks/a.ts", src), []);
 });

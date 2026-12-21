@@ -5,7 +5,7 @@ import type { Heard, ListedRoom, RoomView } from '../types'
 import { CARD, hidesRoomText, historyText, roomText, roomView } from './room-scene'
 import type { Status } from './room-scene'
 import type { Hooks } from './register'
-import { noNodeIn } from './node'
+import { NoNode, missingNode, noNodeMessage, oldNode } from './node'
 import { coffeehouseTool } from './tool-names'
 
 // What the room keeps beside /house's pane (house.tsx): the /house command,
@@ -44,19 +44,19 @@ async function projectDir($: EngineInterface): Promise<string> {
   return await $.session.cwd()
 }
 
-// Runs one of the plugin's scripts through scripts/node.sh (node.ts says
-// why). Where there is no `sh` to run it (Windows outside Git Bash), it runs
-// `node` as it always did.
+// Runs one of the plugin's scripts with `node`, by name. Without a Node it
+// can use, it throws node.ts's NoNode, with the steps to fix that.
 async function runNode($: EngineInterface, args: string[], init: Parameters<EngineInterface['process']['run']>[1]) {
   let ran
   try {
-    ran = await $.process.run(['sh', `${$.plugin.root}/scripts/node.sh`, ...args], init)
+    ran = await $.process.run(['node', ...args], init)
   } catch (err) {
-    if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
-    return await $.process.run(['node', ...args], init)
+    throw missingNode(err) ?? err
   }
-  const noNode = noNodeIn(ran)
-  if (noNode) throw noNode
+  if (ran.exitCode !== 0) {
+    const old = oldNode(await $.process.run(['node', '--version'], { timeoutMs: 5000 }).then(r => r.stdout, () => ''))
+    if (old) throw new NoNode(noNodeMessage(old))
+  }
   return ran
 }
 
@@ -136,11 +136,9 @@ function startCafe($: EngineInterface, dir: string, parent: string): Cafe {
       try {
         let said: string
         try {
-          said = await run(['sh', `${$.plugin.root}/scripts/node.sh`, ...args])
-        } catch (err) {
-          // No `sh` to run the launcher (Windows outside Git Bash): `node`, as runNode does.
-          if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
           said = await run(['node', ...args])
+        } catch (err) {
+          throw missingNode(err) ?? err
         }
         reject(new Error(said.trim().split('\n')[0] || 'it stopped'))
       } catch (err) {
@@ -180,7 +178,7 @@ export async function openInBrowser($: EngineInterface, url: string): Promise<bo
 // Only where the session runs on the person's own machine: on the hosted
 // server, or in a terminal attached to a session elsewhere, the café would
 // start over there and its address wouldn't load here.
-async function cafeHere($: EngineInterface): Promise<boolean> {
+async function doCafeHere($: EngineInterface): Promise<boolean> {
   const info = await $.session.info().catch(() => null)
   return !info?.isHosted && !info?.isWorkspaceRemote
 }
@@ -391,7 +389,7 @@ export const roomActions = { open: notStarted, follow: nothingToFollow, cafe: no
 // themselves.
 async function startRoom($: EngineInterface): Promise<void> {
   roomActions.cafe = () => openCafe($)
-  roomActions.cafeHere = () => cafeHere($)
+  roomActions.cafeHere = () => doCafeHere($)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.

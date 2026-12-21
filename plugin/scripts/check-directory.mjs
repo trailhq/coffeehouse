@@ -5,7 +5,8 @@
 //
 // The rules are the directory's pre-submission checklist
 // (https://claude.com/docs/plugins/pre-submission-checklist.md), plus one its
-// portal Validate applies to hooks modules that the checklist doesn't name.
+// portal Validate applies to hooks modules that the checklist doesn't name
+// ($ across files, names it can't follow, JSX names).
 // Each is one of two results, as the portal reports them:
 //   blocks   the portal refuses the submission until it's fixed; exits 1
 //   held     it can be submitted, and a person at Anthropic reads what's
@@ -90,6 +91,40 @@ export function crossFileDollar(file, src) {
   return problems;
 }
 
+// The portal also refuses a hooks file where a function that receives $ is
+// named anywhere other than in a plain call, such as an object key or a
+// parameter of the same name ("key: x => void key($, x)"), since it can't tell
+// the name means that function. Strings and comments don't count.
+export function sharedDollarNames(file, src) {
+  const names = [...src.matchAll(/(?:^|\n)\s*(?:export\s+)?(?:async\s+)?function\s+([\w$]+)\s*(?:<[^>]*>)?\(\s*\$\s*[:,)]/g)].map((m) => m[1]);
+  const problems = [];
+  src.split("\n").forEach((raw, i) => {
+    const line = raw.replace(/\/\/.*$/, "").replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""');
+    if (/^\s*import\b/.test(line)) return;
+    for (const name of names) {
+      for (const m of line.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g"))) {
+        const after = line.slice(m.index + name.length);
+        if (/^\s*(?:<[^<>()]*>)?\(/.test(after) || /function\s+$/.test(line.slice(0, m.index))) continue;
+        problems.push(`${file}:${i + 1} names ${name}, which receives $, other than in a call`);
+      }
+    }
+  });
+  return problems;
+}
+
+// A .tsx file may not give anything of its own a name its JSX may compile
+// to (h, Fragment, or one starting jsx_, jsxs_, jsxDEV_ or Fragment_).
+export function jsxNames(file, src) {
+  if (!file.endsWith(".tsx")) return [];
+  const problems = [];
+  const declared = /(?:\b(?:const|let|var|function|class)\s+|[(,]\s*)(h|Fragment|(?:jsx|jsxs|jsxDEV|Fragment)_[\w$]*)\s*(?=[=,):]|=>)|\b(h|Fragment)\s*=>/g;
+  src.split("\n").forEach((line, i) => {
+    if (/^\s*(?:\/\/|import\b)/.test(line)) return;
+    for (const m of line.matchAll(declared)) problems.push(`${file}:${i + 1} declares ${m[1] ?? m[2]}, a name JSX may compile to`);
+  });
+  return problems;
+}
+
 export function checkCopy(root) {
   const blocks = [];
   const held = [];
@@ -123,7 +158,8 @@ export function checkCopy(root) {
   }
 
   for (const { file } of files.filter((x) => /^hooks\/[^/]+\.(ts|tsx)$/.test(x.file))) {
-    blocks.push(...crossFileDollar(file, fs.readFileSync(path.join(root, file), "utf8")));
+    const src = fs.readFileSync(path.join(root, file), "utf8");
+    blocks.push(...crossFileDollar(file, src), ...sharedDollarNames(file, src), ...jsxNames(file, src));
   }
   return { blocks, held, files: files.length };
 }

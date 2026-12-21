@@ -2,7 +2,6 @@
 // the server wakes: whether a send may go, and what a turn nobody typed may
 // run (design principles 3 and 4). Keep them together and easy to review.
 
-import fs from "node:fs";
 import path from "node:path";
 import { recipientName } from "../../server/src/agent.mjs";
 import { noteAnswered } from "../../server/src/inbox.mjs";
@@ -16,6 +15,9 @@ import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, homeDir, isP
 import { noteAnswered as noteShareAnswered, overLimit } from "../../server/src/live-share.mjs";
 import { args, emit, house, input, link, room, SCRIPT, session, store } from "./setup.mjs";
 import { hookStateOr } from "./turn.mjs";
+
+// The plugin's name, as .claude-plugin/plugin.json gives it.
+export const PLUGIN_NAME = "coffeehouse";
 
 // Claude Code's module heard a prompt: whether the person typed it.
 function onHeard() {
@@ -39,10 +41,11 @@ function onSkill() {
   // Outside a room there is no review, so no skill is loaded for one.
   const projectDir = projectDirFrom(process.env, process.cwd());
   const pluginDir = path.dirname(path.dirname(SCRIPT));
-  let own;
-  try {
-    own = { name: JSON.parse(fs.readFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), "utf8")).name, dir: pluginDir };
-  } catch {}
+  // The plugin's own skills, by its name in plugin.json. Written here rather
+  // than read from the manifest: the plugin directory refuses code that
+  // opens plugin.json, since that file names the icon, an image it doesn't
+  // read as code. A test keeps the two the same.
+  const own = { name: PLUGIN_NAME, dir: pluginDir };
   emit(room ? vetSkill(args[1], { projectDir, copiesRoot: reviewsRoot(store), own }) : { ok: false, why: "this folder is in no room" });
 }
 
