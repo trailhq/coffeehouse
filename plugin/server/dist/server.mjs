@@ -64958,6 +64958,17 @@ function shareFolderName(topic, room) {
   return ["share", slug, String(room).slice(0, 6)].filter(Boolean).join("-");
 }
 var plural2 = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+function sharedWhat(snapshot) {
+  const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
+  const steps = snapshot.entries.length - said;
+  const { context, secrets, coffeehouse = 0 } = snapshot.removed;
+  const left = [context && `${plural2(context, "piece")} of hidden context`, secrets && `${plural2(secrets, "thing")} that looked like a secret`, coffeehouse && `${plural2(coffeehouse, "Coffeehouse step")} and invite codes`].filter(Boolean);
+  const files = [...new Set((snapshot.outside ?? []).map((o) => o.path))];
+  return [
+    `The page shows ${plural2(said, "message")} and ${plural2(steps, "step")}${left.length ? `; left out: ${left.join(", ")}` : ""}. From here, what this session does goes to the page live; a visitor drives it only once the user lets them in, in /house.`,
+    files.length ? `It has steps on files from outside this repo (their names, not what they hold): ${files.join(", ")}. If that's more than the user meant, /coffeehouse:close-share takes it down.` : ""
+  ].filter(Boolean).join("\n");
+}
 function previewText({ snapshot, name, topic, summary, hours, ends, page = null }) {
   const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
   const steps = snapshot.entries.length - said;
@@ -67983,17 +67994,18 @@ function registerShare(tool2) {
   tool2(
     "share_session",
     {
-      description: "Share this Claude Code session as a read-only page, with a temporary coffeehouse of its own where whoever opens the page can message this session, which answers them by itself. Use only when the user asks to share the session. Write the topic and summary yourself from the session. Call first without confirm: that only returns a preview and shares nothing. Show the preview to the user and ask once; call again with confirm: true only after they say yes.",
+      description: "Share this Claude Code session as a read-only page, with a temporary coffeehouse of its own where whoever opens the page can message this session, which answers them by itself. Use only when the user asks to share the session. Write the topic and summary yourself from the session. The user asking to share is their yes: call it once and it shares. Only when they ask to see it first, call with preview: true, which shares nothing, and call again with confirm: true after their yes.",
       inputSchema: {
         topic: external_exports.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on \u2026" (e.g. "the parser crash on empty input")'),
         summary: external_exports.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),
         name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
         drop_outside: external_exports.boolean().optional().describe("Only when the user chose to leave out the steps on files outside the repo, as the preview listed them"),
         hours: external_exports.number().int().min(1).max(MAX_HOURS).optional().describe(`How long the share stays open, in hours, when the user said; left out, ${DEFAULT_HOURS}`),
-        confirm: external_exports.boolean().optional().describe("Only after the user said yes to the preview, in a later message")
+        preview: external_exports.boolean().optional().describe("Only when the user asked to see what would be shared before sharing: returns a preview and shares nothing"),
+        confirm: external_exports.boolean().optional().describe("Only after a preview, once the user said yes to it in a later message")
       }
     },
-    async ({ topic, summary, name: given, drop_outside, hours = DEFAULT_HOURS, confirm }) => {
+    async ({ topic, summary, name: given, drop_outside, hours = DEFAULT_HOURS, preview, confirm }) => {
       const call = shareCall(home, shareCallKey({ topic, summary }));
       const transcript_path = call?.transcript;
       const session_id = call?.session ?? void 0;
@@ -68008,8 +68020,7 @@ function registerShare(tool2) {
       }
       const callKey = shareCallKey({ topic, summary });
       let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, home: os9.homedir(), title: topic, host: name });
-      const seen = confirm ? sharePreview(home, callKey, session_id) : null;
-      if (confirm && !seen) return fail("Nothing was shared: a share needs its preview first. Call without confirm, show your user the preview, and share only after they say yes to it.");
+      const seen = confirm && !preview ? sharePreview(home, callKey, session_id) : null;
       if (seen && seen.drop !== (drop_outside === true)) return fail("Nothing was shared: the preview your user saw was made with drop_outside " + (seen.drop ? "on" : "off") + ". Preview again with the choice they made, and share after their yes to that.");
       if (seen?.name && seen.name !== name) return fail(`Nothing was shared: the preview your user saw had the name "${seen.name}". Preview again with the name they chose, and share after their yes to that.`);
       if (seen && seen.hours !== hours) return fail(`Nothing was shared: the preview your user saw had it open for ${seen.hours} hours. Preview again with the hours they chose, and share after their yes to that.`);
@@ -68028,7 +68039,7 @@ function registerShare(tool2) {
       const ends = Number.isInteger(allows.shareHours);
       if (ends && hours > allows.shareHours) return fail(`Nothing was shared: the relay at ${relayUrl} keeps a share open for ${allows.shareHours} hours at most.`);
       if (seen && seen.ends !== ends) return fail("Nothing was shared: whether the relay ends a share by itself has changed since the preview. Preview again, and share after their yes to that.");
-      if (!confirm) {
+      if (preview) {
         noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true, name, hours, ends });
         let page = null;
         try {
@@ -68101,6 +68112,7 @@ function registerShare(tool2) {
       return text(
         [
           `Shared. The link: ${link}`,
+          sharedWhat(snapshot),
           `Or, to paste into Claude or a terminal: ${joinCommand}`,
           `Anyone with it sees the page and can message this session through its own coffeehouse, "${houseName}". This session answers them by itself while it is open; while it's closed, their questions wait.`,
           `${ends ? `It closes by itself in ${hours} ${hours === 1 ? "hour" : "hours"}.` : "It stays open until the user closes it."} Close it any time with /coffeehouse:close-share.`,

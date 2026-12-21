@@ -156,7 +156,7 @@ test("a share from before live ones is left until its person closes it", () => {
 });
 
 // The tool itself, against a relay that answers /config and nothing else.
-test("a share needs the yes to the hours its preview showed, and says what the relay can't do", async () => {
+test("asked to share, it shares; a preview asked for holds its yes to the hours it showed, and says what the relay can't do", async () => {
   const home = tmp();
   const config = tmp();
   const transcript = path.join(config, "projects", "-w", "s.jsonl");
@@ -185,17 +185,22 @@ test("a share needs the yes to the hours its preview showed, and says what the r
     return { text: res.content[0].text, isError: res.isError === true };
   };
   try {
-    assert.match((await call({})).text, /\b3 hours/, "3 hours, unless they choose");
+    assert.match((await call({ preview: true })).text, /\b3 hours/, "3 hours, unless they choose");
     const other = await call({ hours: 24, confirm: true });
     assert.equal(other.isError, true);
-    assert.match(other.text, /\b3 hours.*[Pp]review again/s);
-    assert.equal((await call({ hours: 25 })).isError, true);
-    assert.match((await call({ hours: 24 })).text, /24 hours/, "the longest");
-    await call({});
+    assert.match(other.text, /\b3 hours.*[Pp]review again/s, "a yes to a preview is held to what it showed");
+    assert.equal((await call({ hours: 25, preview: true })).isError, true);
+    assert.match((await call({ hours: 24, preview: true })).text, /24 hours/, "the longest");
+    await call({ preview: true });
     delete rooms.shareHours;
     const changed = await call({ confirm: true });
     assert.equal(changed.isError, true, "the preview promised an end this relay no longer keeps");
-    assert.match((await call({})).text, /stays open until the user closes it/);
+    assert.match((await call({ preview: true })).text, /stays open until the user closes it/);
+    // Asked to share, it shares: no preview first. This relay makes no rooms,
+    // so it goes as far as asking for one.
+    const direct = await call({});
+    assert.doesNotMatch(direct.text, /Nothing is shared yet|confirm: true/, "no preview, no second call");
+    assert.match(direct.text, /refused to create a room/, "it went on to make the share, which this relay can't");
     assert.deepEqual(shares(home), []);
   } finally {
     await client.close();

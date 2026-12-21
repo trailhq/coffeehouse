@@ -99,18 +99,14 @@ const hookRun = (home, event, ...args) =>
   JSON.parse(execFileSync(process.execPath, [hookJs, event, ...args], { input: "{}", env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: repo, CLAUDE_PID: "", CLAUDE_CONFIG_DIR: config } }).toString());
 const note = (home = anayHome, call = share) => assert.equal(hookRun(home, "share-context", JSON.stringify({ topic: call.topic, summary: call.summary }), transcript, "s-anay").ok, true);
 
-// 1. A preview makes nothing.
+// 1. A preview, when asked for, makes nothing; the yes to it shares what it showed.
 const anay = await session(anayHome, repo, relay);
 const unnoted = await anay.call("share_session", { ...share, transcript_path: transcript });
 assert.equal(unnoted.isError, true, "a path the agent names is never read");
 assert.match(unnoted.text, /Claude Code/);
 note();
-const early = await anay.call("share_session", { ...share, confirm: true });
-assert.equal(early.isError, true, "a share with no preview before it is refused");
-assert.match(early.text, /preview/i);
-assert.deepEqual(shares(anayHome), []);
-note();
-const preview = await anay.ok("share_session", share);
+const preview = await anay.ok("share_session", { ...share, preview: true });
+assert.deepEqual(shares(anayHome), [], "a preview asked for makes nothing");
 // The session goes on after the preview; only what was previewed is shared.
 const previewed = buildSnapshot(fs.readFileSync(transcript, "utf8"), { repoDir: repo, host: "Anay" }).entries;
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -284,9 +280,8 @@ const beforeHome = path.join(root, "before-home");
 fs.mkdirSync(beforeHome);
 const maker = await session(beforeHome, repo, relay);
 note(beforeHome);
-await maker.ok("share_session", share);
-note(beforeHome);
-const beforeCode = /https:\/\/site\.test\/s#(\S+)/.exec(await maker.ok("share_session", { ...share, confirm: true }))[1];
+// Asked to share, it shares at once: no preview.
+const beforeCode = /https:\/\/site\.test\/s#(\S+)/.exec(await maker.ok("share_session", share))[1];
 await maker.client.close();
 const [{ live, expiresAt, answered, ...older }] = shares(beforeHome);
 fs.writeFileSync(path.join(beforeHome, "shares.json"), JSON.stringify([older]));
@@ -325,9 +320,7 @@ const oldHome = path.join(root, "old-home");
 fs.mkdirSync(oldHome);
 const onOld = await session(oldHome, repo, `http://127.0.0.1:${old.address().port}`);
 note(oldHome);
-await onOld.ok("share_session", share);
-note(oldHome);
-const refused = await onOld.call("share_session", { ...share, confirm: true });
+const refused = await onOld.call("share_session", share);
 assert.equal(refused.isError, true);
 assert.match(refused.text, /doesn't keep shared sessions yet/);
 assert.deepEqual(shares(oldHome), []);

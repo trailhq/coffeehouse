@@ -95,6 +95,23 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What the share tool shows before anything leaves the computer. ends: the
 // relay closes the share by itself after `hours`.
+// What went out, said after a share made without a preview: what the page
+// shows, what was left out, and the files from outside the repo whose steps
+// are on it, so the person can close it if that's more than they meant.
+export function sharedWhat(snapshot) {
+  const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
+  const steps = snapshot.entries.length - said;
+  const { context, secrets, coffeehouse = 0 } = snapshot.removed;
+  const left = [context && `${plural(context, "piece")} of hidden context`, secrets && `${plural(secrets, "thing")} that looked like a secret`, coffeehouse && `${plural(coffeehouse, "Coffeehouse step")} and invite codes`].filter(Boolean);
+  const files = [...new Set((snapshot.outside ?? []).map((o) => o.path))];
+  return [
+    `The page shows ${plural(said, "message")} and ${plural(steps, "step")}${left.length ? `; left out: ${left.join(", ")}` : ""}. From here, what this session does goes to the page live; a visitor drives it only once the user lets them in, in /house.`,
+    files.length ? `It has steps on files from outside this repo (their names, not what they hold): ${files.join(", ")}. If that's more than the user meant, /coffeehouse:close-share takes it down.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function previewText({ snapshot, name, topic, summary, hours, ends, page = null }) {
   const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
   const steps = snapshot.entries.length - said;

@@ -1974,19 +1974,22 @@ export const headlineHooks: Hooks = on => {
     // and id, which the agent can't name, through the store (share-context),
     // filed under the call's topic and summary. The call itself is left as
     // the agent wrote it: Claude Code's auto mode refuses a call whose input
-    // a hook changed. The yes to the preview comes in a later turn, as for a
-    // report. A subagent can't share, and a woken turn can't call it.
+    // a hook changed. Asking to share is the person's yes (decided
+    // 2026-12-21), so a share is made only in a turn they typed; a preview,
+    // made only when they ask for one, is said yes to in a later turn. A
+    // subagent can't share, and a woken turn can't call it.
     if (!unattended.now && SHARE_TOOL.test(e.tool)) {
       if (e.agentId !== undefined) return { deny: "coffeehouse: a subagent can't share the session; the main session asks the person." }
-      if (!(e as { confirm?: unknown }).confirm) {
+      const asked = e as { preview?: unknown; confirm?: unknown }
+      if (asked.preview === true) {
         sharePreviewedThisTurn = true
-      } else if (sharePreviewedThisTurn) {
+      } else if (asked.confirm && sharePreviewedThisTurn) {
         return {
           deny:
             "coffeehouse: this share was previewed in this same turn, so your user hasn't seen the preview yet. Show it to them, say what goes out and where, and end the turn. Share it (confirm: true) only once they've said yes after that.",
         }
       } else if (!sentByPerson(e.agentId)) {
-        return { deny: "coffeehouse: not shared. This turn wasn't started by your user typing, so nobody is there to say yes to the preview. Tell them what would be shared, and share once they say yes." }
+        return { deny: "coffeehouse: not shared. This turn wasn't started by your user typing, so nobody asked to share. Tell them it can be shared, and share once they ask." }
       }
       const info = (await $.session.info().catch(() => null)) as { transcriptPath?: unknown } | null
       const transcript = typeof info?.transcriptPath === 'string' ? info.transcriptPath : undefined
