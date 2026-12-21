@@ -18,7 +18,7 @@ import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
 import type { PastedInvite } from './room'
-import { NAME_FIRST, NAME_RULE, PASTE_A_CODE, inviteMessages, invitePrompt, inviteToPaste, joinCommand, notSentYet, openInBrowser, pastedInvite, plainName, replyStart, roomActions } from './room'
+import { NAME_FIRST, NAME_RULE, PASTE_A_CODE, inviteMessages, invitePrompt, inviteToPaste, joinCommand, browserOpeners, notSentYet, pastedInvite, plainName, replyStart, roomActions } from './room'
 import { notePress } from './one-yes'
 import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
@@ -1501,6 +1501,23 @@ async function repoOffer($: EngineInterface, v: RoomView): Promise<{ label: stri
 // more. One left up across an update closes as this pane opens: the
 // engine's record, so one left up across a reload is found too.
 const EARLIER_PANE = 'room'
+// Opens a link (the desktop app's claude:// links) with this file's own $,
+// trying room.tsx's commands for the platform in turn.
+async function openChatLink($: EngineInterface, url: string): Promise<boolean> {
+  const platform = await $.session.info().then(
+    info => info.platform,
+    () => undefined,
+  )
+  for (const argv of browserOpeners(platform, url)) {
+    try {
+      if ((await $.process.run(argv, { timeoutMs: 10000 })).exitCode === 0) return true
+    } catch {
+      // Not on this system: the next one.
+    }
+  }
+  return false
+}
+
 async function closeEarlierPane($: EngineInterface): Promise<void> {
   if (!(await $.ui.panes()).some(p => p.id === EARLIER_PANE)) return
   await $.ui.close({ id: EARLIER_PANE })
@@ -1930,7 +1947,7 @@ export const houseHooks: Hooks = on => {
         openCafe: () => void roomActions.cafe().catch(() => undefined),
         // The desktop app's link that opens one of its chats by its id.
         openChat: (id: string) => {
-          if (/^local_[A-Za-z0-9-]{1,64}$/.test(id)) void openInBrowser($, `claude://code/continue?session=${encodeURIComponent(id)}`).catch(() => undefined)
+          if (/^local_[A-Za-z0-9-]{1,64}$/.test(id)) void openChatLink($, `claude://code/continue?session=${encodeURIComponent(id)}`).catch(() => undefined)
         },
         openMove: x =>
           void (async () => {

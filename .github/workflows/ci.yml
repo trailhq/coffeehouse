@@ -64,3 +64,42 @@ jobs:
       # down: where a terminal gap slips in (the script says why).
       - name: Surface check
         run: node plugin/scripts/check-surfaces.mjs
+
+  # The build Claude's plugin directory gets: the plugin with only what
+  # Claude Code loads (claude-code-copy.mjs), the same copy the Release
+  # workflow puts on DIRECTORY_BRANCH for a submission. It is checked as the
+  # directory would check it, and kept as the run's artifact
+  # "coffeehouse-directory" to look over or try before submitting.
+  #
+  # On claude.ai chat, a plugin's local MCP server, hooks and hooks module are
+  # ignored and only its skills load; in Cowork on the person's computer and
+  # in Claude Code all of it runs. The copy is one build for all of them, so
+  # nothing here makes a chat-only plugin.
+  directory:
+    name: Directory build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Write the directory copy
+        run: node plugin/server/scripts/claude-code-copy.mjs "$RUNNER_TEMP/coffeehouse-directory"
+      # The CLI's subset of the directory's checks, on the copy rather than
+      # plugin/, since the copy is what's submitted.
+      - name: The directory's checks in Claude Code
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude plugin validate --profile directory --strict "$RUNNER_TEMP/coffeehouse-directory"
+      # The checklist's rules the CLI leaves to the portal (file count and
+      # sizes, junk files, README and license, command paths, $ across files
+      # in the hooks module). Fails on what would block a submission; what
+      # would only be held for a reviewer is a warning.
+      - name: The directory's other checks
+        run: node plugin/scripts/check-directory.mjs "$RUNNER_TEMP/coffeehouse-directory"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coffeehouse-directory
+          path: ${{ runner.temp }}/coffeehouse-directory
+          include-hidden-files: true
+          retention-days: 14

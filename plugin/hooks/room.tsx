@@ -155,14 +155,19 @@ function startCafe($: EngineInterface, dir: string, parent: string): Cafe {
 
 // Opens a page (an address or a file) in the person's browser, with the
 // opener their system has.
+// The commands that open a link in the person's browser on each platform,
+// tried in order. Pure, so a file that opens links calls $ itself: the plugin
+// directory's validator refuses $ handed to a function in another file.
+export function browserOpeners(platform: string | undefined, url: string): string[][] {
+  return platform === 'macos' ? [['open', url]] : platform === 'windows' ? [['cmd', '/c', 'start', '', url]] : platform === 'wsl' ? [['wslview', url], ['xdg-open', url]] : [['xdg-open', url]]
+}
+
 export async function openInBrowser($: EngineInterface, url: string): Promise<boolean> {
   const platform = await $.session.info().then(
     info => info.platform,
     () => undefined,
   )
-  const openers =
-    platform === 'macos' ? [['open', url]] : platform === 'windows' ? [['cmd', '/c', 'start', '', url]] : platform === 'wsl' ? [['wslview', url], ['xdg-open', url]] : [['xdg-open', url]]
-  for (const argv of openers) {
+  for (const argv of browserOpeners(platform, url)) {
     try {
       if ((await $.process.run(argv, { timeoutMs: 10000 })).exitCode === 0) return true
     } catch {
