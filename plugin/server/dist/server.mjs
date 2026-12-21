@@ -65224,8 +65224,8 @@ function dropVisit(home2, room) {
 
 // src/live-share.mjs
 var HOUR_MS = 60 * 6e4;
-var DEFAULT_HOURS = 24;
-var MAX_HOURS = 168;
+var DEFAULT_HOURS = 3;
+var MAX_HOURS = 24;
 var ANSWERS_AN_HOUR = 30;
 var PAGE_FILE = "page.json";
 var ENDED = { "this shared session expired": "expired", "this coffeehouse was closed": "closed" };
@@ -66889,13 +66889,27 @@ var POST_DENY = [
   "Bash(gh pr merge:*)",
   "Bash(gh pr close:*)",
   "Bash(gh pr edit:*)",
-  // A pull request is an issue too: this comments on it.
+  "Bash(gh pr ready:*)",
+  "Bash(gh pr reopen:*)",
+  "Bash(gh pr lock:*)",
+  "Bash(gh pr unlock:*)",
+  "Bash(gh pr create:*)",
+  // A pull request is an issue too: these comment on it and change it.
   "Bash(gh issue comment:*)",
+  "Bash(gh issue close:*)",
+  "Bash(gh issue reopen:*)",
+  "Bash(gh issue edit:*)",
+  "Bash(gh issue lock:*)",
+  "Bash(gh issue unlock:*)",
+  "Bash(git push:*)",
+  "Bash(git -C * push*)",
   ...API_WRITE_FLAGS.flatMap((flag) => [`Bash(gh api ${flag}*)`, `Bash(gh api * ${flag}*)`])
 ];
 
 // src/review-runner.mjs
 var PUT_OFF_MS = 2 * 60 * 1e3;
+var STEERING_IN_CLAUDE = /* @__PURE__ */ new Set(["hooks", "skills", "commands", "agents"]);
+var OPENED = [".mcp.json", ...["settings.json", "settings.local.json", ...STEERING_IN_CLAUDE].map((n) => path20.join(".claude", n))];
 var PLUGIN_ROOT2 = path20.resolve(path20.dirname(fileURLToPath2(import.meta.url)), "../..");
 var PERSONS = new RegExp(
   "^CLAUDE_(?:" + [

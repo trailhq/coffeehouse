@@ -30,9 +30,18 @@ const PUT_OFF_MS = 2 * 60 * 1000;
 // every `.claude` folder of the copy, at the top or deeper (Claude Code reads
 // nested ones too), its settings (hooks, permissions), hooks, skills,
 // commands and agents; and every `.mcp.json` (MCP servers). The pull
-// request's own versions stay readable in the diff.
+// request's own versions stay readable in the diff. The session is also told to
+// load no project's settings (reviewArgv); this holds without that.
 const STEERING_IN_CLAUDE = new Set(["hooks", "skills", "commands", "agents"]);
 const isSettings = (name) => /^settings.*\.json$/.test(name);
+
+// A name as a disk that ignores case reads it (a Mac's, Windows'): there
+// `.Claude` is `.claude`, and so is a letter Unicode folds to the same one,
+// such as the long s. Compared this way on every disk: elsewhere such a file
+// is never read, and nothing is lost by its going.
+const folded = (name) => name.normalize("NFKC").toUpperCase().toLowerCase();
+// The paths Claude Code opens in a folder, to check that none is left.
+const OPENED = [".mcp.json", ...["settings.json", "settings.local.json", ...STEERING_IN_CLAUDE].map((n) => path.join(".claude", n))];
 
 // Each such path in `dir`, relative to it. A `.claude` that isn't a folder
 // (a link) is listed whole. Links are never followed, so nothing outside the
@@ -48,12 +57,13 @@ function steeringIn(dir) {
     }
     for (const e of entries) {
       const at = rel ? path.join(rel, e.name) : e.name;
-      if (e.name === ".git") continue;
-      if (e.name === ".mcp.json") {
+      const name = folded(e.name);
+      if (name === ".git") continue;
+      if (name === ".mcp.json") {
         found.push(at);
         continue;
       }
-      if (e.name === ".claude") {
+      if (name === ".claude") {
         if (!e.isDirectory()) {
           found.push(at);
           continue;
@@ -62,7 +72,7 @@ function steeringIn(dir) {
         try {
           inner = fs.readdirSync(path.join(dir, at), { withFileTypes: true });
         } catch {}
-        for (const i of inner) if (STEERING_IN_CLAUDE.has(i.name) || isSettings(i.name)) found.push(path.join(at, i.name));
+        for (const i of inner) if (STEERING_IN_CLAUDE.has(folded(i.name)) || isSettings(folded(i.name))) found.push(path.join(at, i.name));
       }
       if (e.isDirectory()) walk(at);
     }
@@ -71,21 +81,40 @@ function steeringIn(dir) {
   return found;
 }
 
+// The first path Claude Code would still open in `dir` or a folder in it, or
+// null. Asked of the disk by the name Claude Code uses, so a spelling of it
+// that `folded` doesn't know is found too.
+function stillOpened(dir) {
+  const there = (p) => fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined;
+  const look = (rel) => {
+    for (const p of OPENED) if (there(path.join(dir, rel, p))) return path.join(rel, p);
+    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      if (!e.isDirectory() || folded(e.name) === ".git") continue;
+      const left = look(path.join(rel, e.name));
+      if (left) return left;
+    }
+    return null;
+  };
+  return look("");
+}
+
 // Removes those from a copy. A link goes as a link: nothing it points at,
 // which may be outside the copy, is touched. Files the commit tracks are
 // marked skip-worktree first, so the review's own git status and diff don't
-// show them as deleted.
+// show them as deleted. Throws when one is still there after: no session is
+// started in such a copy.
 export function disarmCopy(dir) {
   const steering = steeringIn(dir);
-  if (!steering.length) return;
   const git = (args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 10_000 });
   for (let i = 0; i < steering.length; i += 200) {
     const batch = steering.slice(i, i + 200);
-    const tracked = git(["ls-files", "-z", "--", ...batch.map((p) => `:(literal)${p}`)]);
+    const tracked = git(["ls-files", "-z", "--", ...batch.map((p) => `:(literal,icase)${p}`)]);
     const files = tracked.status === 0 ? tracked.stdout.split("\0").filter(Boolean) : [];
     for (let j = 0; j < files.length; j += 200) git(["update-index", "--skip-worktree", "--", ...files.slice(j, j + 200)]);
   }
   for (const p of steering) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
+  const left = stillOpened(dir);
+  if (left) throw new Error(`the pull request's own ${left} couldn't be taken out of the review's copy`);
 }
 
 // A copy of a repository the person already trusts in Claude Code is

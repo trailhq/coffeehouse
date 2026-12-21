@@ -19,8 +19,8 @@ import { dropShare, isPlainName, shares, updateShare } from "./store.mjs";
 import { dropVisit, removeOwnFolder, visits } from "./visits.mjs";
 
 const HOUR_MS = 60 * 60_000;
-export const DEFAULT_HOURS = 24;
-export const MAX_HOURS = 168;
+export const DEFAULT_HOURS = 3;
+export const MAX_HOURS = 24;
 const ANSWERS_AN_HOUR = 30;
 const PAGE_FILE = "page.json";
 // What the relay says to a connection it ends (relay/src/index.js).

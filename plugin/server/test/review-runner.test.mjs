@@ -313,6 +313,25 @@ test("a review copy loses what the pull request could run or steer with, and git
   assert.equal(fs.existsSync(path.join(elsewhere, ".claude", "skills")), true);
 });
 
+test("a review copy loses those files however their names are written, where the disk reads them as the same", () => {
+  const copy = tmp("coffeehouse-runs-copy-");
+  const git = (...a) => execFileSync("git", ["-C", copy, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  // The long s (\u017f) is an s to a Mac's disk, as a capital is.
+  const names = [".Claude/Settings.json", ".Claude/HOOKS/run.sh", ".MCP.json", "a/.claude/\u017fettings.json", "a/.claude/\u017fkills/x/SKILL.md", "a/.mcp.j\u017fon", "b/.CLAUDE/Agents/x.md"];
+  for (const name of [...names, ".Claude/notes.md"]) {
+    fs.mkdirSync(path.dirname(path.join(copy, name)), { recursive: true });
+    fs.writeFileSync(path.join(copy, name), "{}");
+  }
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "c");
+  disarmCopy(copy);
+  for (const name of names) assert.equal(fs.existsSync(path.join(copy, name)), false, name);
+  for (const read of [".claude/settings.json", ".claude/hooks", ".mcp.json", "a/.claude/settings.json", "a/.claude/skills", "a/.mcp.json", "b/.claude/agents"]) assert.equal(fs.existsSync(path.join(copy, read)), false, read);
+  assert.equal(fs.existsSync(path.join(copy, ".Claude", "notes.md")), true);
+  assert.equal(git("status", "--porcelain").toString(), "", "nothing shows as deleted");
+});
+
 test("a copy that can't be checked out fails the run and hands it back", async () => {
   const { home, store } = setup();
   request(store, 1, 7);

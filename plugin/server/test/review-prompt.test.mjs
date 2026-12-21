@@ -157,7 +157,7 @@ test("the command line never bypasses permissions and denies posting", () => {
   const argv = reviewArgv({ claude: "/usr/local/bin/claude", prompt: "hi", resultDir: "/home/sam/.coffeehouse/review-homes/abc", pluginDir: "/plugin" });
   // The whole order: --add-dir takes every argument up to the next option, so
   // the options end before the prompt.
-  assert.deepEqual(argv, ["/usr/local/bin/claude", "--permission-mode", "auto", "--settings", JSON.stringify({ permissions: { deny: POST_DENY } }), "--add-dir", "/home/sam/.coffeehouse/review-homes/abc", "--plugin-dir", "/plugin", "--", "hi"]);
+  assert.deepEqual(argv, ["/usr/local/bin/claude", "--permission-mode", "auto", "--setting-sources", "user", "--settings", JSON.stringify({ permissions: { deny: POST_DENY } }), "--add-dir", "/home/sam/.coffeehouse/review-homes/abc", "--plugin-dir", "/plugin", "--", "hi"]);
   // The run's own folder, where the result is written, is a working folder,
   // and nothing else is added.
   assert.deepEqual(argv.filter((a, i) => argv[i - 1] === "--add-dir"), ["/home/sam/.coffeehouse/review-homes/abc"]);
@@ -173,7 +173,9 @@ test("the command line never bypasses permissions and denies posting", () => {
   // flag before or after the path, and leave reads alone.
   assert.deepEqual(POST_DENY, [
     "Bash(gh pr review:*)", "Bash(gh pr comment:*)", "Bash(gh pr merge:*)", "Bash(gh pr close:*)",
-    "Bash(gh pr edit:*)", "Bash(gh issue comment:*)",
+    "Bash(gh pr edit:*)", "Bash(gh pr ready:*)", "Bash(gh pr reopen:*)", "Bash(gh pr lock:*)", "Bash(gh pr unlock:*)", "Bash(gh pr create:*)",
+    "Bash(gh issue comment:*)", "Bash(gh issue close:*)", "Bash(gh issue reopen:*)", "Bash(gh issue edit:*)", "Bash(gh issue lock:*)", "Bash(gh issue unlock:*)",
+    "Bash(git push:*)", "Bash(git -C * push*)",
     "Bash(gh api -X*)", "Bash(gh api * -X*)", "Bash(gh api --method*)", "Bash(gh api * --method*)",
     "Bash(gh api -f*)", "Bash(gh api * -f*)", "Bash(gh api -F*)", "Bash(gh api * -F*)",
     "Bash(gh api --field*)", "Bash(gh api * --field*)", "Bash(gh api --raw-field*)", "Bash(gh api * --raw-field*)",
