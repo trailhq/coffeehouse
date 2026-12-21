@@ -284,6 +284,12 @@ export function joinCommand(value: string, name: string | null): string | null {
 }
 export const PASTE_A_CODE = 'Paste the invite code, like K7QM-4XPA-9RTW-HD3F.'
 
+// Whose the invite message says will talk: "agents", or the agent it was
+// sent from ("Codex sessions", see invitedToTalk in server/src/agent.mjs).
+// Any short name is taken, so an invite from an agent named after this was
+// written is still read.
+const INVITED = '(?:agents|[A-Z][A-Za-z ]{0,23} sessions)'
+
 // An invite as pasted, whole or only its code: what join takes, and the
 // coffeehouse's name where the invite message says it ("Join <name> so our
 // agents can talk"). The name is a teammate's words: plain letters only,
@@ -292,14 +298,14 @@ export type PastedInvite = { invite: string; house: string | null }
 export function pastedInvite(value: string): PastedInvite | null {
   const command = joinCommand(value, null)
   if (!command) return null
-  const said = (value.match(/\bJoin (.{1,60}?) so our agents can talk\b/)?.[1] ?? '').replace(/[^A-Za-z0-9 .'_-]/g, '').trim().slice(0, 40)
+  const said = (value.match(new RegExp(`\\bJoin (.{1,60}?) so our ${INVITED} can talk\\b`))?.[1] ?? '').replace(/[^A-Za-z0-9 .'_-]/g, '').trim().slice(0, 40)
   return { invite: command.slice('/coffeehouse:join '.length), house: said && said.toLowerCase() !== 'my coffeehouse' ? said : null }
 }
 
 // A prompt that is an invite and nothing else: the message Copy invite
 // copies (its sentence, then the npx join line), that line alone, or a bare
 // code. Anything more is the person's own request, and is left to the chat.
-const INVITE_LINE = /^(?:Join .{1,80} so our agents can talk\. Paste this into Claude Code or Codex, or run it in a terminal:\s*)?npx @trailhq\/coffeehouse join \S+$/
+const INVITE_LINE = new RegExp(`^(?:Join .{1,80} so our ${INVITED} can talk\\. Paste this into Claude Code or Codex, or run it in a terminal:\\s*)?npx @trailhq\\/coffeehouse join \\S+$`)
 export function invitePrompt(text: string): PastedInvite | null {
   // A host's own notes ride in front of what the person typed (the desktop
   // app's, in system-reminder tags): they aren't the person's words.

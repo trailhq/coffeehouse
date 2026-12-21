@@ -254,18 +254,30 @@ export function isWholeInvite(message) {
   return /^(https?:\/\/\S+|npx @trailhq\/coffeehouse join \S+)$/m.test(String(message));
 }
 
+// Whose an invite says will talk: the sender's own agent where the room has
+// a word for it ("our Codex sessions", as agentName gives it), so an invite
+// sent from Codex reads as one from Codex; else "our agents", as every
+// invite said before. Only the room's own words reach the invite. The room
+// pane reads the sentence back (INVITED in plugin/hooks/room.tsx): change
+// the two together.
+function invitedToTalk(agent) {
+  if (!AGENTS.some(([word]) => word === agent)) return "agents";
+  return `${agent === "Claude" ? "Claude Code" : agent} sessions`;
+}
+
 // With a code, the invite is the npx join: a teammate pastes it into any
 // agent, with or without Coffeehouse, or runs it in a terminal, and it
 // installs Coffeehouse if it's missing, then joins. A link (`link`) is no
 // longer sent: an agent without Coffeehouse can't read the code after its #.
 // It names the coffeehouse where it has a name (`house`, already cleaned by
-// the caller), and is two lines: what to do, and the command. That a
-// one-time invite works once, within 12 hours, is said to the person who
-// sends it (the caveat under the invite), not in the message.
-export function inviteText(invite, { code = null, house = "" } = {}) {
+// the caller) and the agent it is sent from (`agent`, see invitedToTalk),
+// and is two lines: what to do, and the command. That a one-time invite
+// works once, within 12 hours, is said to the person who sends it (the
+// caveat under the invite), not in the message.
+export function inviteText(invite, { code = null, house = "", agent = null } = {}) {
   if (code) {
     return [
-      `Join ${String(house).trim() || "my coffeehouse"} so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:`,
+      `Join ${String(house).trim() || "my coffeehouse"} so our ${invitedToTalk(agent)} can talk. Paste this into Claude Code or Codex, or run it in a terminal:`,
       `${JOIN_COMMAND} ${code}`,
     ].join("\n");
   }
