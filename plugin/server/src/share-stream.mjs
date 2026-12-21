@@ -96,13 +96,16 @@ async function freshPage({ share, entries, upload }) {
     return "no page";
   }
   const { outside: _o, ...meta } = page;
-  const all = [...(page.entries ?? []), ...entries.slice(share.stream.start ?? 0)];
+  const since = entries.slice(share.stream.start ?? 0);
+  const all = [...(page.entries ?? []), ...since];
   const starts = all.flatMap((e, i) => (e.kind === "user" ? [i] : []));
   let drop = 0;
   for (let i = 0; i < PAGE_TRIES; i++) {
     const from = drop ? (starts[drop] ?? all.length) : 0;
     const kept = drop ? [{ kind: "gap", turns: drop }, ...all.slice(from)] : all;
-    const sealed = await sealSnapshot({ ...meta, entries: kept }, share.pageKey);
+    // streamed: how many of the stream's entries the page holds, so the shared
+    // page shows the rest from the room and nothing twice.
+    const sealed = await sealSnapshot({ ...meta, entries: kept, streamed: since.length }, share.pageKey);
     const put = await upload(sealed.data);
     if (put !== "too big") return put;
     drop = Math.min(starts.length - 1, Math.max(drop + 1, Math.ceil((drop + starts.length) / 2)));

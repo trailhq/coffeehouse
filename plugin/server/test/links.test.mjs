@@ -436,6 +436,14 @@ test("a visitor who wrote is asked about once, and one on an older plugin can on
   assert.deepEqual(after.share?.asking, [], JSON.stringify(after).slice(0, 400));
 });
 
+test("a visitor writing from the shared page itself can drive, with no plugin version", () => {
+  const { at } = sharing({ messages: [{ ...Q1, client: { name: "coffeehouse-web", version: "1" } }, { ...Q2, client: { name: "someone-else", version: "1" } }] });
+  const s = run(at, ["status", "--pane", `--house=${HOUSE}`]);
+  assert.deepEqual(s.share.asking, [{ name: "Maint", canDrive: true }, { name: "Bea", canDrive: false }]);
+  assert.equal(run(at, ["share-allow", HOUSE, "Maint", "drive"]).ok, true);
+  assert.equal(run(at, ["share-allow", HOUSE, "Bea", "drive"]).ok, false);
+});
+
 test("two visitors, one let drive: only that one's messages drive", () => {
   const { links, link, at } = sharing({ messages: [{ ...Q1, version: "0.1.78" }, { ...Q2, version: "0.1.78" }] });
   run(at, ["share-allow", HOUSE, "Bea", "drive"]);

@@ -94,6 +94,7 @@ test("the shared session's transcript is read, cleaned, sent, and the page broug
   assert.ok(!sent[0].body.includes("coffeehouse"), "Coffeehouse's own steps never go");
   const opened = await openSnapshot(page, s.pageKey);
   assert.deepEqual(opened.entries.map((e) => e.text ?? e.input.command), ["before", "run it", "npm test", "all pass"]);
+  assert.equal(opened.streamed, 3, "the page says how much of the stream it holds, so the shared page doesn't show it twice");
   assert.equal(s.share().stream.sent, 4);
   await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T + 60_000 });
   assert.equal(sent.length, 1, "nothing twice, also after a restart (kept in the share's record)");

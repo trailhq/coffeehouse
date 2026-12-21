@@ -182,7 +182,11 @@ export function visitorWay(share, name) {
 // Whether this message is a visitor's the host lets drive.
 export const drives = (share, m) => Boolean(m) && visitorWay(share, m.from) === "drive";
 
-const canDrive = (version) => isVersion(version) && !newerVersion(DRIVE_SINCE, version);
+// The shared page sends as this client (unpair-website, room-client.ts): it
+// shows what the session does by itself, so it can drive whatever version.
+export const WEB_CLIENT = "coffeehouse-web";
+const fromPage = (m) => m?.client?.name === WEB_CLIENT;
+const canDrive = (version, web = false) => web || (isVersion(version) && !newerVersion(DRIVE_SINCE, version));
 
 // The visitors who wrote in this share and that the host hasn't decided on,
 // first to write first: { name, canDrive }, from the newest version each
@@ -191,9 +195,10 @@ export function askingVisitors(share, store) {
   const latest = new Map();
   for (const m of store.messages()) {
     if (m.from === share.name || m.status || !isPlainName(m.from)) continue;
-    latest.set(m.from, latest.has(m.from) && !m.version ? latest.get(m.from) : m.version ?? null);
+    const before = latest.get(m.from);
+    latest.set(m.from, { version: before && !m.version ? before.version : m.version ?? null, web: Boolean(before?.web) || fromPage(m) });
   }
-  return [...latest].filter(([name]) => visitorWay(share, name) === null).map(([name, version]) => ({ name, canDrive: canDrive(version) }));
+  return [...latest].filter(([name]) => visitorWay(share, name) === null).map(([name, { version, web }]) => ({ name, canDrive: canDrive(version, web) }));
 }
 
 // The host's Allow or Talk only for one visitor who wrote in the share.
@@ -204,7 +209,7 @@ export function allowVisitor(home, store, room, name, how) {
   if (!share || !WAYS.includes(how) || !isPlainName(name)) return false;
   const wrote = store.messages().filter((m) => m.from === name && !m.status);
   if (!wrote.length) return false;
-  if (how === "drive" && !canDrive(wrote.findLast((m) => m.version)?.version)) return false;
+  if (how === "drive" && !canDrive(wrote.findLast((m) => m.version)?.version, wrote.some(fromPage))) return false;
   updateShare(home, room, (s) => ({ ...s, visitors: { ...(s.visitors ?? {}), [name]: how } }));
   return true;
 }
