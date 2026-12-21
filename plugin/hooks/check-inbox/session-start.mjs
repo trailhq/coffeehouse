@@ -5,13 +5,20 @@ import { cleanLabel } from "../../server/src/invite.mjs";
 import { answerFor } from "../../server/src/people.mjs";
 import { modeOf } from "../../server/src/mode.mjs";
 import { otherHouses, isRoomName, homeDir, settings } from "../../server/src/store.mjs";
-import { emit, FEATURES, house, room, store } from "./setup.mjs";
+import { emit, FEATURES, focused, house, room, store } from "./setup.mjs";
+import { movedLine, takeMoveChange } from "./focus.mjs";
 import { noteRoomTold, q } from "./shared.mjs";
 import { forYou, noteTold, quiet, summary, unread } from "./turn.mjs";
 
 // A session starts in a room: what its agent is told.
 export function sessionStart() {
   const lines = startLines();
+  // A session the pane moved (before a /clear, say) starts where it was
+  // moved, and its agent hears so; one whose move was dropped (the
+  // coffeehouse picked is gone) hears that instead.
+  const change = takeMoveChange();
+  if (focused) lines.unshift(movedLine({ to: focused }));
+  else if (change && "gone" in change) lines.unshift(movedLine(change));
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 }
 

@@ -11,6 +11,7 @@ import { MAIN_ROOM, isRoomName, autoJoinNote, homeDir, isPlainName, noteAutoJoin
 import { actsNamesFor } from "./checks.mjs";
 import { otherHousesLine } from "./for-you.mjs";
 import { startLines } from "./session-start.mjs";
+import { moveNote } from "./focus.mjs";
 import { emit, FEATURES, house, input, MINE, room, store, UPDATE_STEPS } from "./setup.mjs";
 import { newerAvailable, q, roomChanged, sessionKey } from "./shared.mjs";
 import { claudeCode, forYou, lateStart, noteTold, summary, unread } from "./turn.mjs";
@@ -44,6 +45,10 @@ export function quietPrompt() {
 // A prompt: what the agent is told of the room before it answers.
 export function promptNotes() {
   const lines = [];
+  // The pane moved this session to another coffeehouse, or back, or the one
+  // it was moved to is gone, since the agent's last prompt: one line says so.
+  const switched = moveNote();
+  if (switched) lines.push(switched);
   // The room this folder is in changed since this session's agent was last
   // told (the pane's room rows switch it without a turn): one line says so.
   const toldRoom = room ? house.hookState().roomTold?.[sessionKey()] : undefined;

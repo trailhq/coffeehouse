@@ -95,7 +95,8 @@ export type Status = {
   // The person's other coffeehouses, quiet ones too (absent from older
   // scripts, and when there is none).
   // `home`: this folder's own, listed while the pane shows another.
-  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown; kind?: unknown }[]
+  // `here`: a repo in the folder this session works in.
+  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown; kind?: unknown; here?: unknown }[]
   // The coffeehouse shown, when the pane asked for another one.
   lookingAt?: unknown
   // That coffeehouse is one made for a session the person shared.
@@ -105,6 +106,9 @@ export type Status = {
   share?: unknown
   visit?: unknown
   sessions?: { shared?: unknown; visiting?: unknown }
+  // The switcher moved this session here: the folder's own coffeehouse.
+  ownHouse?: unknown
+  moved?: unknown
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -271,7 +275,7 @@ export function otherHouses(s: Pick<Status, 'houses'>): OtherHouse[] {
     if (!name || h.kind) return []
     const forMe = typeof h.forMe === 'number' && Number.isFinite(h.forMe) && h.forMe > 0 ? Math.floor(h.forMe) : 0
     const from = text(h.ask?.from, 40)
-    return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null, ...(h.home === true ? { home: true } : {}) }]
+    return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null, ...(h.home === true ? { home: true } : {}), ...(h.here === true ? { here: true } : {}) }]
   })
 }
 
@@ -309,7 +313,10 @@ export function sharedSessions(s: Pick<Status, 'sessions'>): SharedSessions | nu
 
 export function roomView(s: Status): RoomView {
   const sessions = sharedSessions(s)
-  if (!s.inRoom) return { kind: 'outside', ...(sessions ? { sessions } : {}) }
+  if (!s.inRoom) {
+    const houses = otherHouses(s)
+    return { kind: 'outside', ...(houses.length ? { houses } : {}), ...(sessions ? { sessions } : {}) }
+  }
   const [share] = sharedOf(s.share)
   const [visit] = visitOf(s.visit)
   const people = s.people ?? []
@@ -334,6 +341,8 @@ export function roomView(s: Status): RoomView {
     ...(sessions ? { sessions } : {}),
     ...(share ? { share } : {}),
     ...(visit ? { visit } : {}),
+    ...(typeof s.ownHouse === 'string' && s.ownHouse.trim() ? { ownHouse: s.ownHouse.trim().slice(0, 60) } : {}),
+    ...(s.moved === true ? { moved: true } : {}),
     members: (s.members ?? [])
       .filter(m => typeof m?.name === 'string')
       .map(m => ({

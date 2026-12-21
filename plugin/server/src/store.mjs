@@ -14,11 +14,12 @@
 //                     reads (teammate name -> how far they've read)  (written by the server)
 //   hook-state.json   notifiedSeq, wakeSeq, ...               (written by the hooks)
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { repoInvite } from "./invite.mjs";
+import { cleanLabel, repoInvite } from "./invite.mjs";
 
 const ASKED_FILE = "asked-reviews.json";
 // Longer than git, gh and the connection's next round of looking take.
@@ -209,6 +210,27 @@ export function saveGithubSignIn(home, relayUrl, clientId, entry) {
   const tmp = path.join(home, `${GITHUB_FILE}.${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
   fs.renameSync(tmp, path.join(home, GITHUB_FILE));
+}
+
+// The name the person goes by on this computer: the one they last started or
+// joined a coffeehouse as, kept in settings.json ("name"), so a start, join
+// or repo room joined by itself later uses it and they are one name in every
+// coffeehouse. null when none is kept, or it isn't a plain name.
+export function keptName(home) {
+  try {
+    const name = settings(home).name;
+    return isPlainName(name) && name.trim() ? name.trim() : null;
+  } catch {
+    return null;
+  }
+}
+export function keepName(home, name) {
+  if (!isPlainName(name) || !name.trim() || keptName(home) === name.trim()) return;
+  try {
+    updateSettings(home, { name: name.trim() });
+  } catch {
+    // An unwritable settings file only means the name isn't offered next time.
+  }
 }
 
 export function updateSettings(home, patch) {
@@ -415,7 +437,7 @@ function cloneFolderOf(dir) {
 
 // Whether `dir` is `parent` or a folder inside it, after links are resolved
 // (Store keeps the resolved path, and /tmp is /private/tmp on macOS).
-function isWithin(dir, parent) {
+export function isWithin(dir, parent) {
   const rel = path.relative(realOrResolved(parent), realOrResolved(dir));
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
@@ -447,10 +469,89 @@ export function bindSession(home, pid, projectDir, pluginVersion = null, pluginR
   const version = isVersion(pluginVersion) ? pluginVersion : null;
   const root = typeof pluginRoot === "string" && path.isAbsolute(pluginRoot) ? pluginRoot : null;
   if (boundProjectDir(home, pid) === projectDir && boundPluginVersion(home, pid) === version && boundPluginRoot(home, pid) === root) return;
+  // What else the file keeps (a move from the pane, see focusSession) stays.
+  const { pluginVersion: _was, pluginRoot: _root, ...rest } = readClaudeSession(home, pid);
+  writeSession(home, pid, { ...rest, projectDir, ...(version && { pluginVersion: version }), ...(root && { pluginRoot: root }) });
+}
+
+// The coffeehouse the person moved this session to from the pane: another
+// one of theirs. Kept as its folder, which coffeehouse it is (picked.key, see
+// houseKey), its name and when. The session's hooks and its server then use
+// that folder (see sessionFocus) while projectDir keeps the folder it really
+// works in, which the hooks go on recording. null clears it. One session
+// only: others in the same folder stay where they are.
+export function focusSession(home, pid, folder, picked = null) {
+  if (!/^\d+$/.test(String(pid))) throw new Error(`coffeehouse: CLAUDE_PID is not a process id: ${pid}`);
+  const { focus: _f, focusKey: _k, focusName: _n, focusAt: _a, ...rest } = readClaudeSession(home, pid);
+  const key = typeof picked?.key === "string" && picked.key ? picked.key : null;
+  writeSession(home, pid, folder && key ? { ...rest, focus: folder, focusKey: key, focusName: typeof picked.name === "string" ? picked.name : "", focusAt: Date.now() } : rest);
+}
+
+// A new process with this id starts with no move and nothing told about one:
+// what is kept was an earlier process's, which had the same id.
+export function forgetFocus(home, pid) {
+  if (!/^\d+$/.test(String(pid))) throw new Error(`coffeehouse: CLAUDE_PID is not a process id: ${pid}`);
+  const saved = readClaudeSession(home, pid);
+  if (!["focus", "focusKey", "focusName", "focusAt", "focusTold"].some((k) => k in saved)) return;
+  const { focus: _f, focusKey: _k, focusName: _n, focusAt: _a, focusTold: _t, ...rest } = saved;
+  writeSession(home, pid, rest);
+}
+
+// The folder of the coffeehouse this session was moved to, while the
+// coffeehouse picked is still there; null when it wasn't moved, or that
+// coffeehouse was left. Another coffeehouse started in its folder since is
+// not the one picked, so it doesn't count.
+// since: when the session's process started, when known. A move kept before
+// then was an earlier process's, which had the same id.
+export function sessionFocus(home, pid, since = null) {
+  const saved = readClaudeSession(home, pid);
+  return pickedStill(home, saved, since) ? saved.focus : null;
+}
+
+function pickedStill(home, saved, since) {
+  if (typeof saved.focus !== "string" || !saved.focus || typeof saved.focusKey !== "string" || !saved.focusKey) return false;
+  if (since != null && !(Number(saved.focusAt) >= since)) return false;
+  try {
+    const room = new Store(home, saved.focus).room();
+    return Boolean(room) && houseKey(room) === saved.focusKey;
+  } catch {
+    return false;
+  }
+}
+
+// Whether this session's agent has yet to hear that the pane moved it:
+// { to } with the folder it is in now (null: back in its own), once per
+// move; null when there's nothing new to say. A move whose coffeehouse is
+// gone is dropped here, and said once: { to: null, gone } with that
+// coffeehouse's name (null when it had none).
+export function focusChange(home, pid) {
+  const saved = readClaudeSession(home, pid);
+  if (typeof saved.focus === "string" && saved.focus && !pickedStill(home, saved, null)) {
+    const { focus: _f, focusKey: _k, focusName, focusAt: _a, ...rest } = saved;
+    writeSession(home, pid, { ...rest, focusTold: "" });
+    return { to: null, gone: typeof focusName === "string" && focusName ? focusName : null };
+  }
+  const now = pickedStill(home, saved, null) ? saved.focus : null;
+  const told = typeof saved.focusTold === "string" && saved.focusTold ? saved.focusTold : null;
+  if (now === told) return null;
+  writeSession(home, pid, { ...saved, focusTold: now ?? "" });
+  return { to: now };
+}
+
+function readClaudeSession(home, pid) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8"));
+    return saved && typeof saved === "object" ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSession(home, pid, data) {
   const file = sessionFile(home, pid);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(version && { pluginVersion: version }), ...(root && { pluginRoot: root }) }), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify(data), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
 }
 
@@ -497,6 +598,20 @@ export function pruneSessions(home) {
     const pid = Number(name.replace(/\.json$/, ""));
     if (!Number.isInteger(pid) || isAlive(pid)) continue;
     fs.rmSync(path.join(home, "sessions", name), { force: true });
+  }
+}
+
+// When a process started, in ms, to tell it from an earlier one that had the
+// same id; null where ps can't say (Windows), or the process is gone. To the
+// second: ps says no more.
+export function processStartedAt(pid) {
+  if (process.platform === "win32" || !/^\d+$/.test(String(pid))) return null;
+  try {
+    const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "C" } }).trim();
+    const at = Date.parse(out);
+    return Number.isFinite(at) ? at : null;
+  } catch {
+    return null;
   }
 }
 
@@ -1053,12 +1168,17 @@ export function houseKey(room) {
 // in <home>/projects: one per coffeehouse, however many folders joined it
 // (a repo's clones), the shortest path kept. A folder that is gone, or a
 // spare one, holds none. Read from those files alone, never git: the hooks
-// ask on every poll. [{ key, name, aliases, folder, kind, store }], by name.
-// name: the folder's name, as people call a repo ("assign"), with the
-// folder above it when two share one. aliases: that name, the folder's
-// name and the coffeehouse's own label, lowercase, for finding it by what
-// the person typed. kind: "share" for a session they shared, "visit" for one
-// they joined, null for a coffeehouse of a project.
+// ask on every poll. [{ key, name, aliases, folder, folders, kind, store }], by
+// name. folder: the shortest of its folders, whose store it comes with;
+// folders: all of them. name: what the coffeehouse is called, the same
+// whichever folder joined it: its own label from any of its folders (a
+// repo's published name), else its repo's name as the status hook worked
+// it out and kept (name.json, see rememberHouseName), else the folder's
+// name. Two by one name get the folder above theirs. aliases: that name,
+// the bare name and every folder's name, lowercase, so what the person
+// called it before (a clone's folder) still finds it. kind: "share" for a
+// session they shared, "visit" for one they joined, null for a coffeehouse
+// of a project.
 export function yourHouses(home) {
   const projects = path.join(home, "projects");
   let dirs;
@@ -1078,26 +1198,45 @@ export function yourHouses(home) {
     const key = houseKey(room);
     const folder = room?.projectDir;
     if (!key || typeof folder !== "string" || !isPlainName(room.name) || isSpareFolder(folder) || !fs.existsSync(folder)) continue;
-    const was = byKey.get(key);
-    if (was && was.folder.length <= folder.length) continue;
-    const store = new Store(home, folder);
     // Only the folder whose state this is: a moved or copied file isn't.
-    if (store.dir !== path.join(projects, d)) continue;
-    byKey.set(key, { key, folder, label: typeof room.label === "string" ? room.label : "", store });
+    if (new Store(home, folder).dir !== path.join(projects, d)) continue;
+    // A name as the switcher can show it and hand back (cleanLabel); the
+    // label as it was typed still finds the coffeehouse.
+    const typed = typeof room.label === "string" ? room.label.trim() : "";
+    const label = cleanLabel(typed);
+    let kept = "";
+    try {
+      const n = JSON.parse(fs.readFileSync(path.join(projects, d, "name.json"), "utf8"))?.name;
+      if (typeof n === "string") kept = cleanLabel(n);
+    } catch {
+      // Not worked out yet for this folder.
+    }
+    const h = byKey.get(key) ?? { key, folders: [] };
+    h.folders.push({ folder, label, kept, typed });
+    byKey.set(key, h);
   }
-  const houses = [...byKey.values()];
+  const houses = [...byKey.values()].map((h) => {
+    h.folders.sort((a, b) => a.folder.length - b.folder.length);
+    const first = (field) => h.folders.find((f) => f[field])?.[field] ?? "";
+    const folder = h.folders[0].folder;
+    return { key: h.key, folder, entries: h.folders, bare: (first("label") || first("kept") || path.basename(folder)).slice(0, 60) };
+  });
   const kindOf = (folder) => {
     const at = path.dirname(folder);
     const under = (name) => [home, realOf(home)].some((h) => path.join(h, name) === at);
     return under("shares") ? "share" : under("visits") ? "visit" : null;
   };
-  const base = (h) => path.basename(h.folder);
-  const shared = (h) => houses.filter((o) => base(o).toLowerCase() === base(h).toLowerCase()).length > 1;
+  const shared = (h) => houses.filter((o) => o.bare.toLowerCase() === h.bare.toLowerCase()).length > 1;
+  const lower = (names) => [...new Set(names.filter(Boolean).map((a) => a.toLowerCase()))];
   return houses
     .map((h) => {
-      const name = (shared(h) ? `${path.basename(path.dirname(h.folder))}/${base(h)}` : base(h)).slice(0, 60);
-      const aliases = [...new Set([name, base(h), h.label.trim()].filter(Boolean).map((a) => a.toLowerCase()))];
-      return { key: h.key, name, aliases, folder: h.folder, kind: kindOf(h.folder), store: h.store };
+      const name = (shared(h) ? `${path.basename(path.dirname(h.folder))}/${path.basename(h.folder)}` : h.bare).slice(0, 60);
+      // What it was called before names came from repos: its folders' names.
+      // findHouse tries these after the current names, before the rest.
+      const oldNames = lower(h.entries.map((f) => path.basename(f.folder)));
+      // A repo name it shares with another coffeehouse finds neither.
+      const aliases = lower([name, shared(h) ? "" : h.bare, ...oldNames, ...h.entries.map((f) => f.typed)]);
+      return { key: h.key, name, aliases, oldNames, repoName: h.bare.toLowerCase(), folder: h.folder, folders: h.entries.map((f) => f.folder), kind: kindOf(h.folder), store: new Store(home, h.folder) };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -1126,8 +1265,11 @@ export function findHouse(houses, typed) {
     .replace(/^#/, "")
     .toLowerCase();
   if (!want) return { why: "no coffeehouse named" };
-  const exact = houses.filter((h) => h.name.toLowerCase() === want);
-  const hits = exact.length ? exact : houses.filter((h) => h.aliases.includes(want));
+  // Its name now first, then a name it had before (its folder's), then the
+  // rest: a label as typed, or a repo name no other coffeehouse shares. Last,
+  // a repo name two share, which says there's more than one.
+  const tiers = [(h) => h.name.toLowerCase() === want, (h) => (h.oldNames ?? []).includes(want), (h) => h.aliases.includes(want), (h) => h.repoName === want];
+  const hits = tiers.map((t) => houses.filter(t)).find((found) => found.length) ?? [];
   if (hits.length === 1) return { house: hits[0] };
   const all = houses.map((h) => `"${h.name}"`).join(", ");
   if (hits.length > 1) return { why: `more than one of your coffeehouses is called "${want}": ${hits.map((h) => `"${h.name}" (${h.folder})`).join(", ")}` };

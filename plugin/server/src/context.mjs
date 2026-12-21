@@ -18,7 +18,7 @@ import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { fetchCode } from "./relay-client.mjs";
 import { resolveInvite } from "./codes.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { Store, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, isAgentSessionId, homeDir, oldHomes, projectDirFrom } from "./store.mjs";
+import { Store, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, isAgentSessionId, homeDir, oldHomes, processStartedAt, projectDirFrom, sessionFocus } from "./store.mjs";
 
 // What gh said about earlier reviews on GitHub, kept for this process.
 export const askedReviews = askedReviewCache();
@@ -55,6 +55,10 @@ export const START_OR_JOIN = FEATURES.commands ? "Start one with /coffeehouse:st
 for (const oldHome of oldHomes()) {
   for (const key of adoptRooms(home, oldHome)) log(`coffeehouse: moved project ${key}'s room from ${oldHome} into ${home}`);
 }
+// When the agent's process (HOST_PID) started: a move the pane kept for its
+// id before then was an earlier process's (the id was reused), and this
+// session never chose it. Read once, since it can't change.
+const HOST_STARTED = FEATURES.serverWake ? null : processStartedAt(HOST_PID);
 // The folder of the Codex session this server serves (see currentProjectDir).
 export let sessionDir = null;
 // That session's id, for the plugin version its hooks record.
@@ -84,7 +88,9 @@ export function currentProjectDir() {
     }
     return sessionDir ?? PLUGIN_ROOT;
   }
-  return boundProjectDir(home, HOST_PID) ?? projectDirFrom();
+  // A session the person moved to another coffeehouse of theirs from the
+  // pane (focusSession) uses that coffeehouse's folder, as its hooks do.
+  return sessionFocus(home, HOST_PID, HOST_STARTED) ?? boundProjectDir(home, HOST_PID) ?? projectDirFrom();
 }
 
 // The version of the plugin's files this session's hooks run from, as they
@@ -164,7 +170,7 @@ export const HOUSE = z
   .max(60)
   .optional()
   .describe(
-    'Only when the user names another coffeehouse of theirs on this computer, by its name (the room tool\'s list names them; usually its repo\'s folder, like "assign"). Left out: this folder\'s coffeehouse. When a name could be a room here or another coffeehouse, ask the user which.',
+    'Only when the user names another coffeehouse of theirs on this computer, by its name (the room tool\'s list names them; usually its repo\'s name, like "assign"). Left out: this folder\'s coffeehouse. When a name could be a room here or another coffeehouse, ask the user which.',
   );
 
 // The rooms this folder's repo already has (repo.mjs), kept for the join tool's
