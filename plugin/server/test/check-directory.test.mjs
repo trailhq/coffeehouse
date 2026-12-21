@@ -81,8 +81,11 @@ test("a function that receives $, named other than in a call, is caught", () => 
     "const ok = { doSet: style => void setFaces($, style) }",
     "// setFaces in a comment",
     "const said = 'setFaces in a string'",
+    "import { atom, update } from 'claude-code'",
+    "type S = { update?: string; 'update'?: string }",
+    "void update($, k, () => 1)",
   ].join("\n");
-  assert.deepEqual(sharedDollarNames("hooks/a.tsx", src), ["hooks/a.tsx:2 names setFaces, which receives $, other than in a call"]);
+  assert.deepEqual(sharedDollarNames("hooks/a.tsx", src), ["hooks/a.tsx:2 names setFaces, which receives $, other than in a call", "hooks/a.tsx:7 names update, which receives $, other than in a call"]);
 });
 
 test("a .tsx file that names something h or Fragment is caught", () => {

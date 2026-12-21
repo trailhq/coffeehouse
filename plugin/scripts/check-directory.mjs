@@ -92,14 +92,19 @@ export function crossFileDollar(file, src) {
 }
 
 // The portal also refuses a hooks file where a function that receives $ is
-// named anywhere other than in a plain call, such as an object key or a
+// (or is imported from "claude-code") named anywhere other than in a plain call, such as an object key or a
 // parameter of the same name ("key: x => void key($, x)"), since it can't tell
 // the name means that function. Strings and comments don't count.
 export function sharedDollarNames(file, src) {
+  // Also the names imported from "claude-code" (read, update, atom), which
+  // the portal treats the same way.
   const names = [...src.matchAll(/(?:^|\n)\s*(?:export\s+)?(?:async\s+)?function\s+([\w$]+)\s*(?:<[^>]*>)?\(\s*\$\s*[:,)]/g)].map((m) => m[1]);
+  for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]claude-code['"]/g)) {
+    names.push(...m[1].split(",").map((p) => p.trim().split(/\s+as\s+/).pop()).filter(Boolean));
+  }
   const problems = [];
   src.split("\n").forEach((raw, i) => {
-    const line = raw.replace(/\/\/.*$/, "").replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""');
+    const line = raw.replace(/\/\/.*$/, "").replace(/>[^<>{}]*</g, "><").replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""');
     if (/^\s*import\b/.test(line)) return;
     for (const name of names) {
       for (const m of line.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g"))) {

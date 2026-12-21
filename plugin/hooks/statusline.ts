@@ -136,7 +136,7 @@ type Status = {
   answeredForYou?: Quoted[]
   waitingOn?: Waiting[]
   away?: string[]
-  update?: string | null
+  'update'?: string | null
   latest?: { seq: number; from: string; kind: string } | null
   // The part of `unread` meant for me (addressed to me, answering my
   // question, or @mentioning me): only this pops up and wakes the session.
@@ -262,7 +262,7 @@ export type Headline = {
   elsewhere?: string
   // The unread count is the main item itself, so it isn't said twice.
   unreadLeads?: boolean
-  update?: string
+  'update'?: string
   // What the button at the end says before the command, in place of
   // `Open the room`: the next step, where the line has one.
   action?: string
@@ -563,7 +563,7 @@ export function headline(s: Status): Headline | undefined {
   }
   const elsewhere = elsewhereText()
   const inRoom = s.room && (s.room !== 'main' || (s.elsewhere ?? []).length) ? { room: s.room } : {}
-  const rest = { unread, ...inRoom, ...(elsewhere ? { elsewhere } : {}), ...(s.update ? { update: s.update } : {}) }
+  const rest = { unread, ...inRoom, ...(elsewhere ? { elsewhere } : {}), ...(s.update ? { 'update': s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
   const waitedOn = (w: Waiting) => (w.who.length ? w.who : ['the room'])
   const notes: Required<Pick<Notes, 'answered' | 'waiting'>> = {
