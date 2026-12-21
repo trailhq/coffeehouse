@@ -178,7 +178,7 @@ function alreadyInRoom() {
 }
 
 // Start and join without a name, and none kept on this computer.
-const NO_NAME = (what) => `No name to ${what} as yet. Ask the user what name teammates should see, then ${what} again with it.`;
+const NO_NAME = (what) => `No name to ${what} as yet. Ask the user "What name do you want to join with?" (a person's name, not the agent's), then ${what} again with it.`;
 // A start or join that used the name the person goes by on this computer
 // says so first, so the agent can tell them which name teammates see.
 const asUsual = (given, name, done) => (given === undefined ? `${done} as "${name}", the name you use on this computer. Say so to the user in your line about it.\n\n` : "");
@@ -189,14 +189,15 @@ export function registerStartJoin(tool) {
     {
       description:
         "Create a new coffeehouse for this project and return an invite for the user to send a teammate by direct message. " +
-        "Use only when the user asks to start pairing.",
+        "Use only when the user asks to start pairing." +
+        " Before asking the user anything, call the status tool: if it asks for Coffeehouse's hooks, show that first and ask your questions only once they say it's done; if it says this folder is already in a coffeehouse, say so and ask whether to keep it before anything else.",
       inputSchema: {
-        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave it out to use the name they go by on this computer (the one they last started or joined as); the answer says which, or asks for one when there is none."),
+        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave it out to use the name they go by on this computer (the one they last started or joined as); the answer says which, or asks for one when there is none. When you ask for it, ask exactly \"What name do you want to join with?\", together with any other question you have (one set of questions, this one first); a person's name, never the agent's (Coffeehouse adds the agent's name after it)"),
         visibility: z
           .enum(["public", "private"])
           .optional()
           .describe(
-            "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them. Left out (by older callers and scripts), the room is public.",
+            "Ask the user every time, in the same set of questions as their name, right after it, exactly as \"Should this coffeehouse be private or public?\", listing Private first: Private (recommended): a new invite for each person, which works once, within 12 hours. Public: one invite that keeps working, so anyone you share it with can join. Ask it in just those two lines. Never choose for them. Left out (by older callers and scripts), the room is public.",
           ),
         share_with_repo: z
           .boolean()
@@ -254,19 +255,19 @@ export function registerStartJoin(tool) {
       quietSignIn(room);
       // A repo's file chose the relay: say so, since the person didn't.
       const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
-      const kind = visibility === "private" ? "Private coffeehouse started, with its first room, main: each invite works once, for one person. " : "Coffeehouse started, with its first room, main. ";
       // Who can find it, said plainly: joinable from the repo's clones only on
       // the person's choice; else, in a repo, they're told whom to ask.
       const listing = repoListing(room);
       const inRepo = listing && rootCommits(store.projectDir).length > 0;
       const found = !inRepo
-        ? "Only people you send the code to can join. "
+        ? ""
         : listing === "join" && visibility === "public"
-          ? "People who work in this repo are offered it from their clones. "
-          : `Only people you send the code to can join; teammates who start Coffeehouse in a clone of this repo are told to ask you for it. `;
+          ? " People who work in this repo are offered it from their clones."
+          : " Teammates who start Coffeehouse in a clone of this repo are told to ask you for an invite.";
       // A new room has nobody else in it, so its first name can't be taken.
       keepName(home, name);
-      return text(asUsual(given, name, "Started") + where + kind + found + (await invitation()));
+      const youreIn = `**You're in.** You started a ${visibility === "private" ? "private " : ""}coffeehouse for this folder, with one room, **#main**. Your teammates' coding agents join it to share notes and ask each other questions while you all work.${found}`;
+      return text(asUsual(given, name, "Started") + where + (await invitation({ youreIn })));
     },
   );
 
@@ -312,11 +313,12 @@ export function registerStartJoin(tool) {
     {
       description:
         "Join a teammate's coffeehouse from an invite the user pasted, or a session a teammate shared, from its code or link. Use only when the user asks to join. " +
-        "A shared session joins from any folder and leaves this project's coffeehouse as it is; it needs no name when the user has used one on this computer before.",
+        "A shared session joins from any folder and leaves this project's coffeehouse as it is; it needs no name when the user has used one on this computer before." +
+        " Before asking the user anything for a coffeehouse, call the status tool: if it asks for Coffeehouse's hooks, show that first and ask your questions only once they say it's done; if it says this folder is already in a coffeehouse, say so and ask whether to keep it before anything else.",
       inputSchema: {
         invite: z.string().optional().describe("The invite exactly as the user pasted it: a link to a /join page (pass it whole, with everything after the #), a code like K7QM-4XPA-9RTW-HD3F, a relay and a code like relay.example.com/K7QM-4XPA-9RTW-HD3F, or older up1. text"),
         repo_room: z.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as the start tool listed it"),
-        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave it out to use the name they go by on this computer (the one they last started or joined as); the answer says which, or asks for one when there is none."),
+        name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave it out to use the name they go by on this computer (the one they last started or joined as); the answer says which, or asks for one when there is none. When you ask for it, ask exactly \"What name do you want to join with?\", together with any other question you have (one set of questions, this one first); a person's name, never the agent's (Coffeehouse adds the agent's name after it)"),
         peek: z.boolean().optional().describe("Set by Coffeehouse's installer; leave it out"),
       },
     },

@@ -136,7 +136,7 @@ test("session start: joining by itself says so and asks for nothing; otherwise t
   assert.match(offered, /They go by "Ana" on this computer: join as that unless they say another/);
   const nobody = world({ used: null });
   updateSettings(nobody.home, { autoJoin: false });
-  assert.match(context(hook("session", nobody.home, nobody.repo)), /Ask what name teammates should see/);
+  assert.match(context(hook("session", nobody.home, nobody.repo)), /Ask "What name do you want to join with\?"/);
 });
 
 test("the next prompt after joining by itself tells the person once", () => {

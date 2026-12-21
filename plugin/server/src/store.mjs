@@ -646,6 +646,11 @@ export function bindAgentSession(home, id, projectDir, now = Date.now(), agent =
   fs.renameSync(tmp, file);
 }
 
+// Whether an id is one a session's hooks can record (and a request can name).
+export function isAgentSessionId(id) {
+  return typeof id === "string" && SESSION_ID.test(id);
+}
+
 export function agentSessionDir(home, id) {
   if (!SESSION_ID.test(String(id))) return null;
   try {

@@ -18,7 +18,7 @@ import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { fetchCode } from "./relay-client.mjs";
 import { resolveInvite } from "./codes.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { Store, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, homeDir, oldHomes, processStartedAt, projectDirFrom, sessionFocus } from "./store.mjs";
+import { Store, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, isAgentSessionId, homeDir, oldHomes, processStartedAt, projectDirFrom, sessionFocus } from "./store.mjs";
 
 // What gh said about earlier reviews on GitHub, kept for this process.
 export const askedReviews = askedReviewCache();
@@ -106,16 +106,21 @@ export function currentPluginVersion() {
 export function followRequestSession(meta) {
   if (!FEATURES.serverWake) return;
   const id = meta?.threadId ?? meta?.sessionId;
-  const dir = typeof id === "string" ? agentSessionDir(home, id) : null;
-  if (dir) {
-    sessionDir = dir;
-    sessionId = id;
-  }
+  if (!isAgentSessionId(id)) return;
+  // A session its hooks never recorded is one whose hooks aren't trusted
+  // yet: its folder is unknown (the tool asks for the hooks), never the one
+  // an earlier session left, which may be another folder entirely.
+  sessionDir = agentSessionDir(home, id);
+  sessionId = sessionDir ? id : null;
 }
 
 // Said instead of "not in a room" while a Codex session's folder is unknown.
 export const NO_FOLDER =
-  "Coffeehouse doesn't know which folder this session is in yet: its hooks tell it. Ask your user to trust Coffeehouse's hooks (/hooks in Codex), then send any prompt.";
+  "Coffeehouse can't see this chat's folder yet: its hooks tell it, and they run only once your user approves them, which only they can do. Tell them exactly this, with only the line for where they are (the ChatGPT app, or Codex in a terminal), and ask nothing else (not their name, not private or public) until they say it's done; then try again:\n\n" +
+  "Before I start, Coffeehouse needs one approval from you.\n\n" +
+  "In the ChatGPT app: Open **Settings**, then **Hooks**, then **Coffeehouse**, and press **Trust all**. You'll see a warning about the sandbox: that's normal, it's how Coffeehouse knows which room you're in.\n" +
+  "In a terminal: Type **/hooks** and trust Coffeehouse's.\n\n" +
+  "Tell me when you're done.";
 
 // Whether the person opted out of the relay's usage counts: the environment
 // variable COFFEEHOUSE_NO_COUNT=1, or "usageCounts": false in settings.json.

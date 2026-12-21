@@ -244,7 +244,7 @@ test("a name given at a join is used by a later join with none, and with none at
   try {
     const unnamed = await session.call("join", { invite: invite("a".repeat(24)) });
     assert.equal(unnamed.isError, true);
-    assert.match(unnamed.text, /^No name to join as yet\. Ask the user what name teammates should see/);
+    assert.match(unnamed.text, /^No name to join as yet\. Ask the user "What name do you want to join with\?"/);
     assert.equal(new Store(home, first).room(), null);
     await session.call("join", { invite: invite("a".repeat(24)), name: "Maya Chen" });
     assert.equal(new Store(home, first).room()?.name, "Maya Chen");
@@ -332,7 +332,7 @@ test("join and start refuse the placeholder name before anything is used, and as
   try {
     const joined = await session.call("join", { invite: encodeInvite({ ...INVITE, relayUrl: "http://127.0.0.1:9" }), name: "Your Name" });
     assert.equal(joined.isError, true);
-    assert.equal(joined.text, '"Your Name" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.');
+    assert.equal(joined.text, `"Your Name" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user "What name do you want to join with?", then call this again with it.`);
     const started = await session.call("start", { name: "your name" });
     assert.equal(started.isError, true);
     assert.match(started.text, /is the placeholder from the invite text, not a name/);

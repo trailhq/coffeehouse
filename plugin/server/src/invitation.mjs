@@ -2,7 +2,7 @@
 // room's one-time code, or the full invite.
 
 import { createHash, randomBytes } from "node:crypto";
-import { installText, inviteReply, inviteText, PLACEHOLDER_NAME } from "./agent.mjs";
+import { installText, inviteReply, inviteText, PLACEHOLDER_NAME, startedReply } from "./agent.mjs";
 import { BUILT_IN_RELAY } from "./relays.mjs";
 import { encodeInvite, githubRemoteRepo, inviteLink, relayPrefix } from "./invite.mjs";
 import { uploadCode } from "./relay-client.mjs";
@@ -93,7 +93,8 @@ async function makeStandingCode() {
 // The text for the user to send a teammate: a short code when the relay
 // keeps them, else the up1. invite, which names the address that answered
 // last, so a teammate on an older plugin can join while our relay moves.
-export async function invitation() {
+// youreIn: the lines a just-started coffeehouse opens with (see start).
+export async function invitation({ youreIn } = {}) {
   const room = store.room();
   const isPrivate = roomVisibility() === "private";
   let got;
@@ -112,7 +113,9 @@ export async function invitation() {
     // command naming that relay (see inviteLink).
     const link = inviteLink(got.code, room.relayUrl, { builtIn: BUILT_IN_RELAY });
     const code = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
-    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code, oneTime: got.oneTime === true, link }), caveat);
+    const message = inviteText(null, { code, oneTime: got.oneTime === true, link });
+    if (youreIn) return startedReply(youreIn, message, { isPrivate, install: link ? null : installText(repository()) });
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), message, caveat);
   }
   if (isPrivate) {
     const why = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;

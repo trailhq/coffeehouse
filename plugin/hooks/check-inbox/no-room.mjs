@@ -130,7 +130,7 @@ function goesBy() {
   } catch {
     // Unreadable room files or settings: ask.
   }
-  return usual ? ` They go by "${usual}" on this computer: join as that unless they say another (leave the join tool's name out).` : " Ask what name teammates should see.";
+  return usual ? ` They go by "${usual}" on this computer: join as that unless they say another (leave the join tool's name out).` : ` Ask "What name do you want to join with?" (a person's name, not the agent's).`;
 }
 
 function offerListedRoom() {
