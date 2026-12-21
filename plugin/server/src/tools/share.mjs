@@ -76,6 +76,9 @@ export function registerShare(tool) {
       if (seen && seen.drop !== (drop_outside === true)) return fail("Nothing was shared: the preview your user saw was made with drop_outside " + (seen.drop ? "on" : "off") + ". Preview again with the choice they made, and share after their yes to that.");
       if (seen?.name && seen.name !== name) return fail(`Nothing was shared: the preview your user saw had the name "${seen.name}". Preview again with the name they chose, and share after their yes to that.`);
       if (seen && seen.hours !== hours) return fail(`Nothing was shared: the preview your user saw had it open for ${seen.hours} hours. Preview again with the hours they chose, and share after their yes to that.`);
+      // What the session did between the preview and the yes is on neither
+      // the page nor the stream, which starts after it.
+      const atYes = snapshot.entries.length;
       if (seen) snapshot = firstEntries(snapshot, seen.count);
       const count = snapshot.entries.length;
       if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
@@ -174,7 +177,7 @@ export function registerShare(tool) {
       // (share-stream.mjs), from the entry after those on the page, and the
       // page is kept up to date with the key its link holds.
       const repoDir = repoTop(store.projectDir) ?? store.projectDir;
-      const stream = { transcript: transcript_path, repoDir, start: count, sent: count, sentAt: 0, turns: countTurns(jsonl) };
+      const stream = { transcript: transcript_path, repoDir, start: atYes, sent: atYes, sentAt: 0, turns: countTurns(jsonl) };
       saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: session_id, name, topic, link, createdAt: Date.now(), live: true, expiresAt, answered: [], pageKey: sealed.key, stream });
       return text(
         [
