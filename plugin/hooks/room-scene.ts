@@ -346,7 +346,9 @@ export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
     const owners = Array.isArray(x.owners) ? x.owners.slice(0, 8).map(o => text(o, 60)).filter((o): o is string => Boolean(o)) : []
     const st = x.steps as { done?: unknown; total?: unknown } | undefined
     const steps = st && num(st.done) !== null && num(st.total) ? { done: Math.floor(st.done as number), total: Math.floor(st.total as number) } : null
-    return [{ key, source, title, status, mine: x.mine !== false, ...(num_ ? { num: num_ } : {}), ...(note ? { note } : {}), ...(due ? { due } : {}), ...(priority !== null ? { priority } : {}), ...(link ? { link } : {}), ...(owners.length ? { owners } : {}), ...(steps ? { steps } : {}) }]
+    const next = text(x.next, 200)
+    const left = Array.isArray(x.left) ? x.left.slice(0, 20).map(o => text(o, 200)).filter((o): o is string => Boolean(o)) : []
+    return [{ key, source, title, status, mine: x.mine !== false, ...(next ? { next } : {}), ...(left.length ? { left } : {}), ...(num_ ? { num: num_ } : {}), ...(note ? { note } : {}), ...(due ? { due } : {}), ...(priority !== null ? { priority } : {}), ...(link ? { link } : {}), ...(owners.length ? { owners } : {}), ...(steps ? { steps } : {}) }]
   })
   const decisions: FeedDecision[] = list(f.decisions, 100).flatMap(x => {
     const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null
@@ -360,7 +362,9 @@ export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
     const at = num(x.at)
     const ago = text(x.ago, 20)
     const minutes = num(x.minutes)
-    return [{ key, source, title, ...(said ? { text: said } : {}), ...(from ? { from } : {}), ...(where ? { where } : {}), ...(link ? { link } : {}), ...(at !== null ? { at } : {}), ...(ago ? { ago } : {}), ...(minutes !== null ? { minutes: Math.floor(minutes) } : {}) }]
+    const todo = text(x.todo, 20)
+    const due = typeof x.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.due) ? x.due : null
+    return [{ key, source, title, ...(todo ? { todo } : {}), ...(due ? { due } : {}), ...(said ? { text: said } : {}), ...(from ? { from } : {}), ...(where ? { where } : {}), ...(link ? { link } : {}), ...(at !== null ? { at } : {}), ...(ago ? { ago } : {}), ...(minutes !== null ? { minutes: Math.floor(minutes) } : {}) }]
   })
   return { sources, todos, decisions }
 }

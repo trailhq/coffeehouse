@@ -2,8 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Actions, HouseData } from '../hooks/house-model'
 import { contextOf } from '../hooks/house-model'
-import { answeredRows, decisionKey, decisionsHome, decisionsModel, dueOf, feedPrompt, hiddenAgent, minutesOf, rulesModel, rulesOn, todosModel } from '../hooks/house-decisions'
-import type { DecKeys } from '../hooks/house-decisions'
+import { answeredRows, collect, decisionKey, decisionsHome, decisionsModel, dueOf, feedPrompt, groupKey, hiddenAgent, laterBatch, minutesOf, nextBatch, rulesModel, rulesOn, takeBatch, todosModel } from '../hooks/house-decisions'
+import type { DecBatch, DecKeys, DecisionsModel } from '../hooks/house-decisions'
 import { peopleOf } from '../hooks/house-scene'
 import type { InRoom, Screen } from '../hooks/house-scene'
 import { agentsWaitingOf, feedOf, roomView, rulesOf } from '../hooks/room-scene'
@@ -84,6 +84,8 @@ function data(status: Status = STATUS, over: Partial<HouseData> = {}): HouseData
     ...over,
   }
 }
+// Every decision in front of the person, the one at the top first.
+const infront = (m: DecisionsModel) => [...(m.focused ? [m.focused.title] : []), ...m.then.map(r => r.title)]
 // What each press would do, written down.
 function recorder() {
   const did: unknown[][] = []
@@ -92,13 +94,17 @@ function recorder() {
 }
 
 test('Decisions holds what waits on an answer: teammates the longest waiting first, then your sessions; not a note, nor what you already started', () => {
-  const m = decisionsModel(contextOf(data()), recorder().act)
-  expect(m.teammates.map(r => r.who)).toEqual(['Prats', 'Rushabh'])
-  expect(m.agents.map(r => r.title)).toEqual(['Claude is waiting for your input', 'Claude needs your permission to use Bash'])
-  expect(m.focused?.who).toBe('Prats')
+  const all = collect(contextOf(data()), recorder().act)
+  expect(all.map(x => [x.who, x.lane])).toEqual([['Prats', 'team'], ['Rushabh', 'team'], ['Your Claude', 'agent'], ['Your Claude', 'agent']])
+  expect(all.map(x => x.title).slice(2)).toEqual(['Claude is waiting for your input', 'Claude needs your permission to use Bash'])
   // Two hours is past the hour: drawn in red. Twelve minutes isn't.
-  expect(m.teammates.map(r => r.hot)).toEqual([true, false])
-  expect(m.order).toHaveLength(4)
+  expect(all.map(x => x.hot).slice(0, 2)).toEqual([true, false])
+  const m = decisionsModel(contextOf(data()), recorder().act)
+  expect(m.focused?.who).toBe('Prats')
+  // Three in front of you; the last can wait.
+  expect(m.count).toBe(3)
+  expect(m.order).toHaveLength(3)
+  expect(m.rest?.toggle.name).toBe('1 can wait')
   expect(m.rules.name).toBe('Rules · 1 on')
   expect(m.answered.name).toBe('Answered today · 1')
 })
@@ -157,7 +163,8 @@ test('your own session says where it is and that it is answered there, offers it
   expect(here.chat).toBe(null)
   // Hidden: gone, until that session asks again (a new time).
   const hidden = decisionsModel(contextOf(data(STATUS, { decHidden: [hiddenAgent(w)] })), act)
-  expect(hidden.agents.map(r => r.title)).toEqual(['Claude is waiting for your input'])
+  expect(infront(hidden).slice(2)).toEqual(['Claude is waiting for your input'])
+  expect(hidden.rest).toBe(null)
 })
 
 test('a review of your own pull request: Done takes it off For you and sends nothing, with no On it and no box for words to a teammate', () => {
@@ -230,7 +237,7 @@ test("Answered today lists your answers from here and what went without asking, 
   ])
 })
 
-test('the keys: 1 to 4 answer, j and k move, u undoes; never in the box for your own words, with a modifier, or off Decisions', () => {
+test('the keys: 1 to 4 answer, l puts off, j and k move, u undoes; never in the box for your own words, with a modifier, or off Decisions', () => {
   const keys: DecKeys = { order: ['a', 'b', 'c'], focused: 'b', firsts: new Map([['a', 'dec-o1'], ['b', 'dec-o1'], ['c', 'dec-hide']]), options: 3 }
   expect(decisionKey('1', {}, 'dec-o1', keys, false)).toEqual({ answer: 1 })
   expect(decisionKey('3', {}, 'tab-decisions', keys, false)).toEqual({ answer: 3 })
@@ -238,6 +245,10 @@ test('the keys: 1 to 4 answer, j and k move, u undoes; never in the box for your
   expect(decisionKey('j', {}, 'dc-x-q', keys, false)).toEqual({ focus: 'c', first: 'dec-hide' })
   expect(decisionKey('k', {}, 'dec-o2', keys, false)).toEqual({ focus: 'a', first: 'dec-o1' })
   expect(decisionKey('k', {}, 'dec-o2', { ...keys, focused: 'a' }, false)).toEqual({ nothing: true })
+  expect(decisionKey('l', {}, 'dec-o1', { ...keys, later: true }, false)).toEqual({ later: true })
+  // One opened from what can wait can't be put off: it waits already.
+  expect(decisionKey('l', {}, 'dec-o1', keys, false)).toEqual({ nothing: true })
+  expect(decisionKey('l', {}, 'dec-own', { ...keys, later: true }, false)).toEqual({ pass: true })
   expect(decisionKey('u', {}, 'dec-o1', keys, true)).toEqual({ undo: true })
   expect(decisionKey('u', {}, 'dec-o1', keys, false)).toEqual({ pass: true })
   // Typing in the box, a chord, a control that isn't Decisions', or another screen.
@@ -288,19 +299,183 @@ const FEED = {
 }
 const FED = { ...STATUS, feed: FEED } as unknown as Status
 
-test('what waits elsewhere is a lane of its own, between teammates and your sessions, the longest first', () => {
-  const m = decisionsModel(contextOf(data(FED)), recorder().act)
-  expect(m.elsewhere.map(r => r.title)).toEqual(['Pick a date', 'Sign the order form'])
-  expect(m.order.slice(2, 4)).toEqual(['fd|mail:b', 'fd|mail:a'])
+test('one inbox from everywhere: due now first, then teammates, your sessions, what is on your todos, then the rest', () => {
+  const tied = { key: 'chat:c', source: 'Chat', title: 'Which copy?', from: 'Sam', todo: '1', at: 1, ago: '1m ago', minutes: 1 }
+  const status = { ...FED, feed: { ...FEED, decisions: [...FEED.decisions, tied] } } as unknown as Status
+  const all = collect(contextOf(data(status)), recorder().act, NOW)
+  expect(all.map(x => x.title)).toEqual([
+    // A todo of yours in review, due today.
+    'Review the plan',
+    'Which relay do we deploy first?',
+    'Review PR 37 · Rewrite the README',
+    'Claude is waiting for your input',
+    'Claude needs your permission to use Bash',
+    // On a todo, though it has waited the least.
+    'Which copy?',
+    'Pick a date',
+    'Sign the order form',
+  ])
   // Whoever asked, or where it came from: never your own Claude's mark.
-  expect(m.elsewhere.map(r => r.face?.name)).toEqual(['Mail', 'Legal'])
-  expect(m.firsts.find(([k]) => k === 'fd|mail:a')?.[1]).toBe('dec-o1')
+  expect(all.slice(-2).map(x => x.face?.name)).toEqual(['Mail', 'Legal'])
   // Done on one hides it here.
-  const hidden = decisionsModel(contextOf(data(FED, { decHidden: ['fd|mail:b'] })), recorder().act)
-  expect(hidden.elsewhere.map(r => r.title)).toEqual(['Sign the order form'])
+  expect(collect(contextOf(data(status, { decHidden: ['fd|mail:b'] })), recorder().act, NOW).map(x => x.title)).not.toContain('Pick a date')
 })
 
-test("one from elsewhere opens its link, starts in the prompt with only its title, source and link, and Done sends nothing", () => {
+test('a decision says its todo, with how late it is and how many wait on it, and opens it; one on none can be added', () => {
+  const { did, act } = recorder()
+  const on = (key: string, title: string) => ({ key, source: 'Todo board', title, todo: '3', at: 1, ago: '1h ago', minutes: 60 })
+  const status = { ...FED, feed: { ...FEED, decisions: [on('b:1', 'OK the spend?'), on('b:2', 'Give Sam access?'), FEED.decisions[0]] } } as unknown as Status
+  const x = decisionsModel(contextOf(data(status, { decFocus: 'fd|b:1' })), act, NOW).focused!
+  expect(x.todoLine?.text).toBe('Todo #3 Late')
+  expect(x.todoLine?.tail).toBe('2 days late, 2 to decide')
+  expect(x.add).toBe(null)
+  x.todoLine!.act!.run()
+  expect(did.at(-1)).toEqual(['toTodo', 'board:3'])
+  // Not the last on its todo, so Done says nothing of it; the last one does.
+  x.options.at(-1)!.act.run()
+  expect(did.at(-1)).toEqual(['feedHide', 'b:1', 'decision'])
+  const last = decisionsModel(contextOf(data(status, { decFocus: 'fd|b:1', decHidden: ['fd|b:2'] })), act, NOW).focused!
+  last.options.at(-1)!.act.run()
+  expect(did.at(-1)).toEqual(['feedHide', 'b:1', 'decision', '3'])
+  // On no todo: Add it starts in the prompt, with no word of whoever wrote.
+  const loose = decisionsModel(contextOf(data(status, { decFocus: 'fd|mail:a' })), act, NOW).focused!
+  expect(loose.todoLine).toBe(null)
+  loose.add!.run()
+  expect(did.at(-1)).toEqual(['fill', 'Add “Sign the order form” to Todo board as a todo, from Mail: https://example.com/a'])
+  // A todo hidden here, or that the feed doesn't list, is named and opens nothing.
+  expect(decisionsModel(contextOf(data(status, { decFocus: 'fd|b:1', decHidden: ['td|board:3'] })), act, NOW).focused!.todoLine?.act).toBe(null)
+  // With no list anywhere, there is nowhere to add it.
+  const bare = { ...STATUS, feed: { ...FEED, todos: [] } } as unknown as Status
+  expect(decisionsModel(contextOf(data(bare, { decFocus: 'fd|mail:a' })), act, NOW).focused!.add).toBe(null)
+})
+
+test('a pull request that is a todo of yours says so', () => {
+  const todo = { key: 'board:9', source: 'Todo board', num: '9', title: 'README', status: 'todo', link: 'https://github.com/acme/app/pull/37', mine: true }
+  const status = { ...STATUS, feed: { ...FEED, todos: [todo], decisions: [] } } as unknown as Status
+  const x = decisionsModel(contextOf(data(status, { decFocus: 'dc-github_com_acme_app_37_Rushabh#194' })), recorder().act, NOW).focused!
+  expect(x.todoLine?.text).toBe('Todo #9 README')
+})
+
+test('a todo of yours in review is a decision, answered in your prompt; not when what it waits on is here already', () => {
+  const { did, act } = recorder()
+  const x = decisionsModel(contextOf(data(FED)), act, NOW).focused!
+  expect(x.title).toBe('Review the plan')
+  expect(x.where).toBe('#4')
+  expect(x.options.map(o => o.act.name)).toEqual(['Looks good', 'Needs changes', 'Hide'])
+  for (const o of x.options) o.act.run()
+  expect(did).toEqual([
+    ['fill', 'I looked at my todo #4 “Review the plan” and it looks good. Move it on in Todo board'],
+    ['fill', 'I looked at my todo #4 “Review the plan” and it needs changes: '],
+    ['feedHide', 'td:board:4', 'decision'],
+  ])
+  const asked = { key: 'b:1', source: 'Todo board', title: 'Which plan?', todo: '4', at: 1, ago: '1h ago', minutes: 60 }
+  const both = { ...FED, feed: { ...FEED, decisions: [asked] } } as unknown as Status
+  expect(collect(contextOf(data(both)), act, NOW).map(d => d.title)).not.toContain('Review the plan')
+})
+
+// ---------------------------------------------------------------- three at a time
+
+const line = (n: number, rank = 4) => Array.from({ length: n }, (_, i) => ({ key: `k${i + 1}`, rank }))
+
+test('three at a time: an answer leaves a gap, not the next one, until you take the next three', () => {
+  const all = line(8)
+  const b = nextBatch(all, null, NOW)!
+  expect(b.keys).toEqual(['k1', 'k2', 'k3'])
+  // One answered: nothing takes its place, however often it is drawn.
+  const left = all.filter(x => x.key !== 'k1')
+  const again = nextBatch(left, b, NOW)!
+  expect(again.keys).toEqual(['k1', 'k2', 'k3'])
+  expect(nextBatch(left, again, NOW)).toEqual(again)
+  // Undone: back in its place.
+  expect(nextBatch(all, again, NOW)!.keys[0]).toBe('k1')
+  // All three done: still nothing, until they are taken.
+  const rest = all.slice(3)
+  expect(nextBatch(rest, again, NOW)!.keys).toEqual(['k1', 'k2', 'k3'])
+  expect(takeBatch(rest, again, NOW).keys).toEqual(['k4', 'k5', 'k6'])
+})
+
+test("what can't wait joins while there is room; the rest waits its turn", () => {
+  const b = nextBatch(line(4), null, NOW)!
+  const left = line(4).slice(1)
+  // A teammate asks: into the gap. A new item of the feed's: not.
+  expect(nextBatch([{ key: 'ask', rank: 1 }, ...left], b, NOW)!.keys).toEqual(['k1', 'k2', 'k3', 'ask'])
+  expect(nextBatch([...left, { key: 'mail', rank: 4 }], b, NOW)!.keys).toEqual(['k1', 'k2', 'k3'])
+  // No room: it waits, whoever asks.
+  expect(nextBatch([{ key: 'ask', rank: 1 }, ...line(4)], b, NOW)!.keys).toEqual(['k1', 'k2', 'k3'])
+  // Fewer than three had come: anything new fills them.
+  const one = nextBatch(line(1), null, NOW)!
+  expect(nextBatch(line(5), one, NOW)!.keys).toEqual(['k1', 'k2', 'k3'])
+  // A new day starts afresh.
+  expect(nextBatch(left, b, NOW + 86_400_000)!.keys).toEqual(['k2', 'k3', 'k4'])
+  expect(nextBatch([], b, NOW)).toBe(null)
+})
+
+test('Later takes one out of the three and puts it last in line', () => {
+  const all = line(5)
+  const b = laterBatch(nextBatch(all, null, NOW)!, 'k1')
+  expect(nextBatch(all, b, NOW)!.keys).toEqual(['k2', 'k3'])
+  const next = takeBatch(all.filter(x => x.key !== 'k2' && x.key !== 'k3'), b, NOW)
+  expect(next.keys).toEqual(['k4', 'k5', 'k1'])
+  // Put off by everyone in line: it comes round again.
+  expect(next.later).toEqual([])
+})
+
+// Fifty things from a board, mail and chat, a third of them on two todos.
+const FIFTY = {
+  ...STATUS,
+  moves: { yours: [], waiting: [], closed: [], github: 'on' },
+  agentsWaiting: [],
+  feed: {
+    ...FEED,
+    todos: FEED.todos.filter(t => t.status !== 'review'),
+    decisions: Array.from({ length: 50 }, (_, i) => ({ key: `x:${i}`, source: 'Digest', where: i % 2 ? 'Slack #launch' : 'Email', title: `Thing ${i}`, ...(i < 10 ? { todo: '1' } : i < 16 ? { todo: '6' } : {}), at: 1, ago: `${60 - i}m ago`, minutes: 60 - i })),
+  },
+} as unknown as Status
+
+test('fifty at once: three in front of you, the rest one line, opened by todo, what is on none last', () => {
+  const { did, act } = recorder()
+  const see = (over: Partial<HouseData> = {}) => decisionsModel(contextOf(data(FIFTY, over)), act, NOW)
+  const m = see()
+  expect(infront(m)).toEqual(['Thing 0', 'Thing 1', 'Thing 2'])
+  expect(m.count).toBe(3)
+  expect(m.rest).toMatchObject({ count: 47, from: 'from Slack and Email', open: false, groups: [], rows: [] })
+  m.rest!.toggle.run()
+  expect(did.at(-1)).toEqual(['decRest'])
+  const open = see({ decRest: true }).rest!
+  expect(open.groups.map(g => [g.title, g.count, g.rows.length])).toEqual([['#1 Later, low', 7, 0], ['#6 Started', 6, 0], ['Not on a todo yet', 34, 0]])
+  open.groups[2]!.toggle.run()
+  expect(did.at(-1)).toEqual(['decGroup', groupKey('')])
+  const loose = see({ decRest: true, decGroup: groupKey('') }).rest!.groups[2]!
+  expect(loose.rows).toHaveLength(20)
+  expect(loose.more).toBe('14 more after these')
+  // One opened from there is at the top, beside the three; it can't be put
+  // off, as it waits already.
+  const picked = see({ decFocus: 'fd|x:40' })
+  expect(infront(picked)).toEqual(['Thing 40', 'Thing 0', 'Thing 1', 'Thing 2'])
+  expect(picked.focused!.later).toBe(null)
+  expect(picked.count).toBe(3)
+})
+
+test('with the three done it says so and offers the next three; Later and that press give what is in front of you next', () => {
+  const { did, act } = recorder()
+  const see = (over: Partial<HouseData> = {}) => decisionsModel(contextOf(data(FIFTY, over)), act, NOW)
+  const first = see()
+  first.focused!.later!.run()
+  const [name, off] = did.at(-1) as [string, DecBatch]
+  expect(name).toBe('decTurn')
+  expect(infront(see({ decBatch: off }))).toEqual(['Thing 1', 'Thing 2'])
+  const done = see({ decBatch: first.batch, decHidden: ['fd|x:0', 'fd|x:1', 'fd|x:2'] })
+  expect(done.focused).toBe(null)
+  expect(done.count).toBe(0)
+  expect(done.empty).toBe(null)
+  expect(done.done).toMatchObject({ title: 'That’s everything for now.', line: '47 can wait.' })
+  expect(done.done!.take.name).toBe('Take the next three')
+  done.done!.take.run()
+  const next = (did.at(-1) as [string, DecBatch])[1]
+  expect(infront(see({ decBatch: next, decHidden: ['fd|x:0', 'fd|x:1', 'fd|x:2'] }))).toEqual(['Thing 3', 'Thing 4', 'Thing 5'])
+})
+
+test("one from the feed opens its link, starts in the prompt with only its title, source and link, and Done sends nothing", () => {
   const { did, act } = recorder()
   const m = decisionsModel(contextOf(data(FED, { decFocus: 'fd|mail:a' })), act)
   const x = m.focused!
@@ -333,12 +508,13 @@ test('Todos groups the feed by what each waits on, due first, then by priority, 
   ])
   const rows = m.groups.flatMap(g => g.rows)
   const by = (t: string) => rows.find(r => r.title === t)!
-  expect(by('Late').due).toBe('2d late')
+  expect(by('Late').due).toBe('2 days late')
   expect(by('Late').hot).toBe(true)
   expect(by('Review the plan').due).toBe('due today')
   expect(by('Due tomorrow').hot).toBe(false)
   expect(by('Theirs, late').hot).toBe(false)
-  expect(by('Started').sub).toBe('#6 · P0 · doing')
+  expect(by('Started').num).toBe('6')
+  expect(by('Started').sub).toBe('P0')
   expect(m.sources).toBe('From Todo board, 5m ago')
   // Closed until pressed; open, its actions.
   expect(by('Late').open).toBe(false)
@@ -356,11 +532,41 @@ test('Todos groups the feed by what each waits on, due first, then by priority, 
   expect(todosModel(contextOf(data()), act, NOW).empty?.title).toBe('No list here yet.')
 })
 
+test('a todo says what comes next and how many it waits on; opened, those decisions and its steps left; its box starts in your prompt', () => {
+  const { did, act } = recorder()
+  const plan = { key: 'board:7', source: 'Todo board', num: '7', title: 'Launch', status: 'waiting', due: day(-1), next: 'Merge the page', left: ['Write the post', 'Tell sales'], steps: { done: 3, total: 5 }, link: 'https://example.com/7', mine: true }
+  const bare = { key: 'board:8', source: 'Todo board', num: '8', title: 'Steps only', status: 'todo', left: ['First'], mine: true }
+  const five = Array.from({ length: 5 }, (_, i) => ({ key: `b:${i}`, source: 'Todo board', title: `Pick ${i}`, todo: '7', at: 1, ago: `${9 - i}h ago`, minutes: (9 - i) * 60 }))
+  const status = { ...STATUS, feed: { ...FEED, todos: [plan, bare], decisions: five } } as unknown as Status
+  const see = (over: Partial<HouseData> = {}) => todosModel(contextOf(data(status, over)), act, NOW)
+  // It waits on you, whatever its list says of it.
+  expect(see().groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([['Needs you', ['Launch']], ['To do', ['Steps only']]])
+  const r = see().groups[0]!.rows[0]!
+  expect([r.next, r.sub, r.decide?.name]).toEqual(['Merge the page', 'waiting · 3 of 5 done', '5 to decide'])
+  // So it is late for you, not for whoever it waited on.
+  expect([r.due, r.hot]).toEqual(['due yesterday', true])
+  expect([r.decisions, r.left, r.more]).toEqual([[], [], null])
+  r.decide!.run()
+  expect(did.at(-1)).toEqual(['toDecision', 'fd|b:0', 'dec-o1'])
+  r.done.run()
+  expect(did.at(-1)).toEqual(['fill', 'Mark my todo #7 “Launch” done in Todo board (https://example.com/7)'])
+  // Without words of its own for it, the first step left is next.
+  expect(see().groups[1]!.rows[0]!.next).toBe('First')
+  const o = see({ todoOpen: 'board:7' }).groups[0]!.rows[0]!
+  expect(o.decisions.map(x => [x.act.name, x.wait])).toEqual([['Pick 0', 'waiting 9h'], ['Pick 1', 'waiting 8h'], ['Pick 2', 'waiting 7h'], ['Pick 3', 'waiting 6h']])
+  o.decisions[1]!.act.run()
+  expect(did.at(-1)).toEqual(['toDecision', 'fd|b:1', 'dec-o1'])
+  expect(o.more?.name).toBe('1 more')
+  o.more!.run()
+  expect(did.at(-1)).toEqual(['toRest', groupKey('7')])
+  expect(o.left).toEqual(['Write the post', 'Tell sales'])
+})
+
 test('due dates are said by the calendar day', () => {
   expect(dueOf(day(0), NOW)?.text).toBe('due today')
   expect(dueOf(day(1), NOW)?.text).toBe('due tomorrow')
   expect(dueOf(day(-1), NOW)?.text).toBe('due yesterday')
-  expect(dueOf(day(-3), NOW)?.text).toBe('3d late')
+  expect(dueOf(day(-3), NOW)?.text).toBe('3 days late')
   expect(dueOf(day(9), NOW)?.text).toMatch(/^due [A-Z][a-z]{2} \d{1,2}$/)
   expect(dueOf('soon', NOW)).toBe(null)
   expect(dueOf(undefined, NOW)).toBe(null)
@@ -381,16 +587,18 @@ test('the feed in a status is taken plainly: https links, short words, and an ol
       todos: [
         { key: 'board:1', source: 'Todo board', title: 'A\u0007 b', link: 'javascript:alert(1)', status: 'weird', due: 'friday', priority: 9, owners: ['Sam', 4] },
         { key: 'board:2', source: 'Todo board', title: '' },
-        { key: 'board:3', source: 'Todo board', title: 'C', link: 'https://example.com/c', status: 'waiting', mine: false, steps: { done: 1, total: 2 } },
+        { key: 'board:3', source: 'Todo board', title: 'C', link: 'https://example.com/c', status: 'waiting', mine: false, steps: { done: 1, total: 2 }, next: 'Ask\u0007 Sam', left: ['One', 4, ''] },
       ],
-      decisions: [{ key: 'm:1', source: 'Mail', title: 'D', link: 'http://example.com/d', text: 'x'.repeat(900) }],
+      decisions: [{ key: 'm:1', source: 'Mail', title: 'D', link: 'http://example.com/d', text: 'x'.repeat(900), todo: '59', due: '2026-12-22' }, { key: 'm:2', source: 'Mail', title: 'E', todo: 42, due: 'soon' }],
     },
   })!
   expect(f.sources.map(s => s.id)).toEqual(['board'])
   expect(f.todos).toEqual([
     { key: 'board:1', source: 'Todo board', title: 'A b', status: 'todo', mine: true, owners: ['Sam'] },
-    { key: 'board:3', source: 'Todo board', title: 'C', status: 'waiting', mine: false, link: 'https://example.com/c', steps: { done: 1, total: 2 } },
+    { key: 'board:3', source: 'Todo board', title: 'C', status: 'waiting', mine: false, link: 'https://example.com/c', steps: { done: 1, total: 2 }, next: 'Ask Sam', left: ['One'] },
   ])
+  expect(f.decisions[0]).toMatchObject({ todo: '59', due: '2026-12-22' })
+  expect([f.decisions[1]!.todo, f.decisions[1]!.due]).toEqual([undefined, undefined])
   expect(f.decisions[0]!.link).toBe(undefined)
   expect(f.decisions[0]!.text).toHaveLength(400)
   expect((roomView(FED) as InRoom).feed?.todos).toHaveLength(6)

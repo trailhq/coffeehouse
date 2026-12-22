@@ -88,8 +88,8 @@ export type AgentWaiting = { session: string; kind: 'permission' | 'question'; m
 // person's own tools leave them in ~/.coffeehouse/feed (server/src/feed.mjs):
 // a todo board, a digest of mail or chat. Read as data: what they say may be
 // others' words.
-export type FeedTodo = { key: string; source: string; num?: string; title: string; note?: string; due?: string; priority?: number; status: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; owners?: string[]; mine: boolean; steps?: { done: number; total: number } }
-export type FeedDecision = { key: string; source: string; title: string; text?: string; from?: string; where?: string; link?: string; at?: number; ago?: string; minutes?: number }
+export type FeedTodo = { key: string; source: string; num?: string; title: string; note?: string; due?: string; priority?: number; status: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; owners?: string[]; mine: boolean; steps?: { done: number; total: number }; next?: string; left?: string[] }
+export type FeedDecision = { key: string; source: string; title: string; text?: string; from?: string; where?: string; link?: string; at?: number; ago?: string; minutes?: number; todo?: string; due?: string }
 export type FeedSource = { id: string; name: string; updatedAt: number; ago: string; minutes: number; todos: number; decisions: number }
 export type Feed = { sources: FeedSource[]; todos: FeedTodo[]; decisions: FeedDecision[] }
 // What answers for the person here, for the room pane's Rules: the people
@@ -494,6 +494,12 @@ declare module 'claude-code' {
       // sessions in the plugin's store. The todo opened in Todos, by its key.
       houseAllTabs: boolean
       houseTodoOpen: string | null
+      // Decisions, past the three in front of you: whether what can wait is
+      // opened, which todo's in it, and a count that goes up when the three
+      // change by a press (Later, Take the next three), so the pane redraws.
+      houseDecRest: boolean
+      houseDecGroup: string | null
+      houseDecTurn: number
     }
   }
 }

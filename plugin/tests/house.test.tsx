@@ -2568,10 +2568,9 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(t).toContain('Your Claude drafted it from what it knows. These exact words go to Prats.')
     for (const k of ['dec-o1', 'dec-o2', 'dec-o3', 'dec-o4']) expect(await ui.find({ type: 'Button', key: k })).toBeTruthy()
     expect(await ui.find({ type: 'Input', key: 'dec-own' })).toBeTruthy()
-    // The queue: teammates, then your agents.
-    expect(t).toContain('Teammates waiting on you')
+    // The others in front of you after it: a teammate, then your agent.
+    expect(t).toContain('Then')
     expect(t).toContain('Review PR 37 · Rewrite the README')
-    expect(t).toContain('Your agents, paused')
     expect(t).toContain('Claude needs your permission to use Bash')
     // Nothing went anywhere by opening it.
     await ui.unmount()
@@ -2912,17 +2911,24 @@ for (const surface of ['desktop', 'terminal'] as const) {
 
 // What the person's own tools left in the feed folder: two todos from a
 // board (one late and waiting on their review) and a question asked of them
-// in chat, which the pane lists under Elsewhere.
+// in chat, which waits its turn after those and the teammates.
 const FEED = {
   sources: [{ id: 'board', name: 'Todo board', updatedAt: 1, ago: '5m ago', minutes: 5, todos: 3, decisions: 1 }],
   todos: [
     { key: 'board:62', source: 'Todo board', num: '62', title: 'Write the release notes', status: 'todo', priority: 2, mine: true },
-    { key: 'board:61', source: 'Todo board', num: '61', title: 'Ship the decisions pane', due: '2000-01-01', priority: 1, status: 'review', link: 'https://example.com/todo/61', owners: ['Prats'], mine: true, steps: { done: 2, total: 5 } },
+    { key: 'board:61', source: 'Todo board', num: '61', title: 'Ship the decisions pane', due: '2000-01-01', priority: 1, status: 'review', link: 'https://example.com/todo/61', owners: ['Prats'], mine: true, steps: { done: 2, total: 5 }, next: 'Look at the new board', left: ['Write the guide', 'Record a demo'] },
     { key: 'board:70', source: 'Todo board', num: '70', title: 'Legal signs the order form', status: 'waiting', mine: false },
   ],
   decisions: [{ key: 'board:ask-1', source: 'Todo board', title: 'Pick the launch date', text: 'Thursday or Monday?', from: 'Prats', where: 'chat #launch', link: 'https://example.com/m/1', at: 1, ago: '3h ago', minutes: 180 }],
 }
 const FED = { ...DECIDING, feed: FEED } as unknown as Status
+// Eight things from a feed, six of them on one todo of the person's.
+const MANY = {
+  ...DECIDING,
+  moves: { yours: [], waiting: [], closed: [], github: 'on' },
+  agentsWaiting: [],
+  feed: { ...FEED, todos: FEED.todos.filter(x => x.num === '62'), decisions: Array.from({ length: 8 }, (_, i) => ({ key: `x:${i + 1}`, source: 'Digest', title: `Thing ${i + 1}`, ...(i < 6 ? { todo: '62' } : {}), at: 1, ago: `${20 - i}h ago`, minutes: (20 - i) * 60 })) },
+} as unknown as Status
 // A person who never chose: Activity and Rooms are off.
 const FIRST_TIME = { houseAllTabs: undefined }
 const linkSteps = (links: string[]) => (argv: readonly string[]) => {
@@ -2961,25 +2967,32 @@ for (const surface of ['desktop', 'terminal'] as const) {
     // Who's here: faces in the app, names in the terminal.
     expect(keys.some(k => (surface === 'desktop' ? /^pc-Prats/ : /^pl-Prats/).test(k))).toBe(true)
     const t = await texts(ui)
-    // Decisions, home: the longest wait at the top, then the queue, with
-    // what waits elsewhere between teammates and your own sessions.
+    // Decisions, home: the late todo that waits on your review at the top,
+    // the teammates after it, and the rest one line that says where from.
+    expect(t).toContain('Look at the new board')
     expect(t).toContain(QUESTION)
-    expect(t).toContain('Elsewhere')
-    expect(t).toContain('Pick the launch date')
+    expect(t).toContain('2 can wait')
+    expect(t.some(x => x.includes('from your agents and chat'))).toBe(true)
+    expect(t).not.toContain('Pick the launch date')
     expect(t).not.toContain('For you')
+    // In a terminal the keyboard starts on its tab, where 1 to 4 answer and
+    // Enter sends nothing.
+    const first = (await ui.findAll({ type: 'Button' })).filter(b => b.props.autoFocus).map(b => b.key)
+    expect(first).toEqual(surface === 'terminal' ? ['tab-decisions'] : [])
     // The box to the room stays at the foot, as it was on Activity.
     expect(await ui.find({ type: 'Input', key: 'say' })).toBeTruthy()
     await ui.unmount()
   })
 
-  test(`a question from elsewhere opens where it was asked or starts in the prompt, and Done only takes it off here (${surface})`, async ($, on) => {
+  test(`a question from the feed opens where it was asked or starts in the prompt, and Done only takes it off here (${surface})`, async ($, on) => {
     const links: string[] = []
     const { filled, calls, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps: linkSteps(links) })
     const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'dec-rest')
     await pressKeyed(ui, 'dc-fd-board_ask-1-q')
     let t = await texts(ui)
     expect(t).toContain('“Thursday or Monday?”')
-    expect(t).toContain('From Todo board. Done takes it off here only; Coffeehouse sends nothing for it.')
+    expect(t).toContain('Done takes it off here only: nothing is sent.')
     await pressKeyed(ui, 'dec-o1')
     expect(links).toEqual(['https://example.com/m/1'])
     // Its title, where it came from and its link, never the words asked.
@@ -3006,12 +3019,17 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(at('Ship the decisions pane')).toBeLessThan(at('To do'))
     expect(at('To do')).toBeLessThan(at('Write the release notes'))
     expect(at('Waiting on others')).toBeLessThan(at('Legal signs the order form'))
-    expect(t.some(x => /\dd late/.test(x))).toBe(true)
-    expect(t.some(x => x.includes('#61 · P1 · in review · 2/5 steps · with Prats'))).toBe(true)
+    expect(t.some(x => /\d days late/.test(x))).toBe(true)
+    // Its number, how far along it is, and what comes next.
+    expect(t).toContain('#61')
+    expect(t).toContain('P1 · 2 of 5 done')
+    expect(t).toContain('Look at the new board')
+    expect(t).not.toContain('Write the guide')
     expect(t.some(x => x.includes('From Todo board, 5m ago'))).toBe(true)
     // Closed, a todo is one press; opened, its actions show under it.
     expect(await ui.find({ type: 'Button', key: 'td-board_61-open' })).toBeFalsy()
     await pressKeyed(ui, 'td-board_61-q')
+    expect(await texts(ui)).toEqual(expect.arrayContaining(['Steps left', 'Write the guide', 'Record a demo']))
     await pressKeyed(ui, 'td-board_61-open')
     expect(links).toEqual(['https://example.com/todo/61'])
     await pressKeyed(ui, 'td-board_61-work')
@@ -3022,6 +3040,62 @@ for (const surface of ['desktop', 'terminal'] as const) {
     t = await texts(ui)
     expect(t).not.toContain('Ship the decisions pane')
     expect(calls).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`three decisions at a time: a done one isn't replaced, Later puts one off, and the next three come when taken (${surface})`, async ($, on) => {
+    await house($, on, surface, true, MANY, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const keys = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, ''))
+    const tab = async () => String((await ui.findAll({ type: 'Button' })).find(b => /^tab-decisions/.test(String(b.key)))?.props.label)
+    let t = await texts(ui)
+    expect(t).toContain('Thing 1')
+    expect(t).toContain('5 can wait')
+    expect(await tab()).toBe('Decisions, 3')
+    // Done: two left in front of you, and the next one doesn't come up.
+    await pressKeyed(ui, 'dec-o2')
+    expect(await tab()).toBe('Decisions, 2')
+    await pressKeyed(ui, 'dec-later')
+    expect(await tab()).toBe('Decisions, 1')
+    expect(await texts(ui)).toContain('6 can wait')
+    await pressKeyed(ui, 'dec-o2')
+    t = await texts(ui)
+    expect(t).toContain('That’s everything for now.')
+    expect(await tab()).toBe('Decisions')
+    await pressKeyed(ui, 'dec-take')
+    t = await texts(ui)
+    expect(await tab()).toBe('Decisions, 3')
+    expect(t).toContain('Thing 4')
+    // The one put off comes round last, not next.
+    expect(t).not.toContain('Thing 2')
+    expect(await keys()).toContain('dec-later')
+    // Closed and opened again, the same three.
+    await ui.unmount()
+    const again = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(again)).toContain('Thing 4')
+    await again.unmount()
+  })
+
+  test(`a decision opens its todo, and a todo its decisions and the rest that wait on it (${surface})`, async ($, on) => {
+    await house($, on, surface, true, MANY, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Thing 1 is on todo 62: a press opens it there.
+    expect((await texts(ui)).some(x => x.includes('Todo #62 Write the release notes'))).toBe(true)
+    await pressKeyed(ui, 'dec-todo')
+    let t = await texts(ui)
+    expect(t).toContain('To decide')
+    expect(t).toContain('Thing 4')
+    expect(t).not.toContain('Thing 5')
+    await pressKeyed(ui, 'td-board_62-d2')
+    t = await texts(ui)
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeTruthy()
+    expect(t).toContain('Thing 2')
+    // More wait on it than fit: they open in what can wait, by todo.
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'td-board_62-more')
+    t = await texts(ui)
+    expect(t.some(x => x.includes('#62 Write the release notes'))).toBe(true)
+    expect(t).toContain('Thing 6')
     await ui.unmount()
   })
 

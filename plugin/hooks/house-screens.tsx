@@ -648,21 +648,22 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const onActivity = screen.kind === 'room' && !d.roomOpen
     const onDecisions = screen.kind === 'decisions' || (!all && onActivity)
     const onTodos = screen.kind === 'todos'
-    const waits = decisionsModel(c, act)
-    const toDecide = waits.teammates.length + waits.elsewhere.length + waits.agents.length
+    const toDecide = decisionsModel(c, act).count
     // Todos shows beside Decisions always, and beside all four when a feed
     // has a list; its count is what is due now or needs you.
     const showTodos = !all || Boolean(view.feed?.sources.length)
     const todoNow = showTodos ? todosModel(c, act).groups.reduce((n, g) => n + g.rows.filter(r => r.hot || g.k === 'td-g-review').length, 0) : 0
     const forYou = moves?.yours.length ?? 0
     const roomNews = view.list.reduce((n, r) => n + r.needsYou + r.unread, 0)
+    // On Decisions and Todos the keyboard starts on their own tab: 1 to 4
+    // answer from there (house-decisions.ts), and Enter does nothing yet.
     const tab = (k: string, name: string, n: number, on: boolean, go: () => void) =>
       press(k, `${name}${n ? `, ${n}` : ''}`, go, (
         <Box flexDirection="row" alignItems="center" gap="xs">
           <Text weight={on ? 'semibold' : 'regular'} dimColor={!on}>{name}</Text>
           {n ? count(`${k}-n`, n) : null}
         </Box>
-      ), on)
+      ), on, on && can.ring && (k === 'tab-decisions' || k === 'tab-todos'))
     return (
       <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...(inline ? {} : edge)}>
         {/* Room enough between tabs that one's highlight never meets the next. */}

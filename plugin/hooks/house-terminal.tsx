@@ -12,7 +12,7 @@
 // terminal can't open them; listed in plugin/tests/surface-allowlist.ts).
 
 import type { RenderNode } from 'claude-code'
-import type { El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomItem, RoomModel, RoomsModel } from './house-model'
+import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomItem, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
 import type { DecisionsModel, QueueRow } from './house-decisions'
@@ -290,52 +290,83 @@ export function terminalRoom(el: El, kit: Kit, can: Abilities, m: RoomModel, fac
 }
 
 // Decisions: the one at the top, its answers a Tab apart and numbered for
-// the keys 1 to 4, what else can be done with it, then the queue as lines
-// (› marks the one at the top), and Rules and Answered today. All of it is
-// what scrolls, so a short pane follows the keyboard down it. A session of
-// yours that waits says where it is: a terminal can't open it.
+// the keys, what else can be done with it, then the others in front of you
+// as lines, then what can wait, one line until it is opened, by todo, and
+// Rules and Answered today. All of it is what scrolls, so a short pane
+// follows the keyboard down it. A session of yours that waits says where it
+// is: a terminal can't open it.
 export function terminalDecisions(el: El, kit: Kit, can: Abilities, m: DecisionsModel): RenderNode {
-  const { Box, Text } = el
-  const { face, small, edge, toolWords, rowPress, sectionHead, claudeMark, decisionTop } = kit
+  const { Box, Text, Button } = el
+  const { face, small, edge, toolWords, rowPress, pressing, claudeMark, decisionTop, decLinks } = kit
   const x = m.focused
   const queueRow = (r: QueueRow) => (
     <Box key={`${r.k}-row`} flexDirection="column" flexShrink={0}>
       {rowPress(r.select.id, r.select.label, r.select.run, (
         <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
-          <Text {...(r.current ? { color: 'claude' } : { dimColor: true })}>{r.current ? '›' : ' '}</Text>
           {r.face ? face(`${r.k}-face`, r.face, 20) : claudeMark(`${r.k}-face`)}
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-            <Text wrap="truncate-end" {...(r.current ? { weight: 'semibold' as const } : {})}>{r.title}</Text>
+            <Text wrap="truncate-end">{r.title}</Text>
             {can.short ? null : <Text size="footnote" wrap="truncate-end" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.sub}</Text>}
           </Box>
         </Box>
       ))}
     </Box>
   )
-  const group = (key: string, title: string, rows: QueueRow[]) =>
-    rows.length ? (
-      <Box key={key} flexDirection="column" flexShrink={0}>
-        {sectionHead(`${key}-h`, title, rows.length, false)}
-        {rows.map(queueRow)}
-      </Box>
-    ) : null
+  // One line that opens and closes, as words the focus inverts. A Button's
+  // words wrap, so a long title is cut to what the pane has room for.
+  const room = Math.max(24, (can.columns ?? 72) - 12)
+  const fit = (text: string) => (text.length > room ? `${text.slice(0, room - 1).trimEnd()}…` : text)
+  const fold = (a: Action, open: boolean, title: string, tail: string, bold = false) => (
+    <Box key={`${a.id}-at`} flexDirection="row" minWidth={0} flexShrink={0}>
+      <Button key={a.id} label={a.label} plain onPress={pressing(a.id, a.run)}>
+        <Text wrap="truncate-end">
+          <Text dimColor>{open ? '▾ ' : '▸ '}</Text>
+          <Text weight={bold ? 'semibold' : 'regular'}>{title}</Text>
+          {tail ? <Text dimColor>{` ${tail}`}</Text> : null}
+        </Text>
+      </Button>
+    </Box>
+  )
+  const rest = m.rest
   return (
     <Box key="decisions" flexDirection="column" gap={can.short ? 'sm' : 'md'} overflowY="scroll" paddingRight={can.short ? 0 : 3} {...edge}>
       {x ? (
         <Box key="dec-card" flexDirection="column" gap="sm" flexShrink={0}>
           {decisionTop(x)}
-          {toolWords('dec-links', x.links)}
-          {x.options.length && can.ring ? small('dec-keys', m.keys) : null}
+          {toolWords('dec-links', decLinks(x))}
+          {can.ring ? small('dec-keys', m.keys) : null}
         </Box>
       ) : m.empty ? (
         <Box key="dec-empty" flexDirection="column" flexShrink={0}>
           <Text weight="semibold">{m.empty.title}</Text>
           {small('dec-empty-t', m.empty.line)}
         </Box>
+      ) : m.done ? (
+        <Box key="dec-done" flexDirection="column" flexShrink={0}>
+          <Text weight="semibold">{m.done.title}</Text>
+          {small('dec-done-t', m.done.line)}
+          {toolWords('dec-done-take', [m.done.take])}
+        </Box>
       ) : null}
-      {group('dec-teammates', 'Teammates waiting on you', m.teammates)}
-      {group('dec-elsewhere', 'Elsewhere', m.elsewhere)}
-      {group('dec-agents', 'Your agents, paused', m.agents)}
+      {m.then.length ? (
+        <Box key="dec-then" flexDirection="column" flexShrink={0}>
+          <Text dimColor weight="semibold">Then</Text>
+          {m.then.map(queueRow)}
+        </Box>
+      ) : null}
+      {rest ? (
+        <Box key="dec-rest-at" flexDirection="column" flexShrink={0}>
+          {fold(rest.toggle, rest.open, rest.toggle.name, rest.from, true)}
+          {rest.groups.map(g => (
+            <Box key={`${g.k}-at`} flexDirection="column" flexShrink={0} paddingLeft={2}>
+              {fold(g.toggle, g.open, fit(g.title), String(g.count))}
+              {g.open ? <Box key={`${g.k}-rows`} flexDirection="column" flexShrink={0} paddingLeft={2}>{g.rows.map(queueRow)}{g.more ? small(`${g.k}-more`, g.more) : null}</Box> : null}
+            </Box>
+          ))}
+          {rest.rows.map(queueRow)}
+          {rest.more ? small('dec-rest-more', rest.more) : null}
+        </Box>
+      ) : null}
       <Box key="dec-foot" flexDirection="row" flexShrink={0}>
         {toolWords('dec-pages', [m.rules, m.answered])}
       </Box>

@@ -13,10 +13,16 @@
 //     "updatedAt": "2026-12-21T22:00:00Z",      when (optional; else the file's time)
 //     "todos": [{ "id": "61", "title": "...", "note": "...", "due": "2026-12-22",
 //                 "priority": 1, "status": "review", "link": "https://...",
-//                 "owners": ["sam"], "mine": true, "steps": { "done": 2, "total": 5 } }],
+//                 "owners": ["sam"], "mine": true, "steps": { "done": 2, "total": 5 },
+//                 "next": "Try it on a phone", "left": ["Try it on a phone", "Ship it"] }],
 //     "decisions": [{ "id": "msg-1042", "title": "...", "text": "...", "from": "Alex",
-//                     "where": "chat #design", "link": "https://...", "at": "2026-12-21T09:12:00Z" }]
+//                     "where": "chat #design", "link": "https://...", "at": "2026-12-21T09:12:00Z",
+//                     "todo": "61", "due": "2026-12-22" }]
 //   }
+//
+// A todo's `next` is what comes next on it and `left` its steps not done. A
+// decision's `todo` is the number (`num`) of the todo it belongs to, in this
+// file or another.
 //
 // What a file says was written by others as often as by the person (a
 // message in Slack, a mail): it is read as data, cut to short lengths, and
@@ -32,6 +38,7 @@ const MAX_FILES = 8;
 const MAX_BYTES = 512 * 1024;
 const MAX_TODOS = 200;
 const MAX_DECISIONS = 50;
+const MAX_LEFT = 10;
 const STATUS = new Set(["todo", "doing", "review", "waiting"]);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -43,6 +50,10 @@ function line(v, max) {
   const cut = one.slice(0, max - 1);
   return `${cut.replace(/\s\S*$/, "") || cut}…`;
 }
+
+// A todo's number, as the todo has it and as a decision names it: "#61" and
+// 61 are the same one.
+const numberOf = (v) => line(v ?? "", 12).replace(/^#\s*/, "");
 
 function https(v) {
   if (typeof v !== "string" || v.length > 2000) return null;
@@ -74,10 +85,11 @@ function todoOf(file, source, t) {
   const owners = (Array.isArray(t.owners) ? t.owners : []).map((o) => line(o, 40)).filter(Boolean).slice(0, 8);
   const done = Number.isInteger(t.steps?.done) ? t.steps.done : null;
   const total = Number.isInteger(t.steps?.total) ? t.steps.total : null;
+  const left = (Array.isArray(t.left) ? t.left : []).map((o) => line(o, 160)).filter(Boolean).slice(0, MAX_LEFT);
   return {
     key: keyOf(file, t.id ?? t.num, title),
     source,
-    ...(line(t.num ?? "", 12) && { num: line(t.num, 12) }),
+    ...(numberOf(t.num) && { num: numberOf(t.num) }),
     title,
     ...(line(t.note, 200) && { note: line(t.note, 200) }),
     ...(typeof t.due === "string" && DAY.test(t.due) && { due: t.due }),
@@ -87,6 +99,8 @@ function todoOf(file, source, t) {
     ...(owners.length && { owners }),
     mine: t.mine !== false,
     ...(done !== null && total !== null && total > 0 && done >= 0 && done <= total && { steps: { done, total } }),
+    ...(line(t.next, 160) && { next: line(t.next, 160) }),
+    ...(left.length && { left }),
   };
 }
 
@@ -104,6 +118,8 @@ function decisionOf(file, source, x) {
     ...(line(x.where, 80) && { where: line(x.where, 80) }),
     ...(https(x.link) && { link: https(x.link) }),
     ...(at !== null && { at }),
+    ...(numberOf(x.todo) && { todo: numberOf(x.todo) }),
+    ...(typeof x.due === "string" && DAY.test(x.due) && { due: x.due }),
   };
 }
 

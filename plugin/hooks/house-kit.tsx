@@ -13,8 +13,8 @@ import type { Route, Screen } from './house-scene'
 import { seatOf } from './house-scene'
 import type { Action, Actions, Ctx, El, Faceable, Held, HomeModel, MoveItem, Msg, Row, ToolIcon } from './house-model'
 import { action, backAction, backTo as backToOf, mark } from './house-model'
-import { CHIP, CLEAR, RULE, SEND, faceSvg, sendSvg, toolSvg } from './house-pictures'
-import type { AnsweredModel, DecOption, Decision, Pending, RulesModel, TodosModel } from './house-decisions'
+import { CHIP, CLEAR, RULE, SEND, checkSvg, faceSvg, sendSvg, toolSvg } from './house-pictures'
+import type { AnsweredModel, Pending, RulesModel, Shown, TodoRow, TodosModel } from './house-decisions'
 
 // An action on a message or an item, as a tool row draws it: on desktop an
 // icon and its name on the hover bar; in the terminal its name as a word.
@@ -156,9 +156,10 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   const bleed = (x: number, y: number) => (cards ? { out: { marginX: -x, marginY: -y }, in: { paddingX: x, paddingY: y } } : { out: {}, in: {} })
   const PRESS = bleed(0.8, 0.5)
   const ROOMY = bleed(1.3, 0.8)
-  const press = (key: string, label: string, onPress: () => void, child: RenderNode, on?: boolean) => (
+  // `first`: the keyboard starts on it as the pane takes it.
+  const press = (key: string, label: string, onPress: () => void, child: RenderNode, on?: boolean, first = false) => (
     <Box key={`${key}-at`} flexDirection="row" {...PRESS.out}>
-      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }}>
+      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }} {...(first ? { autoFocus: true as const } : {})}>
         {cards ? (
           <Box {...PRESS.in} {...(on === undefined ? {} : round)} {...(on ? { backgroundColor: CHIP } : {})}>
             {child}
@@ -380,16 +381,17 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
 
   // The decision at the top of Decisions (house-decisions.ts), the same on
   // every surface but for how it looks: who and where, how long it has
-  // waited (red past an hour), what it is, its answers numbered with the
-  // recommended one first and why, the box for your own words, and what
-  // else can be done with it.
+  // waited (red past an hour), what it is, the todo it belongs to, its
+  // answers with the recommended one first and why, the box for your own
+  // words, and what else can be done with it.
   // Your own Claude has no face of its own: ✻, in Claude's colour.
-  const claudeMark = (key: string) => (
-    <Box key={key} flexShrink={0} {...(cards ? { width: 3.2, alignItems: 'center' as const } : {})}>
+  // `px`: the size of the faces it is in a column with.
+  const claudeMark = (key: string, px = 28) => (
+    <Box key={key} flexShrink={0} {...(cards ? { width: (3.2 * px) / 28, flexDirection: 'column' as const, alignItems: 'center' as const } : {})}>
       <Text color="claude" weight="semibold">{cards ? '✻' : '[✻]'}</Text>
     </Box>
   )
-  const decisionHead = (x: Decision) => (
+  const decisionHead = (x: Shown) => (
     <Box key="dec-head" flexDirection="row" alignItems="center" gap={1} minWidth={0}>
       {x.face ? face('dec-face', x.face, 28) : claudeMark('dec-face')}
       <Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -403,47 +405,68 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Box>
     </Box>
   )
-  // An answer: its number, its words, and on the recommended one a word that
-  // says so and, under it, why. On desktop a row of its own, the recommended
-  // one outlined in Claude's colour; in a terminal a line of words the focus
-  // inverts, as a tab's are.
-  const decOption = (o: DecOption) => {
-    const a = o.act
-    const words = (
-      <Box flexDirection="row" alignItems="center" gap={cards ? 'sm' : undefined}>
-        <Text dimColor weight="semibold">{String(o.n)}</Text>
-        <Text {...(o.recommended ? { weight: 'semibold' as const } : {})}>{a.name}</Text>
-        {o.recommended ? <Text size="footnote" color="claude">{cards ? 'Recommended' : '· recommended'}</Text> : null}
-      </Box>
-    )
-    const why = o.reason ? (
-      <Box key={`${a.id}-why`} {...(cards ? { paddingLeft: 2.2 } : { paddingLeft: 4 })}>
-        <Text size="footnote" dimColor wrap="wrap">{o.reason}</Text>
-      </Box>
-    ) : null
-    if (!cards)
+  // Its answers. On desktop one row of buttons that wraps, the recommended
+  // one filled, why under them, and Later at the end. In a terminal a line
+  // each, numbered for the keys, of words the focus inverts, as a tab's are.
+  const decOptions = (x: Shown) => {
+    if (!x.options.length) return null
+    if (cards)
       return (
-        <Box key={`${a.id}-at`} flexDirection="column" minWidth={0}>
-          {press(a.id, a.label, a.run, words)}
-          {why}
+        <Box key="dec-options" flexDirection="column" gap="xs">
+          <Box key="dec-options-row" flexDirection="row" flexWrap="wrap" alignItems="center" gap="xs">
+            {x.options.map(o => (
+              <Button key={pressedKey(o.act.id)} label={o.act.label} variant={o.recommended ? 'primary' : 'secondary'} onPress={pressing(o.act.id, o.act.run)}>
+                <Text size="footnote" weight={o.recommended ? 'semibold' : 'regular'}>{o.act.name}</Text>
+              </Button>
+            ))}
+            {x.later ? <Box key="dec-later-at" paddingX="xs">{press(x.later.id, x.later.label, x.later.run, <Text dimColor size="footnote">{x.later.name}</Text>)}</Box> : null}
+          </Box>
+          {x.options[0]!.reason ? <Text key="dec-why" size="footnote" dimColor wrap="wrap">{x.options[0]!.reason}</Text> : null}
         </Box>
       )
-    const outline = o.recommended ? { borderStyle: 'round', borderColor: 'claude' } : round
     return (
-      <Box key={`${a.id}-at`} flexDirection="column">
-        <Button key={pressedKey(a.id)} label={a.label} plain onPress={pressing(a.id, a.run)} hover={{ color: 'text' }}>
-          <Box flexDirection="column" gap="xs" paddingX="sm" paddingY="xs" {...outline} {...(o.recommended ? {} : { backgroundColor: 'rgba(128,128,128,0.06)' })}>
-            {words}
-            {why}
+      <Box key="dec-options" flexDirection="column">
+        {x.options.map(o => (
+          <Box key={`${o.act.id}-at`} flexDirection="column" minWidth={0}>
+            {press(o.act.id, o.act.label, o.act.run, (
+              <Box flexDirection="row">
+                <Text dimColor weight="semibold">{String(o.n)}</Text>
+                <Text {...(o.recommended ? { weight: 'semibold' as const } : {})}>{o.act.name}</Text>
+                {o.recommended ? <Text size="footnote" color="claude">{'· recommended'}</Text> : null}
+              </Box>
+            ))}
+            {o.reason && !can.short ? <Box key={`${o.act.id}-why`} paddingLeft={4}><Text size="footnote" dimColor wrap="wrap">{o.reason}</Text></Box> : null}
           </Box>
-        </Button>
+        ))}
+      </Box>
+    )
+  }
+  // What else can be done with it, after its answers: Later is among the
+  // answers where they are a row of buttons.
+  const decLinks = (x: Shown) => [...x.links, cards && x.options.length ? null : x.later].filter((a): a is Action => a !== null)
+  // The todo it belongs to, a press that opens it, with how late it is and
+  // how many more wait on it; or that it is on none, and Add it.
+  const decTodo = (x: Shown) => {
+    const t = x.todoLine
+    const add = x.add
+    if (!t && !add) return null
+    const chip = (a: Action | null, words: RenderNode) => {
+      const body = cards ? <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} paddingX="sm" backgroundColor={CHIP} {...round}>{words}</Box> : words
+      if (!a) return body
+      return cards ? <Button key={pressedKey(a.id)} label={a.label} plain onPress={pressing(a.id, a.run)} hover={{ color: 'text' }}>{body}</Button> : <Button key={pressedKey(a.id)} label={a.label} plain onPress={pressing(a.id, a.run)}>{words}</Button>
+    }
+    return (
+      <Box key="dec-todo-at" flexDirection="row" alignItems="center" gap={cards ? 'sm' : 1} minWidth={0} flexWrap="wrap">
+        {t ? <Box flexShrink={1} minWidth={0}>{chip(t.act, <Text size="footnote" weight="semibold" wrap="truncate-end">{t.text}</Text>)}</Box> : <Text size="footnote" dimColor>Not on a todo yet</Text>}
+        {t?.tail ? <Text size="footnote" dimColor>{t.tail}</Text> : null}
+        {!t && add ? chip(add, <Text size="footnote" weight="semibold">{add.name}</Text>) : null}
       </Box>
     )
   }
   // The box for your own words: they go back to whoever asked, as an answer
   // to their question or a reply under their message. Enter sends, and so
   // does the round icon beside it on desktop.
-  const decOwn = (x: Decision) => {
+  const decOwn = (x: Shown) => {
     const own = x.own
     if (!own || !Input) return null
     return (
@@ -455,7 +478,7 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Box>
     )
   }
-  const decisionTop = (x: Decision) => (
+  const decisionTop = (x: Shown) => (
     <Box key="dec-top" flexDirection="column" gap="sm" minWidth={0}>
       {decisionHead(x)}
       <Text key="dec-title" size="heading" weight="semibold" wrap="wrap">{x.title}</Text>
@@ -468,11 +491,8 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
           <Text wrap="wrap">{x.draft}</Text>
         </Box>
       ) : null}
-      {x.options.length ? (
-        <Box key="dec-options" flexDirection="column" gap={cards ? 'xs' : undefined}>
-          {x.options.map(decOption)}
-        </Box>
-      ) : null}
+      {decTodo(x)}
+      {decOptions(x)}
       {decOwn(x)}
       {x.goesTo ? small('dec-goes', x.goesTo) : null}
       {x.stub ? <Text key="dec-stub" wrap="wrap">{x.stub}</Text> : null}
@@ -526,11 +546,71 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
     </Box>
   )
   // Todos: the person's own list from their feed, a group for what it waits
-  // on, each todo a press that opens what can be done with it under it.
-  // Red only for what is due now or late. The same on every surface: the
-  // app gives it a little more room.
+  // on, as a page of a notebook: a box, the whole title, what comes next,
+  // then its number, how late it is, how far along, and how many decisions
+  // it waits on. A title opens it: those decisions, its steps left and what
+  // can be done from here. Red only for what is due now or late. The same on
+  // every surface: the app draws the boxes and the lines between.
+  const hair = (key: string) => (cards ? <Box key={key} height={0.06} flexGrow={1} backgroundColor={RULE} /> : null)
+  // In a terminal the heading's line is dashes, as many as the pane is wide.
+  const groupHead = (key: string, title: string, n: number) => {
+    const dashes = Math.max(0, Math.min(120, (can.columns ?? 0) - title.length - String(n).length - 6))
+    return (
+      <Box key={key} flexDirection="row" alignItems="center" gap={cards ? 'sm' : 1} minWidth={0}>
+        <Text weight="semibold">{title}</Text>
+        {cards ? hair(`${key}-l`) : dashes ? <Text dimColor>{'─'.repeat(dashes)}</Text> : null}
+        <Text dimColor>{String(n)}</Text>
+      </Box>
+    )
+  }
+  const todoRow = (r: TodoRow) => {
+    const box = cards && Pic ? <Pic source={checkSvg(false)} alt="" width={17} height={17} /> : <Text dimColor>{r.done.name}</Text>
+    const label = (key: string, text: string) => <Text key={key} size="footnote" dimColor weight="semibold">{text}</Text>
+    return (
+      <Box key={`${r.k}-row`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0} flexShrink={0}>
+        <Box key={`${r.k}-box`} flexShrink={0} {...(cards ? { paddingTop: 0.15 } : {})}>
+          <Button key={pressedKey(r.done.id)} label={r.done.label} plain onPress={pressing(r.done.id, r.done.run)}>{box}</Button>
+        </Box>
+        <Box key={`${r.k}-main`} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap={cards ? 0.2 : 0}>
+          {rowPress(r.select.id, r.select.label, r.select.run, <Text weight="semibold" wrap={can.short ? 'truncate-end' : 'wrap'} {...(r.open && !cards ? { color: 'claude' } : {})}>{r.title}</Text>)}
+          {r.next && !can.short ? (
+            <Text key={`${r.k}-next`} size={cards ? 'footnote' : undefined} wrap="wrap">
+              <Text dimColor>{'Next  '}</Text>
+              <Text>{r.next}</Text>
+            </Text>
+          ) : null}
+          <Box key={`${r.k}-meta`} flexDirection="row" alignItems="center" columnGap={2} minWidth={0} flexWrap="wrap">
+            {r.num ? <Text size="footnote" dimColor>{`#${r.num}`}</Text> : null}
+            {r.due ? <Text size="footnote" {...(r.hot ? { color: 'error', weight: 'semibold' as const } : { dimColor: true })}>{r.due}</Text> : null}
+            {r.sub ? <Text size="footnote" dimColor>{r.sub}</Text> : null}
+            {r.decide ? press(r.decide.id, r.decide.label, r.decide.run, <Text size="footnote" weight="semibold">{`${r.decide.name} ›`}</Text>) : null}
+          </Box>
+          {r.open ? (
+            <Box key={`${r.k}-opened`} flexDirection="column" gap={cards ? 'xs' : 0} {...(cards ? { paddingTop: 'xs' as const } : {})}>
+              {r.decisions.length ? label(`${r.k}-dh`, 'To decide') : null}
+              {r.decisions.map(x => (
+                <Box key={`${x.act.id}-row`} flexDirection="row" alignItems="flex-start" gap={2} minWidth={0}>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>{rowPress(x.act.id, x.act.label, x.act.run, <Text size={cards ? 'footnote' : undefined} wrap="wrap">{x.act.name}</Text>)}</Box>
+                  <Box flexShrink={0}><Text size="footnote" dimColor>{x.wait}</Text></Box>
+                </Box>
+              ))}
+              {r.more ? toolWords(`${r.k}-mores`, [r.more]) : null}
+              {r.left.length ? label(`${r.k}-lh`, 'Steps left') : null}
+              {r.left.map((step, i) => (
+                <Box key={`${r.k}-step-${i}`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+                  <Text size={cards ? 'footnote' : undefined} dimColor>•</Text>
+                  <Box flexShrink={1} minWidth={0}><Text size={cards ? 'footnote' : undefined} wrap="wrap">{step}</Text></Box>
+                </Box>
+              ))}
+              {toolWords(`${r.k}-tools`, r.acts)}
+            </Box>
+          ) : null}
+        </Box>
+      </Box>
+    )
+  }
   const todosPage = (m: TodosModel) => (
-    <Box key="todos" flexDirection="column" gap={cards ? 'md' : 'sm'} {...edge} {...scrolls}>
+    <Box key="todos" flexDirection="column" gap="md" {...edge} {...(cards ? { paddingTop: 'xs' as const } : {})} {...scrolls}>
       {m.empty ? (
         <Box key="todos-empty" flexDirection="column" gap="xs" flexShrink={0} {...(cards ? { paddingY: 'md' as const, alignItems: 'center' as const } : {})}>
           <Text weight="semibold">{m.empty.title}</Text>
@@ -538,28 +618,9 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
         </Box>
       ) : null}
       {m.groups.map(g => (
-        <Box key={g.k} flexDirection="column" gap={cards ? 'xs' : 0} flexShrink={0}>
-          {sectionHead(`${g.k}-h`, g.title, g.rows.length, false)}
-          {g.rows.map(r => (
-            <Box key={`${r.k}-row`} flexDirection="column" flexShrink={0} {...(r.open && cards ? { backgroundColor: 'rgba(128,128,128,0.10)', ...round } : {})}>
-              {rowPress(r.select.id, r.select.label, r.select.run, (
-                <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
-                  {cards ? null : <Text {...(r.open ? { color: 'claude' } : { dimColor: true })}>{r.open ? '›' : ' '}</Text>}
-                  <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-                    <Text size={cards ? 'footnote' : undefined} wrap="truncate-end" {...(r.open ? { weight: 'semibold' as const } : {})}>{r.title}</Text>
-                    {r.sub || r.due ? (
-                      <Text size={cards ? 'caption' : 'footnote'} wrap="truncate-end">
-                        {r.due ? <Text {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.due}</Text> : null}
-                        {r.due && r.sub ? <Text dimColor>{' · '}</Text> : null}
-                        {r.sub ? <Text dimColor>{r.sub}</Text> : null}
-                      </Text>
-                    ) : null}
-                  </Box>
-                </Box>
-              ))}
-              {r.open ? <Box key={`${r.k}-acts`} paddingLeft={cards ? 0 : 2} paddingBottom="xs">{toolWords(`${r.k}-tools`, r.acts)}</Box> : null}
-            </Box>
-          ))}
+        <Box key={g.k} flexDirection="column" gap={cards ? 'sm' : can.short ? 0 : 1} flexShrink={0}>
+          {groupHead(`${g.k}-h`, g.title, g.rows.length)}
+          {g.rows.flatMap((r, i) => [i && cards ? <Box key={`${r.k}-line`} flexDirection="row">{hair(`${r.k}-hair`)}</Box> : null, todoRow(r)])}
         </Box>
       ))}
       {m.sources ? <Text key="todos-from" size="footnote" dimColor wrap="wrap">{m.sources}</Text> : null}
@@ -579,5 +640,5 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Box>
     ) : null
 
-  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords, claudeMark, decisionTop, rulesPage, answeredPage, todosPage, ruleSwitch, pendingBar }
+  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords, claudeMark, decisionTop, decLinks, rulesPage, answeredPage, todosPage, ruleSwitch, pendingBar }
 }

@@ -118,6 +118,18 @@ const FEED = {
   ],
   decisions: [{ key: 'board:ask-1', source: 'Todo board', title: 'Pick the launch date', text: 'Thursday or Monday?', from: 'Prats', where: 'chat #launch', link: 'https://example.com/m/1', at: 1, ago: '1h ago', minutes: 60 }],
 }
+// More than fit at once, six of them on one todo: three in front of you, the
+// rest folded, by todo.
+const MANY = {
+  ...ACTIVITY,
+  moves: { ...MOVES, yours: [] },
+  feed: {
+    ...FEED,
+    todos: [{ ...FEED.todos[1]!, next: 'Draft them', left: ['Draft them', 'Send them'] }],
+    decisions: Array.from({ length: 8 }, (_, i) => ({ key: `x:${i + 1}`, source: 'Digest', title: `Thing ${i + 1}`, ...(i < 6 ? { todo: '62' } : {}), at: 1, ago: `${20 - i}h ago`, minutes: (20 - i) * 60 })),
+  },
+  __kept: { houseAllTabs: false },
+} as unknown as Status
 const TWO_TABS = { ...DECIDING, feed: FEED, __kept: { houseAllTabs: false } } as unknown as Status
 // A hand-over of the coffeehouse: offered to you, and your own offer waiting.
 const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
@@ -275,9 +287,14 @@ const PANES: Pane[] = [
       { screen: 'answered today', status: DECIDING, path: ['tab-decisions', 'dec-answered'] },
       // Todos and Decisions alone, Decisions home with who's here on it.
       { screen: 'decisions home', status: TWO_TABS, path: [] },
-      { screen: 'decisions home, from elsewhere at the top', status: TWO_TABS, path: ['dc-fd-board_ask-1-q'] },
+      { screen: 'decisions home, what can wait', status: TWO_TABS, path: ['dec-rest'] },
+      { screen: 'decisions home, one from the feed at the top', status: TWO_TABS, path: ['dec-rest', 'dc-fd-board_ask-1-q'] },
+      { screen: 'decisions home, one on a todo at the top', status: MANY, path: [] },
+      { screen: 'decisions home, what can wait by todo', status: MANY, path: ['dec-rest', 'dec-g-62'] },
+      { screen: 'decisions home, the three put off', status: MANY, path: ['dec-later', 'dec-later', 'dec-later'] },
       { screen: 'todos', status: TWO_TABS, path: ['tab-todos'] },
       { screen: 'todos, one opened', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q'] },
+      { screen: 'todos, one opened with its decisions', status: MANY, path: ['tab-todos', 'td-board_62-q'] },
       { screen: 'settings, two tabs', status: TWO_TABS, path: ['more-top', 'settings'], terminalPath: ['settings'] },
     ],
   },
