@@ -1687,6 +1687,7 @@ test('a terminal wide enough draws the empty room on Start, over the same words 
 })
 
 test('a terminal wide enough draws you in the room once your coffeehouse is open, with the same presses; a narrower one and the app draw no plan', async ($, on) => {
+  on('ui.copy', () => ({ value: { isCopied: true } }))
   await house($, on, 'terminal', true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
   const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'terminal' })
   const said = await texts(wide)
@@ -1696,10 +1697,12 @@ test('a terminal wide enough draws you in the room once your coffeehouse is open
   expect(said).toContain('1 person')
   expect(said.some(t => t.includes('table 2 is free'))).toBe(true)
   expect(said.some(t => t.includes('opened the coffeehouse'))).toBe(true)
-  // The invite's code is still there to read, and Copy invite to press.
-  expect(said.join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
-  expect(String((await wide.find({ type: 'Button', key: 'alone-copy' }))?.props.label)).toBe('Copy invite')
+  // Invite a teammate is the one press, and the code shows once it copies it.
+  expect(said.join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
+  expect(said).toContain('Invite a teammate')
   expect(said).toContain('▸ ')
+  await wide.press({ key: 'alone-copy' })
+  expect((await texts(wide)).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
   await wide.unmount()
   const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await texts(narrow)).some(t => t.includes('table 2 is free'))).toBe(false)
@@ -2132,11 +2135,12 @@ test('the joined screen names who is in: whoever invited you first, unless they 
   // when a member leaves, so they aren't named as in.
   expect(joinedOf(now, 'Vidushi', people([]), moves)).toEqual([])
   expect(joinedOf(now, 'Vidushi', people(['Kavya']), moves)).toEqual(['Kavya'])
-  // Any message in the room since you joined, whoever said it, and home
-  // takes over. What was said before you joined doesn't count, nor does a
-  // message with no time on it (an older script's).
+  // Any message in the room, said before you joined or since, whoever said
+  // it, and home takes over: a room that has been spoken in opens on its
+  // Activity.
   const joinedAt = now - 60_000
-  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{ at: joinedAt - 5_000 }, {}])).toEqual(['Vidushi'])
+  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{ at: joinedAt - 5_000 }])).toBeNull()
+  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{}])).toBeNull()
   expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{ at: joinedAt + 5_000 }])).toBeNull()
   // A coffeehouse that was talking before you joined: the day of room
   // messages For you lists aren't yours alone, so the welcome still shows.
@@ -2355,6 +2359,38 @@ test(`typing in the chat leaves You're in up, as /house does: only a message in 
   expect(await ui.find({ type: 'Button', key: 'joined-invite' })).toBeTruthy()
   await ui.unmount()
 })
+
+test(`joining a room that has been spoken in lands on its Activity, with no You're in (${surface})`, async ($, on) => {
+  let status: object = { inRoom: false }
+  const IN = {
+    ...ONE,
+    roomName: 'pane-test-i',
+    moves: { yours: [], waiting: [], closed: [], github: 'off' },
+    members: [{ name: 'Priya', me: true, state: 'active' }, { name: 'Vidushi', state: 'active' }],
+    people: [{ name: 'You', me: true, online: true, said: '', ago: '' }, { name: 'Vidushi', online: true, said: '', ago: '' }],
+    others: ['Vidushi'],
+    memberCount: 2,
+    invitedBy: 'Vidushi',
+  }
+  const before = [msg(3, 'Vidushi', 'tell', [], 'Pricing copy is in review'), msg(2, 'Vidushi', 'tell', [], 'Morning all'), msg(1, 'Vidushi', 'tell', [], 'First one')]
+  await house($, on, surface, true, { inRoom: false } as unknown as Status, {}, before, {}, {
+    server: c => {
+      if (c.tool !== 'join') return { text: 'Sent.' }
+      status = IN
+      return { text: 'Joined the coffeehouse.' }
+    },
+    steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : argv.includes('status') ? status : undefined),
+  })
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await ui.press({ key: 'start-have' })
+  await ui.input({ key: 'invite', text: PASTED })
+  await ui.input({ key: 'seat-name', text: 'Priya', kind: 'change' })
+  await ui.press({ key: 'seat-enter' })
+  // No welcome: the messages are what to see.
+  expect(await ui.find({ type: 'Button', key: 'joined-invite' })).toBeFalsy()
+  expect((await texts(ui)).join('\n')).not.toContain("You're in the room #main.")
+  await ui.unmount()
+})
 }
 
 // The fuller café, as the designs' pictures of three to six people draw it:
@@ -2497,12 +2533,16 @@ for (const surface of ['desktop', 'terminal'] as const) {
 }
 
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`alone in a coffeehouse anyone invited can join, its code is there to copy as the pane opens (${surface})`, async ($, on) => {
+  test(`alone in a coffeehouse anyone invited can join, Invite a teammate copies its code and shows it (${surface})`, async ($, on) => {
+  on('ui.copy', () => ({ value: { isCopied: true } }))
     const { calls } = await house($, on, surface, true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
     expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
     const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await texts(ui)).join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
+    await ui.press({ key: 'alone-copy' })
     expect((await texts(ui)).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
-    expect(await ui.find({ type: 'Button', key: 'alone-copy' })).toBeTruthy()
+    // Nothing more is made: it copies the invite the coffeehouse opened with.
+    expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
     await ui.unmount()
   })
 
@@ -2644,20 +2684,20 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.press({ key: 'setup-open' })
     expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'private', house_name: 'Infra team' } })
     expect(logs.at(-1)).toBe('Started a coffeehouse here as Asha. Its first room is main. Next: invite a teammate (its code is in the pane).')
-    // A private coffeehouse opens with its first invite on show, and Copy
-    // invite under it: nothing is on the clipboard yet, and nothing to press
-    // before the invite is there.
+    // A private coffeehouse opens with Invite a teammate as its one press:
+    // its first invite is made, but not shown or copied until it is pressed.
     const opened = await texts(ui)
-    expect(opened.join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
+    expect(opened.join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
     expect(opened).toContain("You're in the room #main.")
-    expect(opened).toContain('Invite 1')
+    expect(opened).not.toContain('Invite 1')
+    expect(opened).toContain('The invite is copied for you to send. It works once, for one person, for 12 hours.')
     expect(opened).not.toContain('✓ Copied')
     expect(opened).not.toContain('Teammates see this next to your agent.')
     expect(up).toEqual(['house-next'])
     expect(await ui.find({ type: 'Button', key: 'alone-generate' })).toBeFalsy()
     const generate = async () => String((await ui.find({ type: 'Button', key: 'alone-generate' }))?.props.label)
-    // Copy invite copies that one; no second one is made, and the press
-    // under the card is then Generate another.
+    // Invite a teammate copies that one; no second one is made, the code
+    // shows, and the press under it is then Invite another.
     await ui.press({ key: 'alone-copy' })
     const first = await texts(ui)
     expect(first.join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
@@ -2666,12 +2706,12 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(calls.filter(c => c.tool === 'invite')).toHaveLength(0)
     // Every invite keeps a Copy: the card's own, now the wide press makes the next.
     expect(String((await ui.find({ type: 'Button', key: 'alone-copy' }))?.props.label)).toBe('Copy invite 1 again')
-    expect(await generate()).toContain('Generate another')
+    expect(await generate()).toContain('Invite another')
     // What the press did is said under the card, and the first time, that
     // each invite has its own code.
     expect(first).toContain('Copied. Paste it to them in Slack or an email.')
     expect(first).toContain('Each one has its own code. Earlier ones keep working.')
-    // Generate another: Invite 2 takes the card, copied, and the line under
+    // Invite another: Invite 2 takes the card, copied, and the line under
     // it says Invite 1 still works, and for how long.
     await ui.press({ key: 'alone-generate' })
     const again = await texts(ui)
@@ -2754,8 +2794,11 @@ for (const surface of ['desktop', 'terminal'] as const) {
 // In a short terminal pane, alone with nothing for you, the invite code is
 // what to see first, and an empty For you isn't drawn under it.
 test('a short terminal pane of one shows the invite, and no empty For you', async ($, on) => {
+  on('ui.copy', () => ({ value: { isCopied: true } }))
   await house($, on, 'terminal', true, { ...ONE, moves: { yours: [], waiting: [], closed: [], github: 'on' } } as unknown as Status, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
   const ui = await $.ui.mount(sized(74, 7, 'inline') as never)
+  // Invite a teammate is the first thing, and the code once it is copied.
+  await ui.press({ key: 'alone-copy' })
   const t = await texts(ui)
   expect(t.indexOf('K7QM-4XPA-9RTW-HD3F')).toBeGreaterThan(-1)
   expect(t).not.toContain('For you')

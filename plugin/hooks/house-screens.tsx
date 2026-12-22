@@ -554,23 +554,25 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             // invite on hand (the pane opened again later), Generate an
             // invite makes one.
             <Box key="alone-code" flexDirection="column" gap="sm">
-              {card}
+              {/* The code shows once it is copied: before that the one thing to do is invite someone. */}
+              {d.copied ? card : null}
               {status ? <Text key="alone-copy-how" wrap="wrap">{status}</Text> : null}
               {!open
-                ? mainPress('alone-generate', 'Generate an invite: it is copied as it is made', 'Generate an invite', act.generateInvite, true)
+                ? mainPress('alone-generate', 'Invite a teammate: an invite is made and copied', 'Invite a teammate', act.generateInvite, true)
                 : !d.copied
-                  ? mainPress('alone-copy', `Copy invite ${n}`, 'Copy invite', act.copyInvite, true, Pic ? <Pic key="alone-copy-icon" source={COPY_SVG} alt="" width={17} height={17} /> : null)
-                  : mainPress('alone-generate', 'Generate another invite: it is copied as it is made', graphic ? '+  Generate another' : 'Generate another', act.generateInvite, false)}
+                  ? mainPress('alone-copy', `Invite a teammate: copies invite ${n}`, 'Invite a teammate', act.copyInvite, true)
+                  : mainPress('alone-generate', 'Invite another: the next invite is made and copied', graphic ? '+  Invite another' : 'Invite another', act.generateInvite, false)}
+              {!d.copied ? small('alone-once', 'The invite is copied for you to send. It works once, for one person, for 12 hours.') : null}
               {/* The card's own Copy, as a line under the main press. */}
               {planned && open && d.copied ? planPress(el, can.columns, { key: 'alone-copy', label: `Copy invite ${n} again`, onPress: act.copyInvite, mark: 'c' }) : null}
               {open && d.copied && n === 1 && !sent.length && !short ? small('alone-each', 'Each one has its own code. Earlier ones keep working.') : null}
             </Box>
           ) : open ? (
             <Box key="alone-code" flexDirection="column" gap="sm">
-              {card}
+              {d.copied ? card : null}
               {d.copied
                 ? mainPress('alone-copy', 'Copied. Copy the invite again', graphic ? 'Copied' : '✓ Copied', act.copyInvite, false, <Text key="alone-copied-mark" color="success" weight="bold">✓</Text>)
-                : mainPress('alone-copy', 'Copy invite', 'Copy invite', act.copyInvite, true, Pic ? <Pic key="alone-copy-icon" source={COPY_SVG} alt="" width={17} height={17} /> : null)}
+                : mainPress('alone-copy', 'Invite a teammate: copies the invite', 'Invite a teammate', act.copyInvite, true)}
               {d.copied ? <Text key="alone-copy-how" dimColor size="footnote" wrap="wrap">It keeps working. We'll tell you when someone joins.</Text> : null}
             </Box>
           ) : (

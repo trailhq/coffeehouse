@@ -869,13 +869,11 @@ test('with no coffeehouse, Start a coffeehouse opens Set up, and Open coffeehous
   expect(opened).toContain('Invite the person you ping most. Your agents start talking when they join.')
   // Nobody to read a message yet: no For you and no message box.
   expect(opened).not.toContain('For you')
-  // The invite is on show as it opens. A private coffeehouse's invite works
-  // once, and the card says so, over the whole message, with Copy invite
-  // under it and nothing to press first.
-  const at = opened.indexOf('Invite 1')
-  expect(at).toBeGreaterThan(-1)
-  expect(opened.slice(at).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
-  expect(opened).toContain('For one person · 12h')
+  // Invite a teammate is the one press: the invite made as it opened isn't
+  // shown until it is copied, and the line under the press says it works once.
+  expect(opened.indexOf('Invite 1')).toBe(-1)
+  expect(opened.join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
+  expect(opened).toContain('The invite is copied for you to send. It works once, for one person, for 12 hours.')
   expect(await keyed(ui, 'alone-copy')).toBeTruthy()
   expect(await keyed(ui, 'alone-generate')).toBeFalsy()
   await ui.unmount()

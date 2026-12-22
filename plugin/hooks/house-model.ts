@@ -539,8 +539,9 @@ export function joinedOf(
   heard: readonly { at?: number }[] = [],
 ): string[] | null {
   if (!joinedAt || now - joinedAt > JOINED_HOURS * 60 * 60 * 1000 || !moves || theirOwn(moves)) return null
-  // Any message in the room since they joined, whoever said it: home takes over.
-  if (saidSince(heard, joinedAt)) return null
+  // A room that has been spoken in, before they came or since: they land
+  // on its Activity, where the messages are. The welcome is for a quiet room.
+  if (heard.length || saidSince(heard, joinedAt)) return null
   const names = [...new Set([...people.others, ...people.offline].filter(o => !o.isAgent && !o.ghost).map(o => o.name))]
   const host = invitedBy && invitedBy !== people.me?.name && names.includes(invitedBy) ? invitedBy : null
   return host ? [host, ...names.filter(n => n !== host)] : names
