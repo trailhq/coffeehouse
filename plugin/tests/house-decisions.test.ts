@@ -446,7 +446,7 @@ test('Todos groups the feed by where the work stands, due first, then by priorit
   const m = todosModel(contextOf(data(FED)), act, NOW)
   expect(m.groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([
     // One in review is work under way; that it waits on you is in Decisions.
-    ['Doing', ['Review the plan', 'Started']],
+    ['Working on', ['Review the plan', 'Started']],
     ['To do', ['Late', 'Due tomorrow', 'Later, low']],
     ['Waiting on others', ['Theirs, late']],
   ])
@@ -487,7 +487,7 @@ test('a todo says what comes next and how many it waits on; opened, all of those
   const status = { ...STATUS, feed: { ...FEED, todos: [plan, bare], decisions: five } } as unknown as Status
   const see = (over: Partial<HouseData> = {}) => todosModel(contextOf(data(status, over)), act, NOW)
   // It waits on you, not on others, whatever its list says of it.
-  expect(see().groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([['Doing', ['Launch']], ['To do', ['Steps only']]])
+  expect(see().groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([['Working on', ['Launch']], ['To do', ['Steps only']]])
   const r = see().groups[0]!.rows[0]!
   expect([r.next, r.sub, r.decide?.name]).toEqual(['Merge the page', '3 of 5 done', '5 to decide'])
   // So it is late for you, not for whoever it waited on.

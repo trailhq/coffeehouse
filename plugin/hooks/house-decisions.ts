@@ -669,7 +669,7 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     return (a.priority ?? 3) - (b.priority ?? 3)
   }
   const groups: TodoGroup[] = [
-    { k: 'doing', title: 'Doing' },
+    { k: 'doing', title: 'Working on' },
     { k: 'todo', title: 'To do' },
     { k: 'waiting', title: 'Waiting on others' },
   ]
