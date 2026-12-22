@@ -99,3 +99,8 @@ export function publishTitle(call, answer) {
   const file = call.files.find((f) => f.as !== PAGE)?.as;
   return (call.title ?? answer.title ?? str(inPage) ?? (file && path.basename(file)) ?? "Untitled").trim();
 }
+
+// The publishes (as "a1.2", its id and version) whose steps the share's page
+// leaves out: past the first `count` entries, or at one of `drop`.
+export const leftOff = (publishes, { count, drop = [] }) =>
+  publishes.filter((p) => p.entry !== null && (p.entry >= count || drop.includes(p.entry))).map((p) => `${p.id}.${p.v}`);

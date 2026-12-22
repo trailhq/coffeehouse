@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { newKey } from "../src/crypto.mjs";
 import { savePage } from "../src/live-share.mjs";
 import { openSnapshot } from "../src/share.mjs";
+import { keptState } from "../src/artifact-keep.mjs";
 import { WORK_EVERY_MS, WORK_MAX_CHARS, WORK_STOP_AT, nextWork, streamShare } from "../src/share-stream.mjs";
 import { Store, saveShare, shares } from "../src/store.mjs";
 import { talkLine } from "../src/wake.mjs";
@@ -173,4 +174,24 @@ test("a finished publish is sent without waiting for the next step", () => {
   const entries = [{ kind: "tool", tool: "Artifact", input: {}, artifact: { id: "a1", v: 1, title: "Page" } }];
   const out = nextWork({ entries, stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: 1 });
   assert.deepEqual(bodies(out), [{ entries }]);
+});
+
+const pageCall = call("p", "mcp__claude-artifacts__publish_version", { title: "Page", content: "<p>hi</p>" }) + result("p", JSON.stringify({ url: "https://claude.ai/artifact/KEY", version: "1" }));
+
+test("what the session publishes is kept for its page, and its step says so", async () => {
+  const s = sharing(said("user", "before") + said("user", "go") + pageCall);
+  const { updateShare } = await import("../src/store.mjs");
+  updateShare(s.home, ROOM, (x) => ({ ...x, stream: { ...x.stream, withheld: [] } }));
+  const sent = [];
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
+  assert.deepEqual(JSON.parse(sent[0].body).entries[1].artifact, { id: "a1", v: 1, title: "Page" });
+  assert.deepEqual(keptState(s.share()).items.map((i) => [i.id, i.state]), [["a1", "ok"]]);
+});
+
+test("a share made before artifacts were shown keeps to what its yes covered", async () => {
+  const s = sharing(said("user", "before") + said("user", "go") + pageCall + turnEnd);
+  const sent = [];
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
+  assert.ok(!sent[0].body.includes("a1"), sent[0].body);
+  assert.deepEqual(keptState(s.share()).items, []);
 });

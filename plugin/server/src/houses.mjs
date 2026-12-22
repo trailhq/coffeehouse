@@ -7,7 +7,8 @@ import { roomsSentence } from "./rooms-line.mjs";
 import { askedReviewFor } from "./asked-review.mjs";
 import { announceRuns } from "./review-announce.mjs";
 import { plainClient } from "./agent.mjs";
-import { RelayConnection, uploadSnapshot } from "./relay-client.mjs";
+import { sendArtifacts } from "./artifact-send.mjs";
+import { RelayConnection, putArtifacts, putPiece, relayRooms, uploadSnapshot } from "./relay-client.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, settings, shares } from "./store.mjs";
 import { rememberHouseName } from "./house-name.mjs";
 import { answerShare } from "./share-answer.mjs";
@@ -263,6 +264,9 @@ export function dropOver() {
 const answering = new Set();
 // One look at a time per share at what its session did (share-stream.mjs).
 const streaming = new Set();
+// And one at sending what it published: a video on its way never holds up the
+// work, nor the work it.
+const sendingArtifacts = new Set();
 export function answerShares() {
   for (const share of shares(home)) {
     if (answering.has(share.room)) continue;
@@ -279,9 +283,17 @@ export function answerShares() {
       if (share.stream && !streaming.has(share.room)) {
         streaming.add(share.room);
         const room = open.store.room();
-        streamShare({ home, share, store: open.store, send: (m) => open.conn.send(m), upload: (data) => uploadSnapshot(room, data) })
+        streamShare({ home, share, store: open.store, send: (m) => open.conn.send(m), upload: (data) => uploadSnapshot(room, data), log })
           .catch((err) => log(`coffeehouse: couldn't show what the shared session "${share.topic}" did: ${err.message}`))
           .finally(() => streaming.delete(share.room));
+      }
+      if (share.stream && !sendingArtifacts.has(share.room)) {
+        sendingArtifacts.add(share.room);
+        const room = open.store.room();
+        const api = { config: () => relayRooms(room.relayUrl), putPiece: (...piece) => putPiece(room, ...piece), putList: (list) => putArtifacts(room, list) };
+        sendArtifacts({ share, api })
+          .catch((err) => log(`coffeehouse: couldn't show what the shared session "${share.topic}" published: ${err.message}`))
+          .finally(() => sendingArtifacts.delete(share.room));
       }
       continue;
     }

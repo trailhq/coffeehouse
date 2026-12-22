@@ -197,6 +197,38 @@ export async function uploadSnapshot(room, data, fetchImpl = fetch) {
   throw new Error(why || `the relay answered ${res.status}`);
 }
 
+// What a shared session published (artifact-send.mjs), as its creator: one
+// sealed piece of a file, and the sealed list with the files it keeps.
+export const putPiece = async (room, file, n, bytes, fetchImpl = fetch) =>
+  artifactSaid(
+    await relayFetch(
+      room.relayUrl,
+      `/rooms/${room.room}/artifacts/pieces/${file}/${n}`,
+      { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Coffeehouse-Member-Secret": room.member }, body: bytes },
+      fetchImpl,
+    ),
+  );
+export const putArtifacts = async (room, { data, keep }, fetchImpl = fetch) =>
+  artifactSaid(
+    await relayFetch(
+      room.relayUrl,
+      `/rooms/${room.room}/artifacts`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ member: room.member, data, keep }) },
+      fetchImpl,
+    ),
+  );
+
+// "ok", "unsupported" (an older relay), "full" or "closed"; throws on any
+// other refusal.
+async function artifactSaid(res) {
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && RELAY_FALLBACK.test(why)) return "unsupported";
+  if (res.status === 413 && why === "the share is full") return "full";
+  if (res.status === 410) return "closed";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
 // Closes the whole coffeehouse, as its creator: its snapshot and messages go
 // and nobody gets in again. "ok" (closed already counts), or "unsupported".
 export async function closeHouse(room, fetchImpl = fetch) {

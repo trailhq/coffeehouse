@@ -27,3 +27,17 @@ test("a shared session's files are copied, relative ones from its folder, and an
   const [dir] = fs.readdirSync(caught);
   assert.equal(fs.readFileSync(path.join(caught, dir, "0"), "utf8"), "<p>hi</p>");
 });
+
+test("the shared session's agent is told once what was held back, in a folder in no coffeehouse too", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ch-hook-")));
+  const [home, work, folder] = [path.join(root, "home"), path.join(root, "work"), path.join(root, "home", "shares", "share-x")];
+  for (const d of [work, path.join(folder, "artifacts")]) fs.mkdirSync(d, { recursive: true });
+  saveShare(home, { room: "r".repeat(24), folder, session: "s1", live: true });
+  fs.writeFileSync(path.join(folder, "artifacts", "state.json"), JSON.stringify({ notices: ['"Plan" isn\'t shown.'] }));
+  const run = (event, sid) => execFileSync(process.execPath, [hook, event], { env: { ...process.env, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: work }, cwd: work, input: JSON.stringify({ session_id: sid, tool_name: "Read", prompt: "go on" }), encoding: "utf8" });
+  assert.ok(!run("tool", "other").includes("Plan"));
+  const { hookSpecificOutput: said } = JSON.parse(run("tool", "s1"));
+  assert.equal(said.hookEventName, "PostToolUse");
+  assert.match(said.additionalContext, /^coffeehouse: "Plan" isn't shown\. Tell your user\./);
+  assert.ok(!run("prompt", "s1").includes("Plan"));
+});

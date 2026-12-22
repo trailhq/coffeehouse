@@ -13,6 +13,7 @@
 //   caught/<files' hash>-<time>/0, 1, …   copied by the hook, used once
 //   blobs/<sha256>                        the kept files, once each
 //   state.json                            { done, items, rest, notices }
+//   told.json                             how many notices the session was told
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -260,4 +261,23 @@ export function keepPublishes(share, publishes, now = Date.now()) {
   writeWhole(path.join(dirOf(share), "state.json"), JSON.stringify(state));
   tidy(share, state, now);
   return keptState(share);
+}
+
+// What this session, if it is one being shared, hasn't yet been told was held
+// back, each once. Counted in a file of its own: the server writes
+// state.json, and the hooks read this.
+export function takeNotices(home, session) {
+  const share = session && shares(home).find((s) => s.live === true && s.session === session);
+  if (!share) return [];
+  const { notices } = keptState(share);
+  const file = path.join(dirOf(share), "told.json");
+  let told = 0;
+  try {
+    told = Number(JSON.parse(fs.readFileSync(file, "utf8"))) || 0;
+  } catch {
+    // Told of nothing yet.
+  }
+  if (notices.length <= told) return [];
+  writeWhole(file, String(notices.length));
+  return notices.slice(told);
 }

@@ -120,11 +120,12 @@ import { onNotify } from "./check-inbox/for-you.mjs";
 import { noRoom } from "./check-inbox/no-room.mjs";
 import { promptNotes, quietPrompt } from "./check-inbox/prompt.mjs";
 import { sessionStart } from "./check-inbox/session-start.mjs";
-import { event, FEATURES, input, readRoom, room, session, setUp } from "./check-inbox/setup.mjs";
+import { alsoSay, event, FEATURES, input, readRoom, room, sayAlso, session, setUp } from "./check-inbox/setup.mjs";
 import { afterStop, afterTool, quietStop } from "./check-inbox/tool-and-stop.mjs";
 import { noteThisTurn, quiet, readNews, startHookEvent } from "./check-inbox/turn.mjs";
 import { onEnd } from "./check-inbox/wakes.mjs";
 import { endLinkTurn, inLinkTurn, linkTurnDue } from "../server/src/session-links.mjs";
+import { takeNotices } from "../server/src/artifact-keep.mjs";
 import { homeDir } from "../server/src/store.mjs";
 import { driveOf, isLinkWake } from "../server/src/wake.mjs";
 
@@ -170,8 +171,17 @@ if (inLinkTurn(homeDir(), input.session_id)) {
 
 // An agent's own hook events (session, prompt, tool, stop, notify, ...).
 startHookEvent();
+// What this session published that its shared page doesn't show, and why
+// (server/src/artifact-keep.mjs): told once, to the session itself, with its
+// person there.
+if ((event === "prompt" || event === "tool") && !quiet && !input.agent_id) {
+  const held = takeNotices(homeDir(), input.session_id);
+  if (held.length) alsoSay(`coffeehouse: ${held.join(" ")} Tell your user. To show it, take that out and publish it again.`);
+}
+const saidLast = () => sayAlso(event === "tool" ? "PostToolUse" : "UserPromptSubmit");
 if (!room) {
   noRoom();
+  saidLast();
   process.exit(0);
 }
 noteThisTurn();
@@ -194,3 +204,4 @@ if (event === "session") {
 } else if (event === "stop") {
   afterStop();
 }
+if (event === "prompt" || event === "tool") saidLast();

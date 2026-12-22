@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { publishAnswer, publishCall } from "../src/artifact-publish.mjs";
+import { leftOff, publishAnswer, publishCall } from "../src/artifact-publish.mjs";
 
 const files = (tool, input, cwd) => publishCall(tool, input, cwd)?.files;
 
@@ -61,4 +61,11 @@ test("a refused or failed one names nothing", () => {
   assert.equal(publishAnswer(JSON.stringify({ slug: "x" }), false), null);
   assert.equal(publishAnswer("98 published artifacts: https://claude.ai/artifact/abc", false), null);
   assert.equal(publishAnswer(null, false), null);
+});
+
+test("steps left off the page leave their artifacts off too", () => {
+  const p = [{ id: "a1", v: 1, entry: 2 }, { id: "a2", v: 1, entry: 4 }, { id: "a1", v: 2, entry: null }, { id: "a1", v: 3, entry: 9 }];
+  assert.deepEqual(leftOff(p, { count: 10 }), []);
+  assert.deepEqual(leftOff(p, { count: 5 }), ["a1.3"], "done between a preview and its yes");
+  assert.deepEqual(leftOff(p, { count: 5, drop: [4] }), ["a2.1", "a1.3"], "left out by the person");
 });

@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { keepPublishes } from "./artifact-keep.mjs";
 import { PAGE_FILE, noteAnswered, withoutEmails } from "./live-share.mjs";
 import { looksSecret } from "./mode.mjs";
 import { sealSnapshot } from "./share.mjs";
@@ -119,7 +120,7 @@ async function freshPage({ share, entries, upload }) {
 // One look at a live share: what the session did since the last is sent, and
 // the page brought up to date at a turn's end. `send` sends one message to
 // the share's room; `upload` puts the sealed page and says how it went.
-export async function streamShare({ home, share, store, send, upload, now = Date.now() }) {
+export async function streamShare({ home, share, store, send, upload, log = () => {}, now = Date.now() }) {
   const stream = share.stream;
   if (!stream?.transcript || !share.pageKey) return;
   // A visitor's turn waiting for the host's yes (live-share.mjs, noteWait).
@@ -138,6 +139,14 @@ export async function streamShare({ home, share, store, send, upload, now = Date
   // A last line still being written waits for the next look.
   const whole = text.slice(0, text.lastIndexOf("\n") + 1);
   const snapshot = buildSnapshot(whole, { repoDir: stream.repoDir ?? null, home: os.homedir(), host: share.name });
+  if (stream.withheld) {
+    // A copy that couldn't be made never holds up the work itself.
+    try {
+      keepPublishes(share, snapshot.publishes, now);
+    } catch (err) {
+      log(`coffeehouse: couldn't keep what the shared session "${share.topic}" published: ${err.message}`);
+    }
+  } else for (const e of snapshot.entries) delete e.artifact; // shared before artifacts were: its yes didn't cover them
   const out = nextWork({ entries: snapshot.entries, stream, now, turns: countTurns(whole), roomSeq: store.state().lastSeq ?? 0 });
   for (const body of out.bodies) await send({ kind: WORK, body, sentBy: "automatic" });
   const caughtUp = out.stream.sent >= snapshot.entries.length && whole.length === text.length;

@@ -40,6 +40,24 @@ export async function openSnapshot(data, key) {
   return JSON.parse(gunzipSync(Buffer.from(plain)).toString("utf8"));
 }
 
+// What the session published (artifact-send.mjs), sealed with the page's key.
+// Each piece says where it belongs, so one can't stand in for another; the
+// list, whose room it is of.
+const encode = (text) => new TextEncoder().encode(text);
+const pieceContext = ({ room, file, n, of }) => encode(`coffeehouse-artifact/v1|${room}|${file}|${n}|${of}`);
+const listContext = (room) => encode(`coffeehouse-artifacts/v1|${room}`);
+
+async function sealWith(plain, key, additionalData) {
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  return Buffer.concat([iv, new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv, additionalData }, await importKey(key), plain))]);
+}
+const openWith = async (sealed, key, additionalData) => new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: sealed.subarray(0, 12), additionalData }, await importKey(key), sealed.subarray(12)));
+
+export const sealPiece = (bytes, key, place) => sealWith(bytes, key, pieceContext(place));
+export const openPiece = (sealed, key, place) => openWith(sealed, key, pieceContext(place));
+export const sealList = async (list, key, room) => (await sealWith(gzipSync(Buffer.from(JSON.stringify(list), "utf8")), key, listContext(room))).toString("base64url");
+export const openList = async (data, key, room) => JSON.parse(gunzipSync(await openWith(Buffer.from(data, "base64url"), key, listContext(room))).toString("utf8"));
+
 // The page's link: a short code, which opens the room's invite and in it the
 // snapshot's key (codes.mjs, sealInvite), with the relay's address before it
 // when it isn't the built-in one, as a /join link has.
