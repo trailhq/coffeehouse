@@ -958,16 +958,11 @@ async function decFocus($: EngineInterface, key: string | null, first: string): 
   void focusFirst($, [first, 'tab-decisions'])
 }
 
-// From a decision to its todo, opened; and from a todo to a decision on it,
-// opened in the list and brought into view.
+// From a decision to its todo, opened.
 async function toTodo($: EngineInterface, key: string): Promise<void> {
   await update($, todoOpen, () => key)
   await showTab($, 'todos')
   void focusFirst($, [`${todoKey({ key })}-q`, 'tab-todos'])
-}
-async function toDecision($: EngineInterface, key: string, first: string, row: string): Promise<void> {
-  await showTab($, 'decisions', { key: row })
-  await decFocus($, key, first)
 }
 
 async function logAnswer($: EngineInterface, text: string): Promise<void> {
@@ -1227,26 +1222,25 @@ async function makeAgent($: EngineInterface): Promise<void> {
 // Todos (the person's own list), Decisions (what waits on your answer),
 // Activity (what needs you), Rooms (the list), or the room you're in,
 // opened from Rooms: Back there goes to Rooms.
-async function showTab($: EngineInterface, to: 'decisions' | 'todos' | 'activity' | 'rooms' | 'room', at?: { key: string }): Promise<void> {
+async function showTab($: EngineInterface, to: 'decisions' | 'todos' | 'activity' | 'rooms' | 'room'): Promise<void> {
   await closeReply($)
   await forgetDone($)
   await update($, roomOpen, () => to === 'room')
   // With Activity and Rooms off, Decisions is home itself.
   const home = !(await read($, allTabs)) && to === 'decisions'
   await update($, nav, () => (to === 'rooms' ? [HOME, { kind: 'rooms' }] : to === 'todos' ? [HOME, { kind: 'todos' }] : to === 'decisions' && !home ? [HOME, { kind: 'decisions' }] : [HOME]))
-  // A room opens at its newest message, as a chat does; a tab at its top,
-  // or at the row it was opened for.
-  scrollSoon($, at ?? (to === 'room' ? 'end' : 'start'))
+  // A room opens at its newest message, as a chat does; a tab at its top.
+  scrollSoon($, to === 'room' ? 'end' : 'start')
 }
 
 // After a switch of screen, once the new one is drawn: scrolling as the
 // press lands moves the screen being left, and the next keeps its place.
 // Twice, as a long room may still be laying out at the first.
-function scrollSoon($: EngineInterface, to: 'start' | 'end' | { key: string }): void {
+function scrollSoon($: EngineInterface, to: 'start' | 'end'): void {
   void (async () => {
     for (const ms of [120, 400]) {
       await $.clock.sleep(ms).catch(() => undefined)
-      await $.ui.scroll({ in: PANE, to, ...(typeof to === 'string' ? {} : { block: 'start' as const }) }).catch(() => undefined)
+      await $.ui.scroll({ in: PANE, to }).catch(() => undefined)
     }
   })()
 }
@@ -2345,7 +2339,6 @@ export const houseHooks: Hooks = on => {
         decHide: w => void decHide($, w),
         feedHide: (key, what, last) => void feedHide($, key, what, last),
         toTodo: key => void toTodo($, key),
-        toDecision: (key, first, row) => void toDecision($, key, first, row),
         openTodo: key => void update($, todoOpen, o => (o === key ? null : key)),
         openLink: url => void openLink($, url),
         setAllTabs: turnOn => void setAllTabs($, turnOn),

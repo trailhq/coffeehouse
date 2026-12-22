@@ -78,6 +78,38 @@ export const toolSvg = (path: ToolIcon) =>
 export const SEND = 28
 export const sendSvg = (ready: boolean) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SEND} ${SEND}" width="${SEND}" height="${SEND}"><circle cx="14" cy="14" r="14" fill="${ready ? '#d97757' : 'rgba(128,128,128,0.30)'}"/><path d="M14 19.5V8.5M9 13.5l5-5 5 5" fill="none" stroke="${ready ? '#ffffff' : '#8a877f'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+// Slack's mark: a bar and a drop in each colour, a quarter turn apart.
+const SLACK = [['#36C5F0', 0], ['#2EB67D', 90], ['#ECB22E', 180], ['#E01E5A', 270]]
+  .map(([colour, turn]) => `<g fill="${colour}" transform="rotate(${turn} 8 8)"><rect x="1" y="4.7" width="6.4" height="2.6" rx="1.3"/><path d="M7.4 3.9H6.1A1.3 1.3 0 1 1 7.4 2.6Z"/></g>`)
+  .join('')
+// Where a decision came from. Slack's four colours, GitHub's cat and the
+// coffeehouse's cup are their own; mail, a todo and the rest are strokes.
+export const FROM_WORDS = { slack: 'From Slack', mail: 'From email', github: 'From GitHub', todo: 'From a todo', coffeehouse: 'From this coffeehouse', claude: 'From your Claude', other: 'From your feed' } as const
+export function fromSvg(from: keyof typeof FROM_WORDS): string {
+  if (from === 'coffeehouse') return LOGO_SVG
+  if (from === 'github') return toolSvg('github')
+  if (from === 'claude') return toolSvg('claude')
+  const stroke = (paths: string) => `<g fill="none" stroke="#8a877f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${paths}</g>`
+  const drawn = {
+    slack: SLACK,
+    mail: stroke('<rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75"/><path d="m2.25 4.5 5.75 4.5 5.75-4.5"/>'),
+    todo: stroke('<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.5"/><path d="M5.2 8.2 7.2 10.2 10.9 6.1"/>'),
+    other: stroke('<path d="M2 9.5h3.25l1 1.75h3.5l1-1.75H14"/><path d="M2 9.5 4 3.5h8l2 6v3H2Z"/>'),
+  }[from]
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">${drawn}</svg>`
+}
+// Where a todo stands, as a ring that fills: empty to do, half full under
+// way, nearly full in review, and dashed while it waits on others.
+export const stateSvg = (state: 'todo' | 'doing' | 'review' | 'waiting') => {
+  const pie = (colour: string, end: string, large: 0 | 1) => `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${colour}" stroke-width="1.5"/><path d="M8 8V4.25A3.75 3.75 0 ${large} 1 ${end}Z" fill="${colour}"/>`
+  const drawn = {
+    todo: '<circle cx="8" cy="8" r="6.25" fill="none" stroke="#8a877f" stroke-width="1.5"/>',
+    doing: pie('#D29922', '8 11.75', 0),
+    review: pie('#2EA043', '4.25 8', 1),
+    waiting: '<circle cx="8" cy="8" r="6.25" fill="none" stroke="#8a877f" stroke-width="1.5" stroke-dasharray="2.2 1.73"/>',
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">${drawn[state]}</svg>`
+}
 // A checkbox: a rounded square, filled in the accent colour with a tick
 // when it's on.
 export const checkSvg = (on: boolean) =>

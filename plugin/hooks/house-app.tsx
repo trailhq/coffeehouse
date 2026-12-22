@@ -12,8 +12,8 @@ import type { RenderNode } from 'claude-code'
 import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
-import type { DecisionsModel } from './house-decisions'
-import { CARD, ROW_IN, RULE, TL_COL, toolSvg } from './house-pictures'
+import type { DecisionsModel, TodoRow, TodoState, TodosModel } from './house-decisions'
+import { CARD, CHIP, ROW_IN, RULE, TL_COL, stateSvg, toolSvg } from './house-pictures'
 import type { Abilities } from './surface'
 
 // Activity: who's here as a grid of faces, then For you, what you wait on,
@@ -366,6 +366,108 @@ export function appDecisions(el: El, kit: Kit, can: Abilities, m: DecisionsModel
       <Box key="dec-foot" flexDirection="row" alignItems="center" gap="md" {...edge}>
         {toolWords('dec-pages', [m.rules, m.answered])}
       </Box>
+    </Box>
+  )
+}
+
+// Todos: a list to scan, one line a todo. A shaded heading for each group,
+// then where it stands as a ring, its number, its title cut to the line,
+// and at the right how far along it is, when it's due and who else is on
+// it. A press opens it in place: the whole title, its subtasks left (or,
+// with none, what comes next) and what can be done.
+const STATE_WORDS = { todo: 'To do', doing: 'Under way', review: 'In review', waiting: 'Waiting on others' } as const
+// A row's own padding, in cells: the heading's and the opened card's too, so
+// all start at one edge.
+const TODO_X = 0.8
+const TODO_Y = 0.35
+export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
+  const { Box, Text, Button } = el
+  const { Pic, edge, round, face, small, press, pressedKey, pressing } = kit
+  const ring = (key: string, state: TodoState, top = false) => (
+    <Box key={key} width={3} flexShrink={0} alignItems="center" {...(top ? { paddingTop: 0.15 } : {})}>
+      {Pic ? <Pic source={stateSvg(state)} alt={STATE_WORDS[state]} width={14} height={14} /> : <Text dimColor>○</Text>}
+    </Box>
+  )
+  // A small outlined press, lit under the pointer.
+  const chip = (a: Action, words: string, main = false) => (
+    <Box key={`${a.id}-chip`} flexShrink={0}>
+      <Button key={pressedKey(a.id)} label={a.label} plain onPress={pressing(a.id, a.run)}>
+        <Box key={`${a.id}-in`} borderStyle="round" borderColor={RULE} paddingX="sm" paddingY={0.1} {...(main ? { backgroundColor: CHIP } : {})} hover={{ backgroundColor: CHIP }}>
+          <Text size="footnote" {...(main ? { weight: 'medium' as const } : {})}>{words}</Text>
+        </Box>
+      </Button>
+    </Box>
+  )
+  const add = m.create ? press(m.create.id, m.create.label, m.create.run, <Text size="footnote" dimColor hover={{ color: 'text' }}>{`+ ${m.create.name}`}</Text>) : null
+  const opened = (r: TodoRow) => (
+    <Box key={`${r.k}-opened`} flexDirection="column" gap="md" paddingLeft={3} paddingBottom="xs" minWidth={0}>
+      {!r.left.length && (r.next || r.note) ? <Text key={`${r.k}-next`} size="footnote" dimColor wrap="wrap">{r.next ?? r.note}</Text> : null}
+      {r.left.length ? (
+        <Box key={`${r.k}-ll`} flexDirection="column" gap="xs">
+          {small(`${r.k}-lh`, `Subtasks${r.steps ? ` ${r.steps.done}/${r.steps.total}` : ''}`)}
+          {r.left.map((step, i) => (
+            <Box key={`${r.k}-step-${i}`} flexDirection="row" alignItems="flex-start" minWidth={0}>
+              <Box width={3} flexShrink={0} paddingTop={0.2}>{Pic ? <Pic source={stateSvg('todo')} alt="" width={12} height={12} /> : <Text size="footnote" dimColor>○</Text>}</Box>
+              <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" wrap="wrap">{step}</Text></Box>
+            </Box>
+          ))}
+        </Box>
+      ) : null}
+      <Box key={`${r.k}-tools`} flexDirection="row" flexWrap="wrap" gap="sm">
+        {r.acts.map(a => chip(a, a.name, a.id === `${r.k}-work`))}
+      </Box>
+    </Box>
+  )
+  // The line is one press from edge to edge, so what the app lights under
+  // the pointer is the whole of it. Opened, it reaches back over the card's
+  // own padding to light the same way.
+  const row = (r: TodoRow) => {
+    const line = (
+      <Button key={pressedKey(r.select.id)} label={r.select.label} plain onPress={pressing(r.select.id, r.select.run)}>
+        <Box flexDirection="row" alignItems={r.open ? 'flex-start' : 'center'} gap="sm" minWidth={0} paddingX={TODO_X} paddingY={TODO_Y}>
+          <Box flexDirection="row" alignItems={r.open ? 'flex-start' : 'center'} flexGrow={1} flexShrink={1} minWidth={0}>
+            {ring(`${r.k}-state`, r.state, r.open)}
+            {r.num ? <Box flexShrink={0} width={4.5}><Text size="footnote" dimColor>{`#${r.num}`}</Text></Box> : null}
+            <Box flexGrow={1} flexShrink={1} minWidth={0}><Text {...(r.open ? { weight: 'semibold' as const } : {})} wrap={r.open ? 'wrap' : 'truncate-end'}>{r.title}</Text></Box>
+          </Box>
+          {r.priority !== null ? <Box flexShrink={0}><Text size="footnote" dimColor>{`P${r.priority}`}</Text></Box> : null}
+          {r.steps && !r.open ? <Box flexShrink={0}><Text size="footnote" dimColor>{`${r.steps.done}/${r.steps.total}`}</Text></Box> : null}
+          {r.due ? <Box flexShrink={0}><Text size="footnote" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.due}</Text></Box> : null}
+          {r.others.slice(0, 2).map((o, i) => face(`${r.k}-with-${i}`, o, 18))}
+          {r.others.length > 2 ? <Box flexShrink={0}><Text size="footnote" dimColor>{`+${r.others.length - 2}`}</Text></Box> : null}
+        </Box>
+      </Button>
+    )
+    if (!r.open) return <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0}>{line}</Box>
+    return (
+      <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0} {...round} backgroundColor={CARD} paddingX={TODO_X} paddingY={TODO_Y}>
+        <Box key={`${r.k}-line`} flexDirection="column" minWidth={0} marginX={-TODO_X} marginTop={-TODO_Y}>{line}</Box>
+        {opened(r)}
+      </Box>
+    )
+  }
+  return (
+    <Box key="todos" flexDirection="column" gap="md" paddingTop="xs" {...edge}>
+      {m.empty ? (
+        <Box key="todos-empty" flexDirection="column" gap="xs" flexShrink={0} paddingY="md" alignItems="center">
+          <Text weight="semibold">{m.empty.title}</Text>
+          <Text size="footnote" dimColor wrap="wrap">{m.empty.line}</Text>
+          {add}
+        </Box>
+      ) : null}
+      {m.groups.map((g, i) => (
+        <Box key={g.k} flexDirection="column" gap="xs" flexShrink={0}>
+          <Box key={`${g.k}-h`} flexDirection="row" alignItems="center" minWidth={0} backgroundColor={CARD} paddingX={TODO_X} paddingY={0.2} {...round}>
+            {ring(`${g.k}-state`, g.state)}
+            <Text size="footnote" weight="semibold">{g.title}</Text>
+            <Text size="footnote" dimColor>{`\u2002${g.rows.length}`}</Text>
+            <Box flexGrow={1} />
+            {i === 0 ? add : null}
+          </Box>
+          <Box key={`${g.k}-rows`} flexDirection="column">{g.rows.map(row)}</Box>
+        </Box>
+      ))}
+      {m.sources ? small('todos-from', m.sources) : null}
     </Box>
   )
 }

@@ -45,8 +45,8 @@ import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
 import { INVITE_HOURS, action, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
-import { terminalDecisions, terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
-import { appDecisions, appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
+import { terminalDecisions, terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow, terminalTodos } from './house-terminal'
+import { appDecisions, appHome, appMessage, appRoom, appRooms, appRow, appTodos } from './house-app'
 import { answeredModel, decisionsModel, pendingOf, rulesModel, todosModel } from './house-decisions'
 import { kitOf } from './house-kit'
 import { drawSessions, drawVisit, leaveSession, sessionsLine, visitModel } from './house-sessions'
@@ -294,6 +294,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // The person just joined: who is in with them (none when nobody is).
   const joined = joinedOf(d.joinedAt, view.invitedBy, people, moves, Date.now(), heard)
   const TRY_ASKING = ['What are you working on?', 'Has anyone tried this before?']
+  // Home without Activity and Rooms is Decisions under who's here: no café
+  // there, so the list sits higher.
+  const plain = moves && !d.roomOpen && !d.allTabs && screen.kind === 'room'
   // Three or more in: the fuller café, a table each. You first, then the
   // names as given (whoever invited you leads them), six tables in all and
   // the rest counted on a tag. Each dot says whether they are here now.
@@ -307,7 +310,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
   const fullCafe = (key: string, names: readonly string[], cols: number) => {
     const full = cafeSeats(names)
-    return full && Pic && !short ? (
+    return full && Pic && !short && !plain ? (
       <Box key={key} marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'group', seats: full.seats, more: full.more })} alt={cafeSeatsAlt(full.seats, full.more)} /></Box>
     ) : null
   }
@@ -321,7 +324,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const cols = Math.max(24, (can.columns ?? 52) + 2 * CAFE_BLEED)
     return (
       <Box key="arrival" flexDirection="column" gap={short ? 'sm' : 'md'}>
-        {fullCafe('arrival-cafe', names, cols) ?? (Pic && !short ? <Box key="arrival-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'arriving', right: first })} alt={cafeAlt('arriving', first)} /></Box> : null)}
+        {fullCafe('arrival-cafe', names, cols) ?? (Pic && !short && !plain ? <Box key="arrival-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'arriving', right: first })} alt={cafeAlt('arriving', first)} /></Box> : null)}
         <Box key="arrival-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
           {/* That they sat down is the screen's first word, as "You're in" is the joiner's. */}
           <Box key="arrival-words" flexDirection="column" gap="xs">
@@ -367,7 +370,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const cols = Math.max(24, (can.columns ?? 52) + 2 * CAFE_BLEED)
     return (
       <Box key="joined" flexDirection="column" gap={short ? 'sm' : 'md'}>
-        {fullCafe('joined-cafe', names, cols) ?? (Pic && !short ? <Box key="joined-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'joined', seatLabel: first })} alt={`A pixel café. ${first} sits at their table and you sit at yours.`} /></Box> : null)}
+        {fullCafe('joined-cafe', names, cols) ?? (Pic && !short && !plain ? <Box key="joined-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'joined', seatLabel: first })} alt={`A pixel café. ${first} sits at their table and you sit at yours.`} /></Box> : null)}
         <Box key="joined-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
           {/* That they are in is the screen's first word, as "is open" is the owner's. */}
           <Box key="joined-words" flexDirection="column" gap="xs">
@@ -474,7 +477,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     ) : null
     return (
       <Box key="alone" flexDirection="column" gap={short ? 'sm' : 'md'}>
-        {Pic && !short ? <Box key="alone-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'alone', ...(listed ? { ratio: 0.42 } : {}) })} alt={cafeAlt('alone')} /></Box> : null}
+        {Pic && !short && !plain ? <Box key="alone-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'alone', ...(listed ? { ratio: 0.42 } : {}) })} alt={cafeAlt('alone')} /></Box> : null}
         <Box key="alone-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
           {short ? null : (
             <Box key="alone-words" flexDirection="column" gap="xs">
@@ -983,11 +986,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
   const roomScreen = () => {
     // Without Activity and Rooms (Settings), home is who's here, then
-    // Decisions under them.
+    // Decisions under them. Alone there, the way to invite someone shows only
+    // while nothing waits on you: + Invite at the top is always there.
     if (moves && !d.roomOpen && !d.allTabs)
       return (
         <Box key="dec-home" flexDirection="column" gap={can.short ? 'sm' : 'md'} flexGrow={1} minHeight={0}>
-          {happening()}
+          {alone && decisionsModel(c, act).count > 0 ? null : happening()}
           {decisionsScreen()}
         </Box>
       )
@@ -1655,7 +1659,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         // What waits on your answer.
         return decisionsScreen()
       case 'todos':
-        return kit.todosPage(todosModel(c, act))
+        return graphic ? appTodos(el, kit, todosModel(c, act)) : terminalTodos(el, kit, can, todosModel(c, act))
       case 'rules':
         return kit.rulesPage(rulesModel(c, act))
       case 'answered':

@@ -145,10 +145,8 @@ export type Actions = {
   // off the pane on this computer; nothing is sent, and the source keeps it.
   // `last`: the number of its todo, when nothing is left to decide on it.
   feedHide: (key: string, what: 'decision' | 'todo', last?: string) => void
-  // From a decision to its todo; from a todo to a decision on it, opened
-  // and brought into view by its row's key.
+  // From a decision to its todo.
   toTodo: (key: string) => void
-  toDecision: (key: string, first: string, row: string) => void
   // A todo opened in Todos, or closed again (pressed twice).
   openTodo: (key: string) => void
   // An https link a feed gave, in the person's browser.

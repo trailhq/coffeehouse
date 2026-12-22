@@ -3025,6 +3025,18 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
+  for (const busy of [true, false])
+    test(`alone on Decisions, ${busy ? 'what waits on you shows with no invite over it' : 'the invite shows while nothing waits on you'}, and no café (${surface})`, async ($, on) => {
+      const feed = busy ? FEED : { sources: [], todos: [], decisions: [] }
+      await house($, on, surface, true, { ...ONE, visibility: 'private', moves: { yours: [], waiting: [], closed: [], github: 'off' }, feed } as unknown as Status, { ...FIRST_TIME })
+      const ui = await $.ui.mount({ ...PANE, surface })
+      expect((await texts(ui)).includes('Pick the launch date')).toBe(busy)
+      expect(Boolean(await ui.find({ type: 'Button', key: 'alone-generate' }))).toBe(!busy)
+      const pics = (await ui.findAll({ type: 'Svg' })).map(f => String((f as { props?: { alt?: string } }).props?.alt ?? ''))
+      expect(pics.some(alt => alt.startsWith('A pixel café'))).toBe(false)
+      await ui.unmount()
+    })
+
   test(`a question from the feed opens where it was asked or starts in the prompt, and Done only takes it off here (${surface})`, async ($, on) => {
     const links: string[] = []
     const { filled, calls, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps: linkSteps(links) })
@@ -3061,10 +3073,11 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(at('To do')).toBeLessThan(at('Write the release notes'))
     expect(at('Waiting on others')).toBeLessThan(at('Legal signs the order form'))
     expect(t.some(x => /\d days late/.test(x))).toBe(true)
-    // Its number, how far along it is, and what comes next.
+    // Its number and how far along it is; in the terminal what comes next
+    // too, which the app's one-line row leaves for when it opens.
     expect(t).toContain('#61')
-    expect(t).toContain('P1 · 2 of 5 done')
-    expect(t).toContain('Look at the new board')
+    for (const x of surface === 'desktop' ? ['P1', '2/5'] : ['P1 · 2 of 5 done', 'Look at the new board']) expect(t).toContain(x)
+    if (surface === 'desktop') expect(t).not.toContain('Look at the new board')
     expect(t).not.toContain('Write the guide')
     expect(t.some(x => x.includes('From Todo board, 5m ago'))).toBe(true)
     // A new one starts in the prompt, for the person to finish.
@@ -3073,7 +3086,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     // Closed, a todo is one press; opened, its actions show under it.
     expect(await ui.find({ type: 'Button', key: 'td-board_61-open' })).toBeFalsy()
     await pressKeyed(ui, 'td-board_61-q')
-    expect(await texts(ui)).toEqual(expect.arrayContaining(['Steps left', 'Write the guide', 'Record a demo']))
+    expect(await texts(ui)).toEqual(expect.arrayContaining([surface === 'desktop' ? 'Subtasks 2/5' : 'Subtasks', 'Write the guide', 'Record a demo']))
     await pressKeyed(ui, 'td-board_61-open')
     expect(links).toEqual(['https://example.com/todo/61'])
     await pressKeyed(ui, 'td-board_61-work')
@@ -3103,21 +3116,15 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
-  test(`a decision opens its todo, and a todo all of its decisions (${surface})`, async ($, on) => {
+  test(`a decision opens its todo (${surface})`, async ($, on) => {
     await house($, on, surface, true, MANY, { ...FIRST_TIME })
     const ui = await $.ui.mount({ ...PANE, surface })
     // Thing 1 is on todo 62: a press opens it there.
     await pressKeyed(ui, 'dc-fd-x_1-q')
     expect((await texts(ui)).some(x => x.includes('Todo #62 Write the release notes'))).toBe(true)
     await pressKeyed(ui, 'dec-todo')
-    let t = await texts(ui)
-    expect(t).toContain('To decide')
-    expect(t).toContain('Thing 6')
-    expect(t).not.toContain('Thing 7')
-    await pressKeyed(ui, 'td-board_62-d2')
-    t = await texts(ui)
-    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeTruthy()
-    expect(t).toContain('Thing 2')
+    expect(await ui.find({ type: 'Button', key: 'td-board_62-hide' })).toBeTruthy()
+    expect(await texts(ui)).not.toContain('Thing 2')
     await ui.unmount()
   })
 

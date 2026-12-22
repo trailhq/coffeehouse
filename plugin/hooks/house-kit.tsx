@@ -13,8 +13,8 @@ import type { Route, Screen } from './house-scene'
 import { seatOf } from './house-scene'
 import type { Action, Actions, Ctx, El, Faceable, Held, HomeModel, MoveItem, Msg, Row, ToolIcon } from './house-model'
 import { action, backAction, backTo as backToOf, mark } from './house-model'
-import { CHIP, CLEAR, RULE, SEND, faceSvg, sendSvg, toolSvg } from './house-pictures'
-import type { AnsweredModel, DecRow, Pending, RulesModel, Shown, TodoRow, TodosModel } from './house-decisions'
+import { CHIP, CLEAR, FROM_WORDS, RULE, SEND, faceSvg, fromSvg, sendSvg, toolSvg } from './house-pictures'
+import type { AnsweredModel, DecRow, Pending, RulesModel, Shown } from './house-decisions'
 import { decRowKey } from './house-decisions'
 
 // An action on a message or an item, as a tool row draws it: on desktop an
@@ -483,7 +483,12 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   // `opened`: what is drawn under the row that is open.
   const decRow = (r: DecRow, opened: RenderNode | null) => (
     <Box key={decRowKey(r)} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0} flexShrink={0}>
-      {r.face ? face(`${r.k}-face`, r.face, cards ? 24 : 20) : claudeMark(`${r.k}-face`, 24)}
+      {/* The app says where it came from as an icon; the terminal has the words under the title. */}
+      {Pic ? (
+        <Box key={`${r.k}-from`} flexShrink={0} width={3} alignItems="flex-start" paddingTop={0.1}>
+          <Pic source={fromSvg(r.from)} alt={FROM_WORDS[r.from]} width={18} height={18} />
+        </Box>
+      ) : r.face ? face(`${r.k}-face`, r.face, 20) : claudeMark(`${r.k}-face`, 24)}
       <Box key={`${r.k}-main`} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
         {rowPress(r.select.id, r.select.label, r.select.run, (
           <Box flexDirection="column" minWidth={0}>
@@ -547,90 +552,7 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
         : small('answered-none', m.empty)}
     </Box>
   )
-  // Todos: the person's own list from their feed, a group for what it waits
-  // on, as a page of a notebook: a box, the whole title, what comes next,
-  // then its number, how late it is, how far along, and how many decisions
-  // it waits on. A title opens it: those decisions, its steps left and what
-  // can be done from here. Red only for what is due now or late. The same on
-  // every surface: the app draws the boxes and the lines between.
   const hair = (key: string) => (cards ? <Box key={key} height={0.06} flexGrow={1} backgroundColor={RULE} /> : null)
-  // In a terminal the heading's line is dashes, as many as the pane is wide.
-  const groupHead = (key: string, title: string, n: number) => {
-    const dashes = Math.max(0, Math.min(120, (can.columns ?? 0) - title.length - String(n).length - 6))
-    return (
-      <Box key={key} flexDirection="row" alignItems="center" gap={cards ? 'sm' : 1} minWidth={0}>
-        <Text weight="semibold">{title}</Text>
-        {cards ? hair(`${key}-l`) : dashes ? <Text dimColor>{'─'.repeat(dashes)}</Text> : null}
-        <Text dimColor>{String(n)}</Text>
-      </Box>
-    )
-  }
-  const todoRow = (r: TodoRow) => {
-    const label = (key: string, text: string) => <Text key={key} size="footnote" dimColor weight="semibold">{text}</Text>
-    return (
-      <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0} gap={cards ? 0.2 : 0}>
-        {rowPress(r.select.id, r.select.label, r.select.run, <Text weight="semibold" wrap={can.short ? 'truncate-end' : 'wrap'} {...(r.open && !cards ? { color: 'claude' } : {})}>{r.title}</Text>)}
-        {r.next && !can.short ? (
-          <Text key={`${r.k}-next`} size={cards ? 'footnote' : undefined} wrap="wrap">
-            <Text dimColor>{'Next  '}</Text>
-            <Text>{r.next}</Text>
-          </Text>
-        ) : null}
-        <Box key={`${r.k}-meta`} flexDirection="row" alignItems="center" columnGap={2} minWidth={0} flexWrap="wrap">
-          {r.num ? <Text size="footnote" dimColor>{`#${r.num}`}</Text> : null}
-          {r.due ? <Text size="footnote" {...(r.hot ? { color: 'error', weight: 'semibold' as const } : { dimColor: true })}>{r.due}</Text> : null}
-          {r.sub ? <Text size="footnote" dimColor>{r.sub}</Text> : null}
-          {r.decide ? press(r.decide.id, r.decide.label, r.decide.run, <Text size="footnote" weight="semibold">{`${r.decide.name} ›`}</Text>) : null}
-        </Box>
-        {r.open ? (
-          <Box key={`${r.k}-opened`} flexDirection="column" gap={cards ? 'xs' : 0} {...(cards ? { paddingTop: 'xs' as const } : {})}>
-            {r.decisions.length ? label(`${r.k}-dh`, 'To decide') : null}
-            {r.decisions.map(x => (
-              <Box key={`${x.act.id}-row`} flexDirection="row" alignItems="flex-start" gap={2} minWidth={0}>
-                <Box flexGrow={1} flexShrink={1} minWidth={0}>{rowPress(x.act.id, x.act.label, x.act.run, <Text size={cards ? 'footnote' : undefined} wrap="wrap">{x.act.name}</Text>)}</Box>
-                <Box flexShrink={0}><Text size="footnote" dimColor>{x.wait}</Text></Box>
-              </Box>
-            ))}
-            {r.left.length ? label(`${r.k}-lh`, 'Steps left') : null}
-            {r.left.map((step, i) => (
-              <Box key={`${r.k}-step-${i}`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
-                <Text size={cards ? 'footnote' : undefined} dimColor>•</Text>
-                <Box flexShrink={1} minWidth={0}><Text size={cards ? 'footnote' : undefined} wrap="wrap">{step}</Text></Box>
-              </Box>
-            ))}
-            {toolWords(`${r.k}-tools`, r.acts)}
-          </Box>
-        ) : null}
-      </Box>
-    )
-  }
-  const todosPage = (m: TodosModel) => (
-    <Box key="todos" flexDirection="column" gap="md" {...edge} {...(cards ? { paddingTop: 'xs' as const } : {})} {...scrolls}>
-      {m.create ? (
-        <Box key="todos-new" flexDirection="row" flexShrink={0}>
-          {press(m.create.id, m.create.label, m.create.run, (
-            <Box flexDirection="row" alignItems="center" gap={1}>
-              <Text dimColor>{cards ? '+' : '[+]'}</Text>
-              <Text dimColor>{m.create.name}</Text>
-            </Box>
-          ))}
-        </Box>
-      ) : null}
-      {m.empty ? (
-        <Box key="todos-empty" flexDirection="column" gap="xs" flexShrink={0} {...(cards ? { paddingY: 'md' as const, alignItems: 'center' as const } : {})}>
-          <Text weight="semibold">{m.empty.title}</Text>
-          <Text size="footnote" dimColor wrap="wrap">{m.empty.line}</Text>
-        </Box>
-      ) : null}
-      {m.groups.map(g => (
-        <Box key={g.k} flexDirection="column" gap={cards ? 'sm' : can.short ? 0 : 1} flexShrink={0}>
-          {groupHead(`${g.k}-h`, g.title, g.rows.length)}
-          {g.rows.flatMap((r, i) => [i && cards ? <Box key={`${r.k}-line`} flexDirection="row">{hair(`${r.k}-hair`)}</Box> : null, todoRow(r)])}
-        </Box>
-      ))}
-      {m.sources ? <Text key="todos-from" size="footnote" dimColor wrap="wrap">{m.sources}</Text> : null}
-    </Box>
-  )
   // An answer in its few seconds before it goes, at the pane's foot with
   // Undo, on whichever screen the person is on.
   const pendingBar = (p: Pending | null) =>
@@ -645,5 +567,5 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Box>
     ) : null
 
-  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords, decRow, decisionBody, hair, rulesPage, answeredPage, todosPage, ruleSwitch, pendingBar }
+  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords, decRow, decisionBody, hair, rulesPage, answeredPage, ruleSwitch, pendingBar }
 }

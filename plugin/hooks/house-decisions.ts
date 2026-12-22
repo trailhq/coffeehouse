@@ -69,6 +69,7 @@ export type Decision = {
   key: string
   // From one of your own sessions, not a teammate.
   mine: boolean
+  from: From
   // A teammate's face; null for your own Claude (✻).
   face: Faceable | null
   who: string
@@ -108,11 +109,29 @@ export type Decision = {
   add: Action | null
 }
 export type Shown = Omit<Decision, 'select'>
+// Where a decision came from, which the app draws as its icon: a chat or
+// mail outside, a todo, this coffeehouse, or a session of the person's.
+export type From = 'slack' | 'mail' | 'github' | 'todo' | 'coffeehouse' | 'claude' | 'other'
+// An item of the feed's, by where its source says it was asked, or else by
+// its link; one that is on a todo or from the list of them is a todo's.
+export function fromOf(f: FeedDecision, lists: ReadonlySet<string>): From {
+  const where = (f.where ?? '').toLowerCase()
+  if (/\bslack\b/.test(where)) return 'slack'
+  if (/\b(e?mail|gmail|outlook)\b/.test(where)) return 'mail'
+  if (/\bgithub\b/.test(where)) return 'github'
+  if (f.todo) return 'todo'
+  const link = f.link ?? ''
+  if (/^https:\/\/([\w-]+\.)?slack\.com\//.test(link)) return 'slack'
+  if (/^https:\/\/(mail\.google|outlook(\.[\w-]+)*)\.com\//.test(link)) return 'mail'
+  if (/^https:\/\/github\.com\//.test(link)) return 'github'
+  if (/\b(e?mail|gmail|outlook)\b/i.test(f.source)) return 'mail'
+  return lists.has(f.source) ? 'todo' : 'other'
+}
 // A decision's todo: its number, and the todo itself where the feed lists it.
 export type Tie = { num: string; todo: FeedTodo | null }
 // A row of the list: what, who from, how long, and the press that opens it
 // in place, or closes it again. Only the open one has its answers.
-export type DecRow = { k: string; face: Faceable | null; title: string; sub: string; wait: string; hot: boolean; open: boolean; select: Action }
+export type DecRow = { k: string; from: From; face: Faceable | null; title: string; sub: string; wait: string; hot: boolean; open: boolean; select: Action }
 export type DecisionsModel = {
   // Every decision, in line.
   rows: DecRow[]
@@ -249,6 +268,7 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
     k,
     key: hiddenAsked(x),
     mine: false,
+    from: 'coffeehouse',
     face,
     who: from,
     wait: waited(x.ago),
@@ -282,6 +302,7 @@ function agentDecision(c: Ctx, act: Actions, w: AgentWaiting): Decision {
     k,
     key: hiddenAgent(w),
     mine: true,
+    from: 'claude',
     face: null,
     who: here ? 'This chat' : 'Your Claude',
     wait: waited(w.ago),
@@ -335,7 +356,7 @@ function feedDecision(c: Ctx, act: Actions, f: FeedDecision, now: number, last?:
   const seat = f.from ? seatOf(c.d.people, f.from) : undefined
   const face: Faceable = { name: who, colour: seat?.colour, initials: seat?.initials ?? initialsOf(who), look: seat?.look }
   const choices: Choice[] = []
-  if (f.link) choices.push({ label: 'Open it', reason: `Opens it ${f.where ? `in ${f.where}` : 'where it came from'}, to answer it there.`, run: () => act.openLink(f.link!) })
+  if (f.link) choices.push({ label: openWords(f.link), reason: `Opens it ${f.where ? `in ${f.where}` : 'where it came from'}, to answer it there.`, run: () => act.openLink(f.link!) })
   choices.push({ label: 'Work on it with your Claude', reason: 'Starts in your prompt with its title and link: nothing goes until you press Enter.', run: () => act.fill(feedPrompt(f)) })
   choices.push({ label: 'Done', reason: null, run: () => (last ? act.feedHide(f.key, 'decision', last) : act.feedHide(f.key, 'decision')) })
   const due = dueOf(f.due, now)
@@ -345,6 +366,7 @@ function feedDecision(c: Ctx, act: Actions, f: FeedDecision, now: number, last?:
     k,
     key: hiddenFeed(f),
     mine: false,
+    from: fromOf(f, new Set((c.d.view.feed?.todos ?? []).map(t => t.source))),
     face,
     who,
     wait,
@@ -386,7 +408,7 @@ function reviewDecision(c: Ctx, act: Actions, t: FeedTodo, now: number): Decisio
   const title = nextOf(t) ?? t.title
   const due = dueOf(t.due, now)
   const choices: Choice[] = []
-  if (t.link) choices.push({ label: 'Open it', reason: 'Opens it where it lives, to look before you say.', run: () => act.openLink(t.link!) })
+  if (t.link) choices.push({ label: openWords(t.link), reason: 'Opens it where it lives, to look before you say.', run: () => act.openLink(t.link!) })
   choices.push({ label: 'Looks good', reason: `Starts in your prompt: press Enter, and your Claude moves it on in ${t.source}.`, run: () => act.fill(`I looked at ${name}${at} and it looks good. Move it on in ${listOf(c, t.source)}`) })
   choices.push({ label: 'Needs changes', reason: null, run: () => act.fill(`I looked at ${name}${at} and it needs changes: `) })
   choices.push({ label: 'Hide', reason: null, run: () => act.feedHide(reviewId(t), 'decision') })
@@ -395,6 +417,7 @@ function reviewDecision(c: Ctx, act: Actions, t: FeedTodo, now: number): Decisio
     k,
     key,
     mine: false,
+    from: 'todo',
     face: { name: t.source, initials: initialsOf(t.source) },
     who: t.source,
     wait: due?.text ?? 'in review',
@@ -476,14 +499,14 @@ export function collect(c: Ctx, act: Actions, now = Date.now()): Decision[] {
   return all.sort((a, b) => a.rank - b.rank || (a.rank === 0 ? days.get(a.key)! - days.get(b.key)! : 0) || b.minutes - a.minutes)
 }
 
-// "Todo #59 Handle access requests · 3d late, 2 to decide".
+// "Todo #59 Handle access requests · 3d late, 2 waiting on you".
 function todoLine(act: Actions, x: Decision, n: number, now: number, hidden: ReadonlySet<string>): Decision['todoLine'] {
   // A todo to review names itself at its head already.
   if (!x.todo || x.lane === 'review') return null
   const { num, todo } = x.todo
   const text = `Todo #${num}${todo ? ` ${cutTo(todo.title, 48)}` : ''}`
   const due = todo ? dueOf(todo.due, now) : null
-  const tail = [due && due.days <= 1 ? due.text : null, n > 1 ? `${n} to decide` : null].filter(Boolean).join(', ')
+  const tail = [due && due.days <= 1 ? due.text : null, n > 1 ? waiting(n) : null].filter(Boolean).join(', ')
   const open = todo && !hidden.has(hiddenTodo(todo)) ? action('dec-todo', `Open todo #${num}: ${todo.title}${tail ? `, ${tail}` : ''}`, text, undefined, () => act.toTodo(todo.key)) : null
   return { act: open, text, tail }
 }
@@ -498,6 +521,7 @@ export function decisionsModel(c: Ctx, act: Actions, now = Date.now()): Decision
   return {
     rows: all.map(x => ({
       k: x.k,
+      from: x.from,
       face: x.face,
       title: x.title,
       sub: x.sub,
@@ -562,8 +586,8 @@ export function ringAfter(keys: DecKeys | null, key: string): string[] {
 // Todos, beside Decisions: the person's own list as their feed has it (a
 // board, a digest), grouped by where the work stands. What waits on the
 // person is in Decisions, so no group here says it again. Each says its whole title,
-// what comes next on it and how many decisions it waits on. One opens in
-// place with those decisions, its steps left and what can be done from here:
+// and what comes next on it. One opens in place with its subtasks left and
+// what can be done from here:
 // open it where it lives, start it in the prompt, mark it done, or hide it here. Nothing
 // is sent, and the list where it came from stays as it is: marking one done
 // starts in the prompt too, for the person's Claude to carry there.
@@ -574,24 +598,47 @@ export type TodoRow = {
   title: string
   next: string | null
   sub: string
+  // What `sub` says, apart, for the app's row to place each: where it
+  // stands, its steps, its priority and who else is on it.
+  state: TodoState
+  steps: { done: number; total: number } | null
+  priority: number | null
+  others: Faceable[]
+  note: string | null
   due: string | null
   hot: boolean
   open: boolean
   select: Action
-  // To the first of the decisions it waits on.
-  decide: Action | null
-  // Opened: all of those decisions, and its steps left.
-  decisions: { act: Action; wait: string }[]
+  // Opened: its subtasks left.
   left: string[]
   acts: Action[]
 }
-export type TodoGroup = { k: string; title: string; rows: TodoRow[] }
+export type TodoState = 'todo' | 'doing' | 'review' | 'waiting'
+export type TodoGroup = { k: string; title: string; state: TodoState; rows: TodoRow[] }
 // `create`: a new todo, which starts in the prompt too. Null with no list to
 // put it on.
 export type TodosModel = { create: Action | null; groups: TodoGroup[]; empty: { title: string; line: string } | null; sources: string }
 
 export const todoKey = (t: { key: string }) => `td-${keyOf(t.key).slice(0, 64)}`
 export const hiddenTodo = (t: FeedTodo) => `td|${t.key}`
+
+const waiting = (n: number) => (n === 1 ? 'waiting on you' : `${n} waiting on you`)
+
+// What opening a link does, by where it goes, so the button says it.
+export function openWords(link: string): string {
+  let url: URL
+  try {
+    url = new URL(link)
+  } catch {
+    return 'Open link'
+  }
+  const host = url.hostname.replace(/^www\./, '')
+  const on = /^\/[^/]+\/[^/]+\/(pull|issues)\/(\d+)/.exec(url.pathname)
+  if (host === 'github.com') return on ? `Open ${on[1] === 'pull' ? 'PR' : 'issue'} #${on[2]}` : 'Open on GitHub'
+  if (host.endsWith('.slack.com')) return 'Open in Slack'
+  if (host === 'mail.google.com') return 'Open in Gmail'
+  return `Open ${host}`
+}
 
 const DAY = 86_400_000
 // "late", "today", "tomorrow" or the date, from a YYYY-MM-DD due date, by
@@ -620,16 +667,16 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
   const tied = (t: FeedTodo) => waits.filter(({ todo }) => (todo?.todo ? todo.todo.key === t.key : Boolean(t.num) && todo?.num === t.num))
   // In review is work under way. One that waits on a decision of the
   // person's isn't waiting on others, whatever its list says.
-  const groupOf = (t: FeedTodo) => ((!t.mine || t.status === 'waiting') && !tied(t).length ? 'waiting' : t.status === 'todo' ? 'todo' : 'doing')
+  const groupOf = (t: FeedTodo): 'todo' | 'doing' | 'waiting' => ((!t.mine || t.status === 'waiting') && !tied(t).length ? 'waiting' : t.status === 'todo' ? 'todo' : 'doing')
   const row = (t: FeedTodo): TodoRow => {
     const k = todoKey(t)
     const due = dueOf(t.due, now)
     const open = d.todoOpen === t.key
     const acts: Action[] = []
-    if (t.link) acts.push(action(`${k}-open`, `Open “${t.title}”`, 'Open it', undefined, () => act.openLink(t.link!)))
-    acts.push(action(`${k}-work`, `Work on “${t.title}” with your Claude`, 'Work on it with your Claude', undefined, () => act.fill(feedPrompt(t, true))))
+    if (t.link) acts.push(action(`${k}-open`, `${openWords(t.link)}, for “${t.title}”`, openWords(t.link), undefined, () => act.openLink(t.link!)))
+    acts.push(action(`${k}-work`, `Work on “${t.title}” with your Claude`, 'Work on it', undefined, () => act.fill(feedPrompt(t, true))))
     acts.push(action(`${k}-done`, `Mark “${t.title}” done: starts in your prompt`, 'Mark done', undefined, () => act.fill(`Mark my todo${t.num ? ` #${t.num}` : ''} “${t.title}” done in ${listOf(c, t.source, t.link)}`)))
-    acts.push(action(`${k}-hide`, `Hide “${t.title}” here`, 'Hide here', undefined, () => act.feedHide(t.key, 'todo')))
+    acts.push(action(`${k}-hide`, `Hide “${t.title}” here`, 'Hide', undefined, () => act.feedHide(t.key, 'todo')))
     // Whoever else is on it: never the person, however the list writes them.
     const owners = t.owners ?? []
     const others = t.mine && owners.length < 2 ? [] : owners.filter(o => o && o.toLowerCase() !== c.me?.toLowerCase())
@@ -650,12 +697,18 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       // Opened, its first step left says it under Steps left.
       next: open && t.left?.length && nextOf(t) === t.left[0] ? null : nextOf(t),
       sub,
+      state: groupOf(t) === 'doing' && t.status === 'review' ? 'review' : groupOf(t),
+      steps: t.steps ?? null,
+      priority: t.priority !== undefined && t.priority < 3 ? t.priority : null,
+      others: others.map(name => {
+        const seat = [...d.people.others, ...d.people.offline].find(s => s.name.toLowerCase() === name.toLowerCase())
+        return { name: seat?.name ?? name, colour: seat?.colour, initials: seat?.initials ?? initialsOf(name), look: seat?.look }
+      }),
+      note: nextOf(t) ? null : (t.note ?? null),
       due: due?.text ?? null,
       hot: due !== null && due.days <= 0 && groupOf(t) !== 'waiting' && t.mine,
       open,
-      select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}${xs.length ? `, ${xs.length} to decide` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
-      decide: xs.length ? action(`${k}-decide`, `Decide on “${t.title}”: ${xs.length} to decide`, `${xs.length} to decide`, undefined, () => act.toDecision(xs[0]!.key, xs[0]!.first, decRowKey(xs[0]!))) : null,
-      decisions: open ? xs.map((x, i) => ({ act: action(`${k}-d${i + 1}`, x.title, x.title, undefined, () => act.toDecision(x.key, x.first, decRowKey(x))), wait: x.wait })) : [],
+      select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}${xs.length ? `, ${waiting(xs.length)}` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
       left: open ? (t.left ?? []) : [],
       acts,
     }
@@ -668,12 +721,12 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     if (da !== db) return da - db
     return (a.priority ?? 3) - (b.priority ?? 3)
   }
-  const groups: TodoGroup[] = [
+  const groups: TodoGroup[] = ([
     { k: 'doing', title: 'Working on' },
     { k: 'todo', title: 'To do' },
     { k: 'waiting', title: 'Waiting on others' },
-  ]
-    .map(g => ({ k: `td-g-${g.k}`, title: g.title, rows: list.filter(t => groupOf(t) === g.k).sort(order).map(row) }))
+  ] as const)
+    .map(g => ({ k: `td-g-${g.k}`, title: g.title, state: g.k, rows: list.filter(t => groupOf(t) === g.k).sort(order).map(row) }))
     .filter(g => g.rows.length > 0)
   const names = (feed?.sources ?? []).map(s => `${s.name}, ${s.ago}`)
   const board = boardOf(c)

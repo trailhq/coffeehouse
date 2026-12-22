@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Actions, HouseData } from '../hooks/house-model'
 import { contextOf } from '../hooks/house-model'
-import { answeredRows, collect, decisionKey, decisionsHome, decisionsModel, dueOf, feedPrompt, hiddenAgent, minutesOf, ringAfter, rulesModel, rulesOn, todosModel } from '../hooks/house-decisions'
+import { answeredRows, collect, decisionKey, decisionsHome, decisionsModel, dueOf, feedPrompt, hiddenAgent, minutesOf, ringAfter, rulesModel, rulesOn, todosModel, openWords, fromOf } from '../hooks/house-decisions'
 import type { DecKeys, DecisionsModel } from '../hooks/house-decisions'
 import { peopleOf } from '../hooks/house-scene'
 import type { InRoom, Screen } from '../hooks/house-scene'
@@ -347,7 +347,7 @@ test('a decision says its todo, with how late it is and how many wait on it, and
   const status = { ...FED, feed: { ...FEED, decisions: [on('b:1', 'OK the spend?'), on('b:2', 'Give Sam access?'), FEED.decisions[0]] } } as unknown as Status
   const x = decisionsModel(contextOf(data(status, { decFocus: 'fd|b:1' })), act, NOW).focused!
   expect(x.todoLine?.text).toBe('Todo #3 Late')
-  expect(x.todoLine?.tail).toBe('2 days late, 2 to decide')
+  expect(x.todoLine?.tail).toBe('2 days late, 2 waiting on you')
   expect(x.add).toBe(null)
   x.todoLine!.act!.run()
   expect(did.at(-1)).toEqual(['toTodo', 'board:3'])
@@ -425,7 +425,7 @@ test("one from the feed opens its link, starts in the prompt with only its title
   const x = m.focused!
   expect(x.title).toBe('Sign the order form')
   expect(x.own).toBe(null)
-  expect(x.options.map(o => o.act.name)).toEqual(['Open it', 'Work on it with your Claude', 'Done'])
+  expect(x.options.map(o => o.act.name)).toEqual(['Open example.com', 'Work on it with your Claude', 'Done'])
   for (const o of x.options) o.act.run()
   expect(did).toEqual([
     ['openLink', 'https://example.com/a'],
@@ -441,6 +441,29 @@ test("one from the feed opens its link, starts in the prompt with only its title
   expect(feedPrompt({ title: 'Pick a date', source: 'Mail', where: 'chat #launch' })).toBe('Help me with “Pick a date”, from Mail (chat #launch)')
 })
 
+test('a decision says where it came from: where it was asked first, then its todo, then its link', () => {
+  const lists = new Set(['Todo board'])
+  const f = (over: object) => fromOf({ key: 'k', source: 'Todo board', title: 'T', ...over }, lists)
+  // Asked in Slack about a pull request: Slack is where it came from.
+  expect(f({ where: 'Slack #a-software', link: 'https://github.com/acme/app/pull/1' })).toBe('slack')
+  expect(f({ where: 'Mail' })).toBe('mail')
+  expect(f({ where: 'Morning brief', todo: '59', link: 'https://github.com/acme/app/pull/1' })).toBe('todo')
+  expect(f({ link: 'https://acme.slack.com/archives/C1/p2' })).toBe('slack')
+  expect(f({ link: 'https://mail.google.com/mail/u/0/#all/x' })).toBe('mail')
+  expect(f({ link: 'https://github.com/acme/app/pull/1' })).toBe('github')
+  expect(f({})).toBe('todo')
+  expect(f({ source: 'Digest' })).toBe('other')
+  const rows = decisionsModel(contextOf(data(FED)), recorder().act).rows
+  expect(rows.find(r => r.title === 'Review the plan')?.from).toBe('todo')
+  expect(rows.find(r => r.title === 'Which relay do we deploy first?')?.from).toBe('coffeehouse')
+  expect(rows.find(r => r.title === 'Claude is waiting for your input')?.from).toBe('claude')
+})
+
+test('a link says where it goes', () => {
+  const said = ['https://github.com/acme/app/pull/37', 'https://github.com/acme/app/issues/4#c', 'https://github.com/acme/app', 'https://acme.slack.com/archives/C1/p2', 'https://mail.google.com/mail/u/0/#all/x', 'https://www.example.com/a?b=c', 'nonsense'].map(openWords)
+  expect(said).toEqual(['Open PR #37', 'Open issue #4', 'Open on GitHub', 'Open in Slack', 'Open in Gmail', 'Open example.com', 'Open link'])
+})
+
 test('Todos groups the feed by where the work stands, due first, then by priority, and red only for yours due now', () => {
   const { did, act } = recorder()
   const m = todosModel(contextOf(data(FED)), act, NOW)
@@ -452,9 +475,6 @@ test('Todos groups the feed by where the work stands, due first, then by priorit
   ])
   const rows = m.groups.flatMap(g => g.rows)
   const by = (t: string) => rows.find(r => r.title === t)!
-  expect(by('Review the plan').decide?.name).toBe('1 to decide')
-  by('Review the plan').decide!.run()
-  expect(did.at(-1)).toEqual(['toDecision', 'fd|td:board:4', 'dec-o1', 'dc-td-board_4-row'])
   expect(by('Late').due).toBe('2 days late')
   expect(by('Late').hot).toBe(true)
   expect(by('Review the plan').due).toBe('due today')
@@ -469,7 +489,7 @@ test('Todos groups the feed by where the work stands, due first, then by priorit
   expect(did.at(-1)).toEqual(['openTodo', 'board:3'])
   const open = todosModel(contextOf(data(FED, { todoOpen: 'board:3' })), act, NOW).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!
   expect(open.open).toBe(true)
-  expect(open.acts.map(a => a.name)).toEqual(['Work on it with your Claude', 'Mark done', 'Hide here'])
+  expect(open.acts.map(a => a.name)).toEqual(['Work on it', 'Mark done', 'Hide'])
   open.acts[0]!.run()
   expect(did.at(-1)).toEqual(['fill', 'Help me with my todo #3 “Late”, from Todo board'])
   open.acts[2]!.run()
@@ -479,7 +499,7 @@ test('Todos groups the feed by where the work stands, due first, then by priorit
   expect(todosModel(contextOf(data()), act, NOW).empty?.title).toBe('No list here yet.')
 })
 
-test('a todo says what comes next and how many it waits on; opened, all of those decisions and its steps left; marking it done starts in your prompt', () => {
+test('a todo says what comes next; opened, its subtasks left; marking it done starts in your prompt', () => {
   const { did, act } = recorder()
   const plan = { key: 'board:7', source: 'Todo board', num: '7', title: 'Launch', status: 'waiting', due: day(-1), next: 'Merge the page', left: ['Write the post', 'Tell sales'], steps: { done: 3, total: 5 }, link: 'https://example.com/7', mine: true }
   const bare = { key: 'board:8', source: 'Todo board', num: '8', title: 'Steps only', status: 'todo', left: ['First'], mine: true }
@@ -489,21 +509,16 @@ test('a todo says what comes next and how many it waits on; opened, all of those
   // It waits on you, not on others, whatever its list says of it.
   expect(see().groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([['Working on', ['Launch']], ['To do', ['Steps only']]])
   const r = see().groups[0]!.rows[0]!
-  expect([r.next, r.sub, r.decide?.name]).toEqual(['Merge the page', '3 of 5 done', '5 to decide'])
+  expect([r.next, r.sub]).toEqual(['Merge the page', '3 of 5 done'])
   // So it is late for you, not for whoever it waited on.
   expect([r.due, r.hot]).toEqual(['due yesterday', true])
-  expect([r.decisions, r.left]).toEqual([[], []])
-  r.decide!.run()
-  expect(did.at(-1)).toEqual(['toDecision', 'fd|b:0', 'dec-o1', 'dc-fd-b_0-row'])
-  expect(r.acts.map(a => a.name)).toEqual(['Open it', 'Work on it with your Claude', 'Mark done', 'Hide here'])
+  expect(r.left).toEqual([])
+  expect(r.acts.map(a => a.name)).toEqual(['Open example.com', 'Work on it', 'Mark done', 'Hide'])
   r.acts[2]!.run()
   expect(did.at(-1)).toEqual(['fill', 'Mark my todo #7 “Launch” done in Todo board (https://example.com/7)'])
   // Without words of its own for it, the first step left is next.
   expect(see().groups[1]!.rows[0]!.next).toBe('First')
   const o = see({ todoOpen: 'board:7' }).groups[0]!.rows[0]!
-  expect(o.decisions.map(x => [x.act.name, x.wait])).toEqual([['Pick 0', 'waiting 9h'], ['Pick 1', 'waiting 8h'], ['Pick 2', 'waiting 7h'], ['Pick 3', 'waiting 6h'], ['Pick 4', 'waiting 5h']])
-  o.decisions[1]!.act.run()
-  expect(did.at(-1)).toEqual(['toDecision', 'fd|b:1', 'dec-o1', 'dc-fd-b_1-row'])
   expect(o.left).toEqual(['Write the post', 'Tell sales'])
 })
 

@@ -291,7 +291,6 @@ const PANES: Pane[] = [
       { screen: 'decisions home, one on a todo open', status: MANY, path: ['dc-fd-x_1-q'] },
       { screen: 'todos', status: TWO_TABS, path: ['tab-todos'] },
       { screen: 'todos, one opened', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q'] },
-      { screen: 'todos, one opened with its decisions', status: MANY, path: ['tab-todos', 'td-board_62-q'] },
       { screen: 'settings, two tabs', status: TWO_TABS, path: ['more-top', 'settings'], terminalPath: ['settings'] },
     ],
   },
