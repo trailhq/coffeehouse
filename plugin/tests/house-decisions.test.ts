@@ -345,7 +345,7 @@ test('a decision says its todo, with how late it is and how many wait on it, and
   // A todo hidden here, or that the feed doesn't list, is named and opens nothing.
   expect(decisionsModel(contextOf(data(status, { decFocus: 'fd|b:1', decHidden: ['td|board:3'] })), act, NOW).focused!.todoLine?.act).toBe(null)
   // With no list anywhere, there is nowhere to add it.
-  const bare = { ...STATUS, feed: { ...FEED, todos: [] } } as unknown as Status
+  const bare = { ...STATUS, feed: { ...FEED, sources: [{ ...FEED.sources[0]!, todos: 0 }], todos: [] } } as unknown as Status
   expect(decisionsModel(contextOf(data(bare, { decFocus: 'fd|mail:a' })), act, NOW).focused!.add).toBe(null)
 })
 
@@ -572,6 +572,25 @@ test('due dates are said by the calendar day', () => {
   expect(dueOf(undefined, NOW)).toBe(null)
 })
 
+test('a new todo starts in the prompt, for the list the feed comes from, by its link where it has one', () => {
+  const { did, act } = recorder()
+  const see = (feed: unknown) => todosModel(contextOf(data({ ...STATUS, feed } as unknown as Status)), act, NOW)
+  see(FEED).create!.run()
+  expect(did.at(-1)).toEqual(['fill', 'Add a todo to Todo board: '])
+  // A digest with nothing but decisions isn't where a todo goes.
+  const mail = { id: 'mail', name: 'Mail', updatedAt: 1, ago: '1m ago', minutes: 1, todos: 0, decisions: 3 }
+  const linked = { ...FEED, sources: [mail, { ...FEED.sources[0]!, link: 'https://example.com/board' }] }
+  see(linked).create!.run()
+  expect(did.at(-1)).toEqual(['fill', 'Add a todo to Todo board (https://example.com/board): '])
+  // Marking one done says where the list is too, not where the work is.
+  see(linked).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!.done.run()
+  expect(String((did.at(-1) as unknown[])[1])).toMatch(/ done in Todo board \(https:\/\/example\.com\/board\)$/)
+  // An empty list can still take one; a digest alone, or no feed, can't.
+  expect(see({ ...FEED, sources: [mail, { ...FEED.sources[0]!, todos: 0, list: true }], todos: [] }).create?.label).toBe('New todo in Todo board: starts in your prompt')
+  expect(see({ ...FEED, sources: [mail], todos: [] }).create).toBe(null)
+  expect(see(null).create).toBe(null)
+})
+
 test('Decisions is home only with Activity and Rooms off, in a coffeehouse with Whose move, outside a room', () => {
   expect(decisionsHome(data(FED))).toBe(true)
   expect(decisionsHome(data(FED, { allTabs: true }))).toBe(false)
@@ -583,7 +602,7 @@ test('the feed in a status is taken plainly: https links, short words, and an ol
   expect(feedOf({})).toBe(null)
   const f = feedOf({
     feed: {
-      sources: [{ id: 'board', name: 'Todo board', updatedAt: 5, ago: '1m ago', minutes: 1 }, { id: 'x' }],
+      sources: [{ id: 'board', name: 'Todo board', link: 'https://example.com/board', updatedAt: 5, ago: '1m ago', minutes: 1 }, { id: 'x' }, { id: 'y', name: 'Y', link: 'http://example.com', updatedAt: 5 }],
       todos: [
         { key: 'board:1', source: 'Todo board', title: 'A\u0007 b', link: 'javascript:alert(1)', status: 'weird', due: 'friday', priority: 9, owners: ['Sam', 4] },
         { key: 'board:2', source: 'Todo board', title: '' },
@@ -592,7 +611,7 @@ test('the feed in a status is taken plainly: https links, short words, and an ol
       decisions: [{ key: 'm:1', source: 'Mail', title: 'D', link: 'http://example.com/d', text: 'x'.repeat(900), todo: '59', due: '2026-12-22' }, { key: 'm:2', source: 'Mail', title: 'E', todo: 42, due: 'soon' }],
     },
   })!
-  expect(f.sources.map(s => s.id)).toEqual(['board'])
+  expect(f.sources.map(s => [s.id, s.link])).toEqual([['board', 'https://example.com/board'], ['y', undefined]])
   expect(f.todos).toEqual([
     { key: 'board:1', source: 'Todo board', title: 'A b', status: 'todo', mine: true, owners: ['Sam'] },
     { key: 'board:3', source: 'Todo board', title: 'C', status: 'waiting', mine: false, link: 'https://example.com/c', steps: { done: 1, total: 2 }, next: 'Ask Sam', left: ['One'] },

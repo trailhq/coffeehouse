@@ -611,6 +611,16 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   }
   const todosPage = (m: TodosModel) => (
     <Box key="todos" flexDirection="column" gap="md" {...edge} {...(cards ? { paddingTop: 'xs' as const } : {})} {...scrolls}>
+      {m.create ? (
+        <Box key="todos-new" flexDirection="row" flexShrink={0}>
+          {press(m.create.id, m.create.label, m.create.run, (
+            <Box flexDirection="row" alignItems="center" gap={1}>
+              <Text dimColor>{cards ? '+' : '[+]'}</Text>
+              <Text dimColor>{m.create.name}</Text>
+            </Box>
+          ))}
+        </Box>
+      ) : null}
       {m.empty ? (
         <Box key="todos-empty" flexDirection="column" gap="xs" flexShrink={0} {...(cards ? { paddingY: 'md' as const, alignItems: 'center' as const } : {})}>
           <Text weight="semibold">{m.empty.title}</Text>

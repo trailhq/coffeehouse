@@ -90,7 +90,7 @@ export type AgentWaiting = { session: string; kind: 'permission' | 'question'; m
 // others' words.
 export type FeedTodo = { key: string; source: string; num?: string; title: string; note?: string; due?: string; priority?: number; status: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; owners?: string[]; mine: boolean; steps?: { done: number; total: number }; next?: string; left?: string[] }
 export type FeedDecision = { key: string; source: string; title: string; text?: string; from?: string; where?: string; link?: string; at?: number; ago?: string; minutes?: number; todo?: string; due?: string }
-export type FeedSource = { id: string; name: string; updatedAt: number; ago: string; minutes: number; todos: number; decisions: number }
+export type FeedSource = { id: string; name: string; link?: string; list?: true; updatedAt: number; ago: string; minutes: number; todos: number; decisions: number }
 export type Feed = { sources: FeedSource[]; todos: FeedTodo[]; decisions: FeedDecision[] }
 // What answers for the person here, for the room pane's Rules: the people
 // always allowed who count here (with the login the relay vouched for, and

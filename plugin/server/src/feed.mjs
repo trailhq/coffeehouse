@@ -10,6 +10,7 @@
 //
 //   {
 //     "source": "Todo board",                   who wrote it, as the pane names it
+//     "link": "https://...",                    where the list itself lives (optional)
 //     "updatedAt": "2026-12-21T22:00:00Z",      when (optional; else the file's time)
 //     "todos": [{ "id": "61", "title": "...", "note": "...", "due": "2026-12-22",
 //                 "priority": 1, "status": "review", "link": "https://...",
@@ -22,7 +23,8 @@
 //
 // A todo's `next` is what comes next on it and `left` its steps not done. A
 // decision's `todo` is the number (`num`) of the todo it belongs to, in this
-// file or another.
+// file or another. A file with `todos`, even an empty one, is a list a new
+// todo can go on (`list` in what this returns).
 //
 // What a file says was written by others as often as by the person (a
 // message in Slack, a mail): it is read as data, cut to short lengths, and
@@ -156,7 +158,7 @@ export function readFeed(home) {
     const source = line(got.source, 40) || id;
     const t = (Array.isArray(got.todos) ? got.todos : []).slice(0, MAX_TODOS).map((x) => todoOf(id, source, x)).filter(Boolean);
     const d = (Array.isArray(got.decisions) ? got.decisions : []).slice(0, MAX_DECISIONS).map((x) => decisionOf(id, source, x)).filter(Boolean);
-    sources.push({ id, name: source, updatedAt: when(got.updatedAt) ?? mtime, todos: t.length, decisions: d.length });
+    sources.push({ id, name: source, ...(https(got.link) && { link: https(got.link) }), ...(Array.isArray(got.todos) && { list: true }), updatedAt: when(got.updatedAt) ?? mtime, todos: t.length, decisions: d.length });
     // An item listed twice is one item.
     todos.push(...t.filter((x) => !seenTodos.has(x.key) && seenTodos.add(x.key)));
     decisions.push(...d.filter((x) => !seenDecisions.has(x.key) && seenDecisions.add(x.key)));

@@ -3026,6 +3026,9 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(t).toContain('Look at the new board')
     expect(t).not.toContain('Write the guide')
     expect(t.some(x => x.includes('From Todo board, 5m ago'))).toBe(true)
+    // A new one starts in the prompt, for the person to finish.
+    await pressKeyed(ui, 'todo-new')
+    expect(filled.at(-1)).toBe('Add a todo to Todo board: ')
     // Closed, a todo is one press; opened, its actions show under it.
     expect(await ui.find({ type: 'Button', key: 'td-board_61-open' })).toBeFalsy()
     await pressKeyed(ui, 'td-board_61-q')

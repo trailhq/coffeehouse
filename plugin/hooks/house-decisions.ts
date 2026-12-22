@@ -324,6 +324,16 @@ function agentDecision(c: Ctx, act: Actions, w: AgentWaiting): Decision {
 export const feedKey = (f: FeedDecision) => `dc-fd-${keyOf(f.key).slice(0, 64)}`
 export const hiddenFeed = (f: FeedDecision) => `fd|${f.key}`
 
+// A list by its name and where it lives, for the person's Claude to find it
+// from any folder. `or`: the item's own link, where the list has none.
+function listOf(c: Ctx, source: string, or?: string): string {
+  const link = c.d.view.feed?.sources.find(s => s.name === source)?.link ?? or
+  return `${source}${link ? ` (${link})` : ''}`
+}
+// The list a new todo goes on: the first source with todos on it, or else an
+// empty list. Null where the feed has none, such as a mail digest alone.
+const boardOf = (c: Ctx): string | null => (c.d.view.feed?.sources.find(s => s.todos > 0) ?? c.d.view.feed?.sources.find(s => s.list))?.name ?? null
+
 // What starts in the person's prompt for an item from the feed: its title,
 // where it came from and its link. Never the rest of its words, which may
 // be someone else's (AGENTS.md, principle 4).
@@ -348,8 +358,7 @@ function feedDecision(c: Ctx, act: Actions, f: FeedDecision, now: number, last?:
   choices.push({ label: 'Done', reason: null, run: () => (last ? act.feedHide(f.key, 'decision', last) : act.feedHide(f.key, 'decision')) })
   const due = dueOf(f.due, now)
   const wait = due?.text ?? (f.ago ? waited(f.ago) : f.from ? `from ${f.source}` : '')
-  // A board to put it on: the first source that lists todos.
-  const board = f.todo ? null : (c.d.view.feed?.todos[0]?.source ?? null)
+  const board = f.todo ? null : boardOf(c)
   return {
     k,
     key: hiddenFeed(f),
@@ -376,7 +385,7 @@ function feedDecision(c: Ctx, act: Actions, f: FeedDecision, now: number, last?:
     ...LOOSE,
     todo: tieOf(c, f.todo, f.source),
     add: board
-      ? action('dec-add', `Add “${f.title}” to ${board}: starts in your prompt`, 'Add it', undefined, () => act.fill(`Add “${f.title}” to ${board} as a todo, from ${f.where ?? f.source}${f.link ? `: ${f.link}` : ''}`))
+      ? action('dec-add', `Add “${f.title}” to ${board}: starts in your prompt`, 'Add it', undefined, () => act.fill(`Add “${f.title}” to ${listOf(c, board)} as a todo, from ${f.where ?? f.source}${f.link ? `: ${f.link}` : ''}`))
       : null,
   }
 }
@@ -388,7 +397,7 @@ const optionsOf = (choices: Choice[]): DecOption[] => choices.slice(0, MAX_OPTIO
 // next on it, or its title. Its answers are for the list it came from, so
 // they start in the prompt, for the person's Claude to carry there.
 export const reviewId = (t: FeedTodo) => `td:${t.key}`
-function reviewDecision(act: Actions, t: FeedTodo, now: number): Decision {
+function reviewDecision(c: Ctx, act: Actions, t: FeedTodo, now: number): Decision {
   const k = `dc-td-${keyOf(t.key).slice(0, 64)}`
   const key = `fd|${reviewId(t)}`
   const name = `my todo${t.num ? ` #${t.num}` : ''} “${t.title}”`
@@ -397,7 +406,7 @@ function reviewDecision(act: Actions, t: FeedTodo, now: number): Decision {
   const due = dueOf(t.due, now)
   const choices: Choice[] = []
   if (t.link) choices.push({ label: 'Open it', reason: 'Opens it where it lives, to look before you say.', run: () => act.openLink(t.link!) })
-  choices.push({ label: 'Looks good', reason: `Starts in your prompt: press Enter, and your Claude moves it on in ${t.source}.`, run: () => act.fill(`I looked at ${name}${at} and it looks good. Move it on in ${t.source}`) })
+  choices.push({ label: 'Looks good', reason: `Starts in your prompt: press Enter, and your Claude moves it on in ${t.source}.`, run: () => act.fill(`I looked at ${name}${at} and it looks good. Move it on in ${listOf(c, t.source)}`) })
   choices.push({ label: 'Needs changes', reason: null, run: () => act.fill(`I looked at ${name}${at} and it needs changes: `) })
   choices.push({ label: 'Hide', reason: null, run: () => act.feedHide(reviewId(t), 'decision') })
   const steps = t.steps ? `${t.steps.done} of ${t.steps.total} steps are done.` : null
@@ -473,7 +482,7 @@ export function collect(c: Ctx, act: Actions, now = Date.now()): Decision[] {
   // A todo to review is one more, unless what it waits on is already here.
   const reviews = (d.view.feed?.todos ?? []).filter(t => t.mine && t.status === 'review' && !(t.num && count.has(t.num)) && !hidden.has(`fd|${reviewId(t)}`) && !hidden.has(hiddenTodo(t)))
   const agents = (d.view.agentsWaiting ?? []).filter(w => !hidden.has(hiddenAgent(w))).map(w => agentDecision(c, act, w))
-  const all = [...asked, ...agents, ...feed.map(f => feedDecision(c, act, f, now, f.todo && count.get(f.todo) === 1 ? f.todo : undefined)), ...reviews.map(t => reviewDecision(act, t, now))]
+  const all = [...asked, ...agents, ...feed.map(f => feedDecision(c, act, f, now, f.todo && count.get(f.todo) === 1 ? f.todo : undefined)), ...reviews.map(t => reviewDecision(c, act, t, now))]
   const due = new Map(feed.map(f => [hiddenFeed(f), dueOf(f.due, now)?.days]))
   const days = new Map<string, number>()
   for (const x of all) {
@@ -677,7 +686,9 @@ export type TodoRow = {
   acts: Action[]
 }
 export type TodoGroup = { k: string; title: string; rows: TodoRow[] }
-export type TodosModel = { groups: TodoGroup[]; empty: { title: string; line: string } | null; sources: string }
+// `create`: a new todo, which starts in the prompt too. Null with no list to
+// put it on.
+export type TodosModel = { create: Action | null; groups: TodoGroup[]; empty: { title: string; line: string } | null; sources: string }
 
 export const todoKey = (t: { key: string }) => `td-${keyOf(t.key).slice(0, 64)}`
 export const hiddenTodo = (t: FeedTodo) => `td|${t.key}`
@@ -742,7 +753,7 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       hot: due !== null && due.days <= 0 && groupOf(t) !== 'waiting' && t.mine,
       open,
       select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}${xs.length ? `, ${xs.length} to decide` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
-      done: action(`${k}-done`, `Mark “${t.title}” done: starts in your prompt`, '[ ]', undefined, () => act.fill(`Mark my todo${t.num ? ` #${t.num}` : ''} “${t.title}” done in ${t.source}${t.link ? ` (${t.link})` : ''}`)),
+      done: action(`${k}-done`, `Mark “${t.title}” done: starts in your prompt`, '[ ]', undefined, () => act.fill(`Mark my todo${t.num ? ` #${t.num}` : ''} “${t.title}” done in ${listOf(c, t.source, t.link)}`)),
       decide: xs.length ? action(`${k}-decide`, `Decide on “${t.title}”: ${xs.length} to decide`, `${xs.length} to decide`, undefined, () => act.toDecision(xs[0]!.key, xs[0]!.first)) : null,
       decisions: open ? xs.slice(0, 4).map((x, i) => ({ act: action(`${k}-d${i + 1}`, x.title, x.title, undefined, () => act.toDecision(x.key, x.first)), wait: x.wait })) : [],
       more: open && xs.length > 4 ? action(`${k}-more`, `${xs.length - 4} more to decide on “${t.title}”`, `${xs.length - 4} more`, undefined, () => act.toRest(groupKey(t.num ?? ''))) : null,
@@ -767,7 +778,9 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     .map(g => ({ k: `td-g-${g.k}`, title: g.title, rows: list.filter(t => groupOf(t) === g.k).sort(order).map(row) }))
     .filter(g => g.rows.length > 0)
   const names = (feed?.sources ?? []).map(s => `${s.name}, ${s.ago}`)
+  const board = boardOf(c)
   return {
+    create: board ? action('todo-new', `New todo in ${board}: starts in your prompt`, 'New todo', undefined, () => act.fill(`Add a todo to ${listOf(c, board)}: `)) : null,
     groups,
     empty: groups.length ? null : feed?.sources.length ? { title: 'Nothing on your list.', line: 'Everything your feed lists is done or hidden here.' } : { title: 'No list here yet.', line: 'Todos come from your own tools: anything that writes a list into Coffeehouse’s feed folder (see the guide).' },
     sources: names.length ? `From ${names.join(' · ')}` : '',

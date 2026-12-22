@@ -330,7 +330,8 @@ export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
     const name = text(x.name, 60)
     const updatedAt = num(x.updatedAt)
     if (!id || !name || updatedAt === null) return []
-    return [{ id, name, updatedAt, ago: text(x.ago, 20) ?? '', minutes: Math.floor(num(x.minutes) ?? 0), todos: Math.floor(num(x.todos) ?? 0), decisions: Math.floor(num(x.decisions) ?? 0) }]
+    const link = https(x.link)
+    return [{ id, name, ...(link ? { link } : {}), ...(x.list === true ? { list: true as const } : {}), updatedAt, ago: text(x.ago, 20) ?? '', minutes: Math.floor(num(x.minutes) ?? 0), todos: Math.floor(num(x.todos) ?? 0), decisions: Math.floor(num(x.decisions) ?? 0) }]
   })
   const todos: FeedTodo[] = list(f.todos, 400).flatMap(x => {
     const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null

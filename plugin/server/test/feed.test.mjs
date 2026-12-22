@@ -35,6 +35,7 @@ test("each file is a source: its todos and decisions, keyed by the file and the 
   const home = tmp("feed-one-");
   write(home, "board.json", {
     source: "Todo board",
+    link: "https://example.com/board",
     updatedAt: "2026-12-21T22:00:00Z",
     todos: [
       { id: "61", num: 61, title: "Ship the pane", note: "after review", due: "2026-12-22", priority: 1, status: "review", link: "https://example.com/61", owners: ["Sam"], steps: { done: 2, total: 5 }, next: "Try it on a phone", left: ["Try it on a phone", "Ship it"] },
@@ -43,7 +44,7 @@ test("each file is a source: its todos and decisions, keyed by the file and the 
     decisions: [{ id: "m-1", title: "Pick a date", text: "Thursday or Monday?", from: "Alex", where: "chat #launch", link: "https://example.com/m/1", at: "2026-12-21T09:12:00Z", todo: "#61", due: "2026-12-22" }],
   });
   const f = readFeed(home);
-  assert.deepEqual(f.sources, [{ id: "board", name: "Todo board", updatedAt: Date.parse("2026-12-21T22:00:00Z"), todos: 2, decisions: 1 }]);
+  assert.deepEqual(f.sources, [{ id: "board", name: "Todo board", link: "https://example.com/board", list: true, updatedAt: Date.parse("2026-12-21T22:00:00Z"), todos: 2, decisions: 1 }]);
   assert.deepEqual(f.todos[0], { key: "board:61", source: "Todo board", num: "61", title: "Ship the pane", note: "after review", due: "2026-12-22", priority: 1, status: "review", link: "https://example.com/61", owners: ["Sam"], mine: true, steps: { done: 2, total: 5 }, next: "Try it on a phone", left: ["Try it on a phone", "Ship it"] });
   assert.deepEqual(f.todos[1], { key: "board:No id, keyed by its title", source: "Todo board", title: "No id, keyed by its title", status: "todo", mine: true });
   assert.deepEqual(f.decisions, [{ key: "board:m-1", source: "Todo board", title: "Pick a date", text: "Thursday or Monday?", from: "Alex", where: "chat #launch", link: "https://example.com/m/1", at: Date.parse("2026-12-21T09:12:00Z"), todo: "61", due: "2026-12-22" }]);
@@ -53,6 +54,7 @@ test("what a file says is taken plainly: short words, https links, known fields 
   const home = tmp("feed-plain-");
   const long = "word ".repeat(200);
   write(home, "mail.json", {
+    link: "http://example.com/plain",
     todos: [
       { id: "1", title: `Line one\nline\u0007two ${long}`, status: "urgent!!", priority: 7, due: "tomorrow", link: "javascript:alert(1)", owners: "Sam", mine: "no", steps: { done: 9, total: 2 }, next: long, left: ["", ...Array.from({ length: 30 }, () => long)], run: "rm -rf ~" },
       { id: "2", title: "   " },
@@ -64,6 +66,7 @@ test("what a file says is taken plainly: short words, https links, known fields 
   const f = readFeed(home);
   // No source named: the file's name, and the file's time.
   assert.equal(f.sources[0].name, "mail");
+  assert.equal("link" in f.sources[0], false);
   assert.ok(f.sources[0].updatedAt > 0);
   assert.equal(f.todos.length, 2);
   const [a, b] = f.todos;
