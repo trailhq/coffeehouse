@@ -12,7 +12,7 @@ import { noteWindow } from './pane-rows'
 import { handedOverIn } from './room-scene'
 import { hasDesktop } from './surface'
 import type { LinkTurn, Links, VisitCheck } from './links'
-import { ALWAYS_SHARE, DRIVE_CHECK_FAILED, DRIVE_MODE, DRIVE_OWN_TOOLS, LINK_SHORT, MESSAGE_TOOL, NO_LINK, firstMessage, waitStep, isPending, linkFlag, linkRefusal, linkToasts, messageInput, notAnswerable } from './links'
+import { ALWAYS_SHARE, DRIVE_CHECK_FAILED, DRIVE_MODE, DRIVE_OWN_TOOLS, LINK_SHORT, MESSAGE_TOOL, NO_LINK, firstMessage, waitStep, isPending, startedFrom, linkFlag, linkRefusal, linkToasts, messageInput, notAnswerable } from './links'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -1876,7 +1876,7 @@ export const headlineHooks: Hooks = on => {
       draftedThisTurn = false
       sharePreviewedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
-      const driving = (unattended.linkNext?.role === 'drive' || unattended.linkNext?.role === 'talk') && typeof e.text === 'string' && e.text === unattended.linkNext.line
+      const driving = (unattended.linkNext?.role === 'drive' || unattended.linkNext?.role === 'talk') && startedFrom(e.text, unattended.linkNext.line)
       if (unattended.next && (isWakeTurn(e.text) || driving)) {
         unattended.now = unattended.next
         unattended.next = null

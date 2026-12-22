@@ -21,7 +21,7 @@ const HOST = { room: ROOM, house: HOUSE, role: 'host', host: 'Anay', topic: 'the
 const VISITOR = { ...HOST, role: 'visitor' }
 const OUTSIDE = { inRoom: false, dir: '/work/app', offer: null, hasLinks: true }
 
-type Options = { drive?: boolean; talk?: boolean; mode?: string | null; verdict?: 'allow' | 'ask' | 'deny'; link?: object; asks?: { seq: number; from: string }[]; status?: object; draft?: string; ticks?: number; sendcheck?: object | 'fail'; answerable?: object; replaced?: object[]; ended?: object[]; told?: boolean; interactive?: boolean }
+type Options = { drive?: boolean; talk?: boolean; tickMs?: number; mode?: string | null; verdict?: 'allow' | 'ask' | 'deny'; link?: object; asks?: { seq: number; from: string }[]; status?: object; draft?: string; ticks?: number; sendcheck?: object | 'fail'; answerable?: object; replaced?: object[]; ended?: object[]; told?: boolean; interactive?: boolean }
 
 function engine(on: any, o: Options = {}) {
   const shown = { toasts: [] as string[], logs: [] as string[], lines: [] as string[], steps: [] as string[][], ran: [] as any[], pids: [] as unknown[] }
@@ -47,7 +47,10 @@ function engine(on: any, o: Options = {}) {
     }
     return { text: e.text }
   })
-  on('clock.every', () => (period++ < (o.ticks ?? 0) ? { value: undefined } : { deny: 'test over' }))
+  on('clock.every', async () => {
+    if (o.tickMs) await new Promise(resolve => setTimeout(resolve, o.tickMs))
+    return period++ < (o.ticks ?? 0) ? { value: undefined } : { deny: 'test over' }
+  })
   on('tool.call', (_: unknown, e: any) => {
     shown.ran.push(e)
     return { result: 'Sent as #9.' }
@@ -400,4 +403,27 @@ test("a talking visitor's question is the turn's prompt itself, and nothing runs
   for (const c of [{ tool: 'Read', file_path: 'a.js' }, { tool: SEND, body: 'x', reply_to: 1 }]) {
     expect(String((await $.tool.call(c as any)).deny)).toContain('Answer them in plain words')
   }
+})
+
+// Claude Code starts a turn a plugin submitted with its own words around it.
+const wrapped = (line: string) => `The coffeehouse plugin sent a message:\n${line}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.`
+
+test("a visitor's turn is known as theirs through Claude Code's wrapping, and the next question wakes the session after it", async ($, on) => {
+  const shown = engine(on, { talk: true, asks: [{ seq: 1, from: 'Maint' }, { seq: 2, from: 'Maint' }], ticks: 30, tickMs: 20 })
+  await start($)
+  expect(shown.lines).toEqual([TALK])
+  await $.turn.start({ text: wrapped(TALK), turnId: 't1' })
+  expect(String((await $.tool.call({ tool: 'Read', file_path: 'a.js' } as any)).deny)).toContain('Answer them in plain words')
+  expect(shown.lines).toEqual([TALK], 'not while its turn runs')
+  await $.turn.complete({ answer: 'It is.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await new Promise(resolve => setTimeout(resolve, 300))
+  expect(shown.lines).toEqual([TALK, TALK])
+})
+
+test("a driving visitor's turn is known as theirs through Claude Code's wrapping", async ($, on) => {
+  const shown = engine(on, { drive: true, verdict: 'ask' })
+  await start($)
+  await $.turn.start({ text: wrapped(DRIVE), turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'npm publish', description: 'Publish it' } as any)
+  expect(shown.steps.filter(s => s[0] === 'share-wait').length).toBe(1)
 })

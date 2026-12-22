@@ -21,7 +21,7 @@
 
 import path from "node:path";
 import { SECRETS } from "./mode.mjs";
-import { WAKE_MARK, driveOf } from "./wake.mjs";
+import { WAKE_MARK, driveOf, unwrapPluginPrompt } from "./wake.mjs";
 
 // What a snapshot blanks out: a superset of SECRETS, which only has to
 // notice a secret to hold a message back, where a page has to remove all of
@@ -72,10 +72,7 @@ const PATH_KEYS = ["file_path", "notebook_path", "path"];
 
 // The start of an output: its first 40 lines and 4 KB, then how many lines
 // were left out.
-const PLUGIN_PROMPT = /^The [\w:.-]+ plugin sent a message:\n([\s\S]*?)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns[^\n]*$/;
-export function unwrapPluginPrompt(text) {
-  return PLUGIN_PROMPT.exec(text)?.[1] ?? text;
-}
+export { unwrapPluginPrompt };
 
 export function cutOutput(text) {
   const all = String(text ?? "").replace(/\s+$/, "").split("\n");

@@ -65292,9 +65292,14 @@ function idleSession(hook, now = Date.now(), agent = null) {
   const newestFirst = Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a);
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
 }
+var PLUGIN_PROMPT = /^The [\w:.-]+ plugin sent a message:\n([\s\S]*?)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns[^\n]*$/;
+function unwrapPluginPrompt(text2) {
+  return PLUGIN_PROMPT.exec(text2)?.[1] ?? text2;
+}
 var DRIVE_PREFIX = (name) => `${name}: `;
 var DRIVE_NOTE = /\n\n\((.+?) (wrote|asked) this in "(?:[^"\\]|\\.)*", the session .+ shared\. .+ sees it\.\)\s*$/;
-function driveOf(prompt) {
+function driveOf(given) {
+  const prompt = typeof given === "string" ? unwrapPluginPrompt(given) : given;
   const m = typeof prompt === "string" ? prompt.match(DRIVE_NOTE) : null;
   if (!m || !prompt.startsWith(DRIVE_PREFIX(m[1]))) return null;
   return { by: m[1], text: prompt.slice(DRIVE_PREFIX(m[1]).length, m.index), ...m[2] === "asked" && { talk: true } };
@@ -65327,10 +65332,6 @@ var MAX_LINES2 = 40;
 var MAX_CHARS = 4096;
 var BINARY = /\u0000|\uFFFD{3,}/;
 var PATH_KEYS = ["file_path", "notebook_path", "path"];
-var PLUGIN_PROMPT = /^The [\w:.-]+ plugin sent a message:\n([\s\S]*?)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns[^\n]*$/;
-function unwrapPluginPrompt(text2) {
-  return PLUGIN_PROMPT.exec(text2)?.[1] ?? text2;
-}
 function cutOutput(text2) {
   const all = String(text2 ?? "").replace(/\s+$/, "").split("\n");
   let kept = all.slice(0, MAX_LINES2).join("\n");

@@ -36,6 +36,15 @@ export const LINK_SHORT = 'Coffeehouse started this turn for a shared session'
 
 // A turn submitted and never started stops holding the others back.
 const PENDING_MS = 60_000
+// Whether a turn started from this line: Claude Code starts a turn a plugin
+// submitted with words of its own around it ("The coffeehouse plugin sent a
+// message: …"), so the line is looked for inside them too.
+export function startedFrom(text: unknown, line: string | undefined): boolean {
+  if (typeof text !== 'string' || !line) return false
+  if (text === line) return true
+  return /^The [\w:.-]+ plugin sent a message:\n/.test(text) && text.includes(`:\n${line}\n\nThis is how Claude Code surfaces a prompt a plugin submits`)
+}
+
 export const isPending = (turn: LinkTurn | null | undefined, now = Date.now()): boolean => Boolean(turn) && now - turn!.at < PENDING_MS
 
 // For a turn with a link's line that nothing here is known to have started: a

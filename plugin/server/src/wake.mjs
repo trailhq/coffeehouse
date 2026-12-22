@@ -397,6 +397,13 @@ export function idleSession(hook, now = Date.now(), agent = null) {
 // one line saying whose they are. The session, the transcript and the page
 // (snapshot.mjs) tell it from the host's own by that line, never by the name
 // alone: a host who types "Utkarsh: …" is still the host.
+// Claude Code records and hands on a prompt a plugin submitted with words of
+// its own around it: what was submitted is inside.
+const PLUGIN_PROMPT = /^The [\w:.-]+ plugin sent a message:\n([\s\S]*?)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns[^\n]*$/;
+export function unwrapPluginPrompt(text) {
+  return PLUGIN_PROMPT.exec(text)?.[1] ?? text;
+}
+
 export const DRIVE_PREFIX = (name) => `${name}: `;
 const driveNote = (from, topic, host) => `\n\n(${from} wrote this in ${JSON.stringify(topic)}, the session ${host} shared. ${host} sees it.)`;
 export function driveLine({ from, text, topic, host }) {
@@ -412,7 +419,8 @@ export function talkLine({ from, text, topic, host }) {
 const DRIVE_NOTE = /\n\n\((.+?) (wrote|asked) this in "(?:[^"\\]|\\.)*", the session .+ shared\. .+ sees it\.\)\s*$/;
 // Whose words a prompt is and what they said, when it is a visitor's, and
 // whether it is a question of one who may only talk; null for anything else.
-export function driveOf(prompt) {
+export function driveOf(given) {
+  const prompt = typeof given === "string" ? unwrapPluginPrompt(given) : given;
   const m = typeof prompt === "string" ? prompt.match(DRIVE_NOTE) : null;
   if (!m || !prompt.startsWith(DRIVE_PREFIX(m[1]))) return null;
   return { by: m[1], text: prompt.slice(DRIVE_PREFIX(m[1]).length, m.index), ...(m[2] === "asked" && { talk: true }) };

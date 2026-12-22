@@ -1473,3 +1473,10 @@ test("the review tool won't start on my own pull request, whatever was decided w
     await server.client.close();
   }
 });
+
+test("a visitor's line is read through Claude Code's wrapping, as the prompt hook gets it", async () => {
+  const { driveOf, talkLine } = await import("../src/wake.mjs");
+  const line = talkLine({ from: "Batman", text: "is it safe?", topic: "t", host: "Anay" });
+  const wrapped = `The coffeehouse plugin sent a message:\n${line}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.`;
+  assert.deepEqual(driveOf(wrapped), { by: "Batman", text: "is it safe?", talk: true });
+});
