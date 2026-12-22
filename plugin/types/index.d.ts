@@ -376,6 +376,8 @@ declare module 'claude-code' {
       houseMaking: boolean
       houseInvite: Shaped<MadeInvite | null>
       houseCopied: boolean
+      // The clipboard refused the last copy: the invite's code is on show to select.
+      houseCopyFailed: boolean
       // The message box at the pane's foot: what is typed, who it asks,
       // what it answers, whether it is going; and For you shown alone.
       houseDraft: string

@@ -873,7 +873,7 @@ test('with no coffeehouse, Start a coffeehouse opens Set up, and Open coffeehous
   // shown until it is copied, and the line under the press says it works once.
   expect(opened.indexOf('Invite 1')).toBe(-1)
   expect(opened.join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
-  expect(opened).toContain('The invite is copied for you to send. It works once, for one person, for 12 hours.')
+  expect(opened).toContain('Pressing copies an invite for you to send. It works once, for one person, for 12 hours.')
   expect(await keyed(ui, 'alone-copy')).toBeTruthy()
   expect(await keyed(ui, 'alone-generate')).toBeFalsy()
   await ui.unmount()

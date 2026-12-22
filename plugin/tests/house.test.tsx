@@ -2690,7 +2690,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(opened.join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
     expect(opened).toContain("You're in the room #main.")
     expect(opened).not.toContain('Invite 1')
-    expect(opened).toContain('The invite is copied for you to send. It works once, for one person, for 12 hours.')
+    expect(opened).toContain('Pressing copies an invite for you to send. It works once, for one person, for 12 hours.')
     expect(opened).not.toContain('✓ Copied')
     expect(opened).not.toContain('Teammates see this next to your agent.')
     expect(up).toEqual(['house-next'])
@@ -2787,6 +2787,27 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(filled.at(-1)).toBe(surface === 'terminal' ? '/cd /code/echo' : 'Move this session to /code/echo and open its coffeehouse.')
     expect(await texts(ui)).toContain(START)
     expect(await listed()).toBe(3)
+    await ui.unmount()
+  })
+}
+
+// The clipboard can refuse: then the code is on show to select, as the
+// toast says, and one press still makes and copies an invite where none
+// is on hand (the quiet one at the start failed).
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`a refused copy shows the invite's code to select, and with none on hand Invite a teammate makes and copies one in a press (${surface})`, async ($, on) => {
+    let copies = 0
+    on('ui.copy', () => ({ value: copies++ > 0 ? { isCopied: true as const } : { isCopied: false as const, reason: 'refused' as const } }))
+    let made = 0
+    const { calls } = await house($, on, surface, true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? (made++ === 0 ? { text: 'The relay is busy.', isError: true } : { text: INVITE_SAID }) : { text: 'Sent.' }) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // No invite on hand (the app tries again as its pane opens, so it has
+    // one): one press makes it, and the clipboard refuses it.
+    const none = (await ui.findAll({ type: 'Button' })).some(x => String(x.key) === 'alone-invite')
+    expect(none).toBe(surface === 'terminal')
+    await ui.press({ key: none ? 'alone-invite' : 'alone-copy' })
+    expect(calls.filter(c => c.tool === 'invite')).toHaveLength(2)
+    expect((await texts(ui)).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
     await ui.unmount()
   })
 }

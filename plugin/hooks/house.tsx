@@ -26,7 +26,7 @@ import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
 import type { SendBox, Target } from './house-model'
-import { INVITE_HOURS } from './house-model'
+import { INVITE_HOURS, inviteUsed } from './house-model'
 import { drawHouse } from './house-screens'
 import { forgetWindow, holdColumns, noteWindow, paneRows, terminalDocks, whenMeasured } from './pane-rows'
 import { PLAN_COLUMNS } from './plan-scene'
@@ -54,6 +54,7 @@ const moreOpen = atom({ plugin: 'coffeehouse', key: 'houseMoreOpen' } as const, 
 const making = atom({ plugin: 'coffeehouse', key: 'houseMaking' } as const, false)
 const invite = atom({ plugin: 'coffeehouse', key: 'houseInvite' } as const, null, { shape: 'house-invite-1' })
 const copied = atom({ plugin: 'coffeehouse', key: 'houseCopied' } as const, false)
+const copyFailed = atom({ plugin: 'coffeehouse', key: 'houseCopyFailed' } as const, false)
 const draft = atom({ plugin: 'coffeehouse', key: 'houseDraft' } as const, '')
 // What the box is drawn holding: null leaves it the person's own typing,
 // which the app keeps through every redraw; a string puts that text in it.
@@ -1033,6 +1034,7 @@ async function makeInvite($: EngineInterface, quiet = false, keep = false): Prom
     const members = v?.kind === 'room' && v.memberCount !== null ? { members: v.memberCount } : {}
     await update($, invite, () => ({ ...made, oneTime, n, madeAt: now, ...members, ...(sent.length ? { sent } : {}) }))
     await update($, copied, () => false)
+    await update($, copyFailed, () => false)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
   }
@@ -1067,10 +1069,14 @@ async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<v
   if (!made) return
   try {
     const done = await $.ui.copy({ text: inviteToPaste(made), surface: pressedOn(press) })
-    if (done.isCopied) return void (await update($, copied, () => true))
+    if (done.isCopied) {
+      await update($, copyFailed, () => false)
+      return void (await update($, copied, () => true))
+    }
   } catch {
     // Said below.
   }
+  await update($, copyFailed, () => true)
   $.ui.toast("Couldn't copy: select the code in the pane instead", { timeoutMs: 4000 })
 }
 
@@ -1088,11 +1094,15 @@ async function generateInvite($: EngineInterface, press: UiPressArgument): Promi
   if (!made || made.madeAt === prev?.madeAt) return
   try {
     const done = await $.ui.copy({ text: inviteToPaste(made), surface: pressedOn(press) })
-    if (done.isCopied) return void (await update($, copied, () => true))
+    if (done.isCopied) {
+      await update($, copyFailed, () => false)
+      return void (await update($, copied, () => true))
+    }
   } catch {
     // Said below.
   }
-  $.ui.toast("Couldn't copy it: press Copy on the invite", { timeoutMs: 5000 })
+  await update($, copyFailed, () => true)
+  $.ui.toast("Couldn't copy: select the code in the pane instead", { timeoutMs: 5000 })
 }
 
 // + Invite and Invite another teammate: one press opens Add people with an
@@ -1107,7 +1117,7 @@ async function inviteNow($: EngineInterface, press: UiPressArgument): Promise<vo
   // until Make an invite link is pressed.
   if (v?.kind === 'room' && (v.room ?? 'main') !== 'main') return
   const made = await read($, invite)
-  const used = made !== null && made.oneTime && made.members !== undefined && v?.kind === 'room' && v.memberCount !== null && v.memberCount > made.members
+  const used = v?.kind === 'room' && inviteUsed(made, v.memberCount)
   const old = made !== null && made.oneTime && made.madeAt !== undefined && Date.now() - made.madeAt >= INVITE_HOURS * 60 * 60 * 1000
   if (made && !used && !old && !(made.oneTime && (await read($, copied)))) return void (await copyInvite($, press))
   if (made && (used || old)) await update($, invite, () => null)
@@ -1211,6 +1221,7 @@ async function startCoffeehouse($: EngineInterface, typed: string, visibility: '
       // not, with Copy invite under it: nothing to press before it is there.
       await update($, invite, () => ({ ...made, oneTime: visibility === 'private', n: 1, madeAt: Date.now() }))
       await update($, copied, () => false)
+      await update($, copyFailed, () => false)
     }
     await inNow($)
   } catch (err) {
@@ -1496,6 +1507,11 @@ async function openHouse($: EngineInterface, asked = false): Promise<boolean> {
   if (!asked && placed?.isPlaced === false && hasTerminal(surfaces) && !docksPanes(surfaces)) {
     open = false
     holdColumns(false)
+    // A shared session just joined stays the one /house opens on.
+    if (joined) {
+      roomActions.visit = joined
+      $.ui.invalidate('ui.render')
+    }
     await $.ui.close({ id: PANE }).catch(() => undefined)
     return false
   }
@@ -1518,7 +1534,8 @@ async function openHouse($: EngineInterface, asked = false): Promise<boolean> {
 async function inviteMadeInChat($: EngineInterface, said: string): Promise<void> {
   const made = inviteMessages(said)
   if (!made) return
-  const v = await read($, view)
+  // Read now, not the pane's last read, which is old while it is shut.
+  const v = await readView($).catch(() => read($, view))
   const prev = await read($, invite)
   const now = Date.now()
   const oneTime = /works once/i.test(said) || (v?.kind === 'room' && v.visibility === 'private')
@@ -1527,6 +1544,7 @@ async function inviteMadeInChat($: EngineInterface, said: string): Promise<void>
   const members = v?.kind === 'room' && v.memberCount !== null ? { members: v.memberCount } : {}
   await update($, invite, () => ({ ...made, oneTime, n: prev ? (prev.n ?? 1) + 1 : 1, madeAt: now, ...members, ...(sent.length ? { sent } : {}) }))
   await update($, copied, () => false)
+  await update($, copyFailed, () => false)
 }
 
 // Claude started, joined or left a coffeehouse here (room.tsx hears the
@@ -1544,6 +1562,7 @@ async function changed($: EngineInterface, said: string, entered = false, joined
   const members = now?.kind === 'room' && now.memberCount !== null ? now.memberCount : 1
   await update($, invite, () => (made ? { ...made, oneTime: /works once/.test(said), n: 1, madeAt: Date.now(), members } : null))
   await update($, copied, () => false)
+  await update($, copyFailed, () => false)
   // Started or joined from the chat: where the pane docks beside the chat
   // (an app, a wide terminal) it opens by itself, as it does when a session
   // starts in a room, so the person sees where they landed without pressing
@@ -1555,7 +1574,11 @@ async function changed($: EngineInterface, said: string, entered = false, joined
     if ((await read($, view))?.kind === 'room') await openHouse($)
     return
   }
-  if (!open) return
+  if (!open) {
+    // The prompt's next step still changes once they're in, pane or not.
+    if (entered && nextStepDue) await suggestNextStep($, await readView($).catch(() => null))
+    return
+  }
   await refreshSetup($)
   await poll($)
 }
@@ -1637,8 +1660,8 @@ export const askSuggestion = (name: string) => `Ask ${name} what they're working
 // with a teammate's name to ask. A read before the relay says who else is
 // in waits for the next poll, so a joiner isn't told to invite.
 let nextStepDue = false
-async function suggestNextStep($: EngineInterface, v: RoomView): Promise<void> {
-  if (!nextStepDue || v.kind !== 'room') return
+async function suggestNextStep($: EngineInterface, v: RoomView | null): Promise<void> {
+  if (!nextStepDue || v?.kind !== 'room') return
   const me = v.me?.name
   const mate = [v.invitedBy, ...v.onlineSeats.map(s => s.name), ...v.offline.map(s => s.name)].find(n => n && n !== me)
   const text = mate ? askSuggestion(mate) : v.memberCount === 1 ? inviteSuggestion : null
@@ -1741,8 +1764,11 @@ export const houseHooks: Hooks = on => {
   // `c` in a coffeehouse of one: Copy invite, as its press does.
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'c' }, async ($, e, next) => {
     if (!ringAt?.startsWith('alone-')) return next(e)
-    if ((await read($, view))?.kind !== 'room' || !(await read($, invite))) return next(e)
-    void copyInvite($, KEYED)
+    const made = await read($, invite)
+    if ((await read($, view))?.kind !== 'room' || !made) return next(e)
+    // One past its hours is no use: the next one is made and copied, as the screen offers.
+    const old = made.oneTime && made.madeAt !== undefined && Date.now() - made.madeAt >= INVITE_HOURS * 60 * 60 * 1000
+    void (old ? generateInvite($, KEYED) : copyInvite($, KEYED))
     return {}
   })
 
@@ -1950,6 +1976,7 @@ export const houseHooks: Hooks = on => {
         making: await read($, making),
         invite: await read($, invite),
         copied: await read($, copied),
+        copyFailed: await read($, copyFailed),
         joinedAt: await read($, joinedAt),
         drawnDraft: await read($, drawnDraft),
         hasDraft: await read($, hasDraft),

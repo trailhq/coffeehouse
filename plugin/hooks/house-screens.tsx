@@ -44,7 +44,7 @@ import type { CafeSeat } from './cafe-scene'
 import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
-import { INVITE_HOURS, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
+import { INVITE_HOURS, arrivalOf, inviteUsed, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
 import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
 import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
@@ -555,28 +555,28 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             // invite makes one.
             <Box key="alone-code" flexDirection="column" gap="sm">
               {/* The code shows once it is copied: before that the one thing to do is invite someone. */}
-              {d.copied ? card : null}
+              {d.copied || d.copyFailed ? card : null}
               {status ? <Text key="alone-copy-how" wrap="wrap">{status}</Text> : null}
               {!open
                 ? mainPress('alone-generate', 'Invite a teammate: an invite is made and copied', 'Invite a teammate', act.generateInvite, true)
                 : !d.copied
                   ? mainPress('alone-copy', `Invite a teammate: copies invite ${n}`, 'Invite a teammate', act.copyInvite, true)
                   : mainPress('alone-generate', 'Invite another: the next invite is made and copied', graphic ? '+  Invite another' : 'Invite another', act.generateInvite, false)}
-              {!d.copied ? small('alone-once', 'The invite is copied for you to send. It works once, for one person, for 12 hours.') : null}
+              {!d.copied ? small('alone-once', 'Pressing copies an invite for you to send. It works once, for one person, for 12 hours.') : null}
               {/* The card's own Copy, as a line under the main press. */}
               {planned && open && d.copied ? planPress(el, can.columns, { key: 'alone-copy', label: `Copy invite ${n} again`, onPress: act.copyInvite, mark: 'c' }) : null}
               {open && d.copied && n === 1 && !sent.length && !short ? small('alone-each', 'Each one has its own code. Earlier ones keep working.') : null}
             </Box>
           ) : open ? (
             <Box key="alone-code" flexDirection="column" gap="sm">
-              {d.copied ? card : null}
+              {d.copied || d.copyFailed ? card : null}
               {d.copied
                 ? mainPress('alone-copy', 'Copied. Copy the invite again', graphic ? 'Copied' : '✓ Copied', act.copyInvite, false, <Text key="alone-copied-mark" color="success" weight="bold">✓</Text>)
                 : mainPress('alone-copy', 'Invite a teammate: copies the invite', 'Invite a teammate', act.copyInvite, true)}
               {d.copied ? <Text key="alone-copy-how" dimColor size="footnote" wrap="wrap">It keeps working. We'll tell you when someone joins.</Text> : null}
             </Box>
           ) : (
-            mainPress('alone-invite', 'Make an invite for a teammate', 'Invite a teammate', () => act.makeInvite(), true)
+            mainPress('alone-invite', 'Invite a teammate: an invite is made and copied', 'Invite a teammate', act.generateInvite, true)
           )}
           {sent.length ? (
             <Box key="alone-sent" flexDirection="column" gap="xs">
@@ -1331,7 +1331,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const byName = room !== 'main' && Input
   // A one-time invite someone has used (more are in than when it was made)
   // is no use to the next person: Add people makes a new one instead.
-  const spent = (i: MadeInvite | null): boolean => i !== null && i.oneTime && i.members !== undefined && view.memberCount !== null && view.memberCount > i.members
+  const spent = (i: MadeInvite | null): boolean => inviteUsed(i, view.memberCount)
   const addSheet = () =>
     sheet('add', `Add people to #${room}`, [
       byName ? (
@@ -1368,7 +1368,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           <Box flexDirection="row">
             <Button key="make-invite" label={d.invite ? 'Make a new invite' : 'Make an invite link'} variant={byName ? 'secondary' : 'primary'} onPress={act.generateInvite} />
           </Box>
-          {small('how', d.invite ? `The last one was used. Send the new one by DM.` : 'Send it by DM. They paste it into their Claude.')}
+          {small('how', d.invite ? `Someone joined since the last one was made, so it may be used. Send a new one by DM.` : 'Send it by DM. They paste it into their Claude.')}
         </Box>
       ),
       unlistLine(),
