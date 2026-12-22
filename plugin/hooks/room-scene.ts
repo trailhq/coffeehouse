@@ -396,12 +396,22 @@ export function closesIn(expiresAt: unknown, now = Date.now()): string | null {
 // The sessions shared and visited, as the pane may show them: plain, short
 // text, whatever the script or whoever shared one wrote. Null when none.
 const words = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
-type Raw = { house?: unknown; host?: unknown; topic?: unknown; expiresAt?: unknown; open?: unknown; link?: unknown; hostOpen?: unknown } | null | undefined
+type Raw = { house?: unknown; host?: unknown; topic?: unknown; expiresAt?: unknown; open?: unknown; link?: unknown; hostOpen?: unknown; asking?: unknown } | null | undefined
+// Visitors who wrote and wait on the person's choice: their names as the room
+// has them, which they chose, so plain and short, at most ten.
+const PLAIN_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._'-]{0,39}$/u
+function askingOf(v: unknown): { name: string; canDrive: boolean }[] {
+  if (!Array.isArray(v)) return []
+  return v.flatMap(a => {
+    const name = typeof a?.name === 'string' ? a.name.trim() : ''
+    return PLAIN_NAME.test(name) ? [{ name, canDrive: a.canDrive === true }] : []
+  }).slice(0, 10)
+}
 function sharedOf(x: unknown): SharedHere[] {
   const r = x as Raw
   const house = words(r?.house, 60)
   if (!r || !house) return []
-  return [{ house, topic: words(r.topic, 80) || house, left: closesIn(r.expiresAt), open: typeof r.open === 'number' && r.open > 0 ? Math.floor(r.open) : 0, link: typeof r.link === 'string' && r.link ? r.link : null }]
+  return [{ house, topic: words(r.topic, 80) || house, left: closesIn(r.expiresAt), open: typeof r.open === 'number' && r.open > 0 ? Math.floor(r.open) : 0, link: typeof r.link === 'string' && r.link ? r.link : null, asking: askingOf(r.asking) }]
 }
 function visitOf(x: unknown): VisitHere[] {
   const r = x as Raw

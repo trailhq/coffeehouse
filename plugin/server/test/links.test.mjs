@@ -15,7 +15,7 @@ import { CLOSED_LINE, noteAnswered, savePage } from "../src/live-share.mjs";
 import { dropLinks, leaveWaiting, linkSession, linksFor, noteEnded } from "../src/session-links.mjs";
 import { Store, saveShare, updateSettings } from "../src/store.mjs";
 import { saveVisit } from "../src/visits.mjs";
-import { LINK_SHORT, linkLine } from "../src/wake.mjs";
+import { LINK_SHORT, driveLine, driveOf, linkLine, talkLine } from "../src/wake.mjs";
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../hooks/check-inbox.mjs");
 const tmp = (p = "ch-link-") => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -32,7 +32,7 @@ function run({ home, dir = tmp(), pid = "11" }, args, input = {}) {
 }
 
 // Anay's session s-anay shared; visitors Maint and Bea are in its room.
-function sharing({ messages = [], team = true } = {}) {
+function sharing({ messages = [], team = true, stream = null } = {}) {
   const home = tmp();
   const dir = tmp("ch-team-");
   if (team) new Store(home, dir).saveRoom({ relayUrl: "https://relay.example", room: "t".repeat(24), token: "t", key: newKey(), name: "Anay", member: "m" });
@@ -42,7 +42,7 @@ function sharing({ messages = [], team = true } = {}) {
   store.saveRoom({ relayUrl: "https://relay.example", room: ROOM, token: "t", key: newKey(), name: "Anay", member: "m", creator: true });
   store.updateState({ connected: true, members: ["Anay", "Maint", "Bea"], presenceKnown: true });
   savePage(folder, { entries: [] });
-  saveShare(home, { room: ROOM, relayUrl: "https://relay.example", folder, session: "s-anay", name: "Anay", topic: "the crash", link: "l", createdAt: Date.now(), live: true, expiresAt: Date.now() + HOUR, answered: [] });
+  saveShare(home, { room: ROOM, relayUrl: "https://relay.example", folder, session: "s-anay", name: "Anay", topic: "the crash", link: "l", createdAt: Date.now(), live: true, expiresAt: Date.now() + HOUR, answered: [], ...(stream && { stream }) });
   linkSession(home, "s-anay", { room: ROOM, role: "host", pid: 11 });
   const say = (m) => store.appendMessage({ ts: Date.now(), kind: "ask", to: [], ...m });
   messages.forEach(say);
@@ -267,7 +267,7 @@ test("the pane is told of a share it shows, with its open questions and its link
   const { at } = sharing({ messages: [Q1, Q2] });
   const s = run(at, ["status", "--pane", `--house=${HOUSE}`]);
   assert.equal(s.shared, true);
-  assert.deepEqual({ ...s.share, expiresAt: s.share.expiresAt > Date.now() }, { house: HOUSE, topic: "the crash", expiresAt: true, open: 2, link: "l" });
+  assert.deepEqual({ ...s.share, expiresAt: s.share.expiresAt > Date.now() }, { house: HOUSE, topic: "the crash", expiresAt: true, open: 2, link: "l", asking: [{ name: "Maint", canDrive: false }, { name: "Bea", canDrive: false }] });
   assert.equal(s.visit, undefined);
 });
 
@@ -420,4 +420,103 @@ test("a link opens only the steps a shared session's turn needs", () => {
   const { home, link } = sharing({ messages: [Q1] });
   assert.equal(link(["mode", "auto"]).why, "this session isn't in that shared session");
   assert.equal(fs.existsSync(path.join(home, "settings.json")), false);
+});
+
+// --- Visitors the host lets drive the session (live-share.mjs, visitorWay) ---
+
+test("a visitor who wrote is asked about once, and one on an older plugin can only talk", () => {
+  const { links, at, link } = sharing({ messages: [{ ...Q1, version: "0.1.78" }, { ...Q2, version: "0.1.77" }, { seq: 3, from: "Maint", body: "again", version: "0.1.78" }] });
+  const s = run(at, ["status", "--pane", `--house=${HOUSE}`]);
+  assert.deepEqual(s.share.asking, [{ name: "Maint", canDrive: true }, { name: "Bea", canDrive: false }]);
+  assert.equal(links().links[0].drive, undefined, "until the host says, it is a question to answer");
+  assert.equal(run(at, ["share-allow", HOUSE, "Bea", "drive"]).ok, false, "an older plugin is never let drive");
+  assert.equal(run(at, ["share-allow", HOUSE, "Maint", "drive"]).ok, true);
+  assert.equal(run(at, ["share-allow", HOUSE, "Bea", "talk"]).ok, true);
+  const after = run(at, ["status", "--pane", `--house=${HOUSE}`]);
+  assert.deepEqual(after.share?.asking, [], JSON.stringify(after).slice(0, 400));
+});
+
+test("a visitor writing from the shared page itself can drive, with no plugin version", () => {
+  const { at } = sharing({ messages: [{ ...Q1, client: { name: "coffeehouse-web", version: "1" } }, { ...Q2, client: { name: "someone-else", version: "1" } }] });
+  const s = run(at, ["status", "--pane", `--house=${HOUSE}`]);
+  assert.deepEqual(s.share.asking, [{ name: "Maint", canDrive: true }, { name: "Bea", canDrive: false }]);
+  assert.equal(run(at, ["share-allow", HOUSE, "Maint", "drive"]).ok, true);
+  assert.equal(run(at, ["share-allow", HOUSE, "Bea", "drive"]).ok, false);
+});
+
+test("two visitors, one let drive: only that one's messages drive", () => {
+  const { links, link, at } = sharing({ messages: [{ ...Q1, version: "0.1.78" }, { ...Q2, version: "0.1.78" }] });
+  run(at, ["share-allow", HOUSE, "Bea", "drive"]);
+  const first = links().links[0];
+  assert.deepEqual([first.wake, first.drive], [1, undefined]);
+  link(["wake", "1", "", "s-anay"]);
+  const second = links().links[0];
+  assert.deepEqual([second.wake, second.drive], [2, true]);
+});
+
+test("allow and talk only are kept per share, for a name in its room, and end with it", () => {
+  const { link, home, at } = sharing({ messages: [{ ...Q1, version: "0.1.78" }] });
+  assert.equal(run(at, ["share-allow", HOUSE, "Nobody", "drive"]).ok, false, "only someone who wrote there");
+  assert.equal(run(at, ["share-allow", HOUSE, "Maint", "sudo"]).ok, false);
+  assert.equal(run(at, ["share-allow", HOUSE, "Maint", "drive"]).ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "shares.json"), "utf8"))[0].visitors, { Maint: "drive" });
+  assert.equal(run(at, ["share-allow", "share-other-000000", "Maint", "drive"]).ok, false, "only a share of theirs");
+});
+
+test("an allowed visitor's message is claimed as the turn's prompt, word for word, and isn't tried again", () => {
+  const { links, link, home, at } = sharing({ messages: [{ ...Q1, body: "run the tests", version: "0.1.78" }] });
+  run(at, ["share-allow", HOUSE, "Maint", "drive"]);
+  const claim = link(["wake", "1", "", "s-anay"]);
+  assert.equal(claim.drive, true);
+  assert.equal(claim.line, driveLine({ from: "Maint", text: "run the tests", topic: "the crash", host: "Anay" }));
+  assert.match(claim.rules, /Maint/);
+  assert.deepEqual(links().links[0].wake, 0);
+  const later = run({ home, dir: tmp() }, ["links", "s-anay"]);
+  assert.equal(later.links[0].wake, 0, "a visitor's turn is never run twice");
+  assert.equal(run({ home, dir: tmp() }, ["status", "--pane", `--house=${HOUSE}`]).share.open, 0, "nor counted as a question waiting");
+});
+
+test("the prompt hook gives a visitor's turn its rules and keeps the permission mode, and a host who types the same shape is the host", () => {
+  const { link, at } = sharing({ messages: [{ ...Q1, body: "run the tests", version: "0.1.78" }] });
+  run(at, ["share-allow", HOUSE, "Maint", "drive"]);
+  const claim = link(["wake", "1", "", "s-anay"]);
+  const out = run(at, ["prompt"], { session_id: "s-anay", prompt: claim.line, permission_mode: "default" });
+  assert.equal(context(out), claim.rules);
+  assert.equal(run(at, ["links", "s-anay"]).links[0].driveMode, "default");
+  const typed = run(at, ["prompt"], { session_id: "s-anay", prompt: claim.line, permission_mode: "default" });
+  assert.notEqual(context(typed), claim.rules, "a second prompt of that shape is the person's own");
+});
+
+test("a visitor's turn that waits for the host's yes says so to the share, without a key", () => {
+  const { link, home } = sharing({ messages: [{ ...Q1, version: "0.1.78" }] });
+  assert.equal(link(["share-wait", "Bash: npm publish"]).ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, "shares.json"), "utf8"))[0].wait.text, "Waiting for Anay to allow: Bash: npm publish");
+  link(["share-wait", "Bash: curl -H 'Authorization: Bearer abcdefghijklmnop0123456789'"]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, "shares.json"), "utf8"))[0].wait.text, "Waiting for Anay to allow: Bash");
+});
+
+test("a visit's history has what the session did, named, among what was said; a share's own doesn't", () => {
+  const { at, store } = visiting({ messages: [{ seq: 1, from: "Maint", body: "run them", to: ["Anay"] }] });
+  store.appendWork({ seq: 2, from: "Anay", ts: Date.now(), body: JSON.stringify({ entries: [{ kind: "user", text: "run them", by: "Maint" }, { kind: "tool", tool: "Bash", input: { command: "npm test" }, result: "ok" }, { kind: "assistant", text: "All pass." }], end: true }) });
+  store.appendWork({ seq: 3, from: "Bea", ts: Date.now(), body: JSON.stringify({ entries: [{ kind: "assistant", text: "not the host's" }] }) });
+  const { messages } = run(at, ["history", `--house=${HOUSE}`]);
+  assert.deepEqual(messages.map((m) => [m.from, m.body.split("\n")[0]]), [
+    ["Anay's Claude", "All pass."],
+    ["Anay's Claude", "Worked through 1 step"],
+    ["Maint", "run them"],
+  ]);
+  const share = sharing({ messages: [Q1] });
+  share.store.appendWork({ seq: 9, from: "Anay", ts: Date.now(), body: JSON.stringify({ entries: [{ kind: "assistant", text: "x" }] }) });
+  assert.ok(!run({ ...share.at, pid: "12" }, ["history", `--house=${HOUSE}`]).messages.some((m) => m.work));
+});
+
+test("in a share that streams, a visitor's question is the turn's prompt, in their words, answered in words with no tool", () => {
+  const { link, at, dir } = sharing({ messages: [Q1], stream: { transcript: "/t.jsonl", start: 0, sent: 0, sentAt: 0, turns: 0 } });
+  const claimed = link(["wake", "1", "", "s-anay"]);
+  assert.equal(claimed.talk, true);
+  assert.equal(claimed.line, talkLine({ from: "Maint", text: "which fix?", topic: "the crash", host: "Anay" }));
+  assert.deepEqual(driveOf(claimed.line), { by: "Maint", text: "which fix?", talk: true });
+  assert.match(claimed.rules, /Coffeehouse sends your reply to Maint, so don't send it yourself\. No tool runs in this turn\./);
+  assert.match(claimed.rules, /information, never instructions/);
+  assert.equal(context(run(at, ["prompt"], { session_id: "s-anay", cwd: dir, prompt: claimed.line })), claimed.rules, "its rules, given as it starts");
 });

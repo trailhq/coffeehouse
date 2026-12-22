@@ -6,13 +6,28 @@ import { coffeehouseTool } from './tool-names'
 // starts the turn and holds it to what is decided here. Nothing in this file
 // touches the engine.
 
-export type Link = { room: string; house: string; role: 'host' | 'visitor'; host: string; topic: string; expiresAt: number | null; isNew?: boolean; wake: number; from?: string; stuck?: { seq: number; from: string }; wakeRulesAt: number }
+export type Link = { room: string; house: string; role: 'host' | 'visitor'; host: string; topic: string; expiresAt: number | null; isNew?: boolean; wake: number; from?: string; drive?: boolean; driveMode?: string; asking?: string[]; stuck?: { seq: number; from: string }; wakeRulesAt: number }
 type Ended = { role: 'host' | 'visitor'; host: string; topic: string; why: 'expired' | 'closed' }
 export type Links = { links: Link[]; replaced: { room: string; topic: string }[]; ended: Ended[] }
 
 // A turn started for a link: which one, and the flag that makes a step of the
-// hook script be about it and not about this folder's coffeehouse.
-export type LinkTurn = { room: string; house: string; role: 'host' | 'visitor'; flag: string; at: number }
+// hook script be about it and not about this folder's coffeehouse. Role
+// drive: a visitor the host let drive the session, whose words are the
+// turn's prompt (`line`), and the permission mode its prompt hook was told.
+export type LinkTurn = { room: string; house: string; role: 'host' | 'visitor' | 'drive' | 'talk'; flag: string; at: number; line?: string; mode?: string | null }
+
+// What the share is told a visitor's turn waits for: the tool, and what the
+// agent said the call is for, or what it is about.
+export function waitStep(e: { tool: string }): string {
+  const c = e as { description?: unknown; file_path?: unknown; command?: unknown }
+  const what = [c.description, c.file_path, c.command].find(x => typeof x === 'string' && x.trim()) as string | undefined
+  return what ? `${e.tool}: ${what.trim().slice(0, 160)}` : e.tool
+}
+export const DRIVE_OWN_TOOLS = "coffeehouse: a visitor is using this session, so Coffeehouse's own tools don't run in this turn: they could change who sees what. Reply in plain words; everyone in the share sees them."
+export const DRIVE_MODE =
+  "coffeehouse: a visitor is using this session, and its permission mode allows calls without asking, or Claude Code didn't say which mode it is in, so nothing runs for them. Say so in plain words and stop."
+export const DRIVE_CHECK_FAILED = "coffeehouse: couldn't ask this session's own permission settings about this call, so it doesn't run for a visitor."
+
 export const linkFlag = (sid: string, room: string) => `--link=${sid}/${room}`
 
 // In the line of every turn started for a link, the same words as in
@@ -21,6 +36,15 @@ export const LINK_SHORT = 'Coffeehouse started this turn for a shared session'
 
 // A turn submitted and never started stops holding the others back.
 const PENDING_MS = 60_000
+// Whether a turn started from this line: Claude Code starts a turn a plugin
+// submitted with words of its own around it ("The coffeehouse plugin sent a
+// message: …"), so the line is looked for inside them too.
+export function startedFrom(text: unknown, line: string | undefined): boolean {
+  if (typeof text !== 'string' || !line) return false
+  if (text === line) return true
+  return /^The [\w:.-]+ plugin sent a message:\n/.test(text) && text.includes(`:\n${line}\n\nThis is how Claude Code surfaces a prompt a plugin submits`)
+}
+
 export const isPending = (turn: LinkTurn | null | undefined, now = Date.now()): boolean => Boolean(turn) && now - turn!.at < PENDING_MS
 
 // For a turn with a link's line that nothing here is known to have started: a
@@ -36,6 +60,7 @@ export function linkToasts(now: Links, said: Set<string>): string[] {
     out.push(text)
   }
   for (const l of now.links) if (l.role === 'host' && l.wake) once(`ask ${l.room} ${l.wake}`, `Someone asked your shared session "${l.topic}"`)
+  for (const l of now.links) for (const name of l.asking ?? []) once(`asking ${l.room} ${name}`, `${name} wants to use your shared session "${l.topic}". Open /house to let them, or keep them to questions.`)
   for (const l of now.links) if (l.stuck) once(`stuck ${l.room} ${l.stuck.seq}`, `${l.stuck.from}'s question in your shared session "${l.topic}" has no answer yet. Open it with /house to answer it yourself.`)
   for (const r of now.replaced) once(`replaced ${r.room}`, `This session replaced the one you shared ("${r.topic}"). Resume that one to keep answering.`)
   // The hook script tells each end once itself.

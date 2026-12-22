@@ -12,7 +12,7 @@ import { noteWindow } from './pane-rows'
 import { handedOverIn } from './room-scene'
 import { hasDesktop } from './surface'
 import type { LinkTurn, Links, VisitCheck } from './links'
-import { ALWAYS_SHARE, LINK_SHORT, MESSAGE_TOOL, NO_LINK, firstMessage, isPending, linkFlag, linkRefusal, linkToasts, messageInput, notAnswerable } from './links'
+import { ALWAYS_SHARE, DRIVE_CHECK_FAILED, DRIVE_MODE, DRIVE_OWN_TOOLS, LINK_SHORT, MESSAGE_TOOL, NO_LINK, firstMessage, waitStep, isPending, startedFrom, linkFlag, linkRefusal, linkToasts, messageInput, notAnswerable } from './links'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -395,6 +395,9 @@ async function actsTurn($: EngineInterface, wake: number, tool?: string): Promis
 const REVIEW_TOOL = coffeehouseTool('review')
 const FEEDBACK_TOOL = coffeehouseTool('feedback')
 const SHARE_TOOL = coffeehouseTool('share_session')
+// A visitor's question, in a share where they may only talk: the turn answers
+// in words, and Coffeehouse sends them those words.
+export const TALK_REFUSAL = "coffeehouse: nothing runs in a turn that answers a visitor who may only talk. Answer them in plain words; Coffeehouse sends your reply to them."
 const INBOX_TOOL = coffeehouseTool('inbox')
 const SEND_TOOL = coffeehouseTool('send')
 export const WOKEN_REVIEW_ACTIONS = ['checkout', 'diff', 'read', 'check', 'submit', 'feedback']
@@ -1491,9 +1494,14 @@ async function pollLinks($: EngineInterface, seen: Seen, session: Omit<Session, 
   if (!l || !session.interactive || session.busy || unattended.next || isPending(unattended.linkNext)) return
   if ((await $.prompt.read()).text.trim() !== '') return
   const flag = linkFlag(sid, l.room)
-  const claimed = (await inbox($, ['wake', String(l.wake), '', sid, flag])) as { claimed?: boolean; line?: string; rules?: string }
+  const claimed = (await inbox($, ['wake', String(l.wake), '', sid, flag])) as { claimed?: boolean; line?: string; rules?: string; drive?: boolean; talk?: boolean }
   if (claimed.claimed !== true || !claimed.line || !claimed.rules) return
-  unattended.linkNext = { room: l.room, house: l.house, role: l.role, flag, at: Date.now() }
+  // A visitor the host let drive: their words are the prompt.
+  const drive = claimed.drive === true && l.role === 'host'
+  // A visitor who may only talk: their question is the prompt too, and the
+  // turn answers in words, which Coffeehouse sends them.
+  const talk = !drive && claimed.talk === true && l.role === 'host'
+  unattended.linkNext = { room: l.room, house: l.house, role: drive ? 'drive' : talk ? 'talk' : l.role, flag, at: Date.now(), ...((drive || talk) && { line: claimed.line }) }
   unattended.next = l.role === 'host' ? 'answer' : 'draft'
   unattended.reviewNext = false
   unattended.wakeNext = null
@@ -1517,6 +1525,8 @@ async function linkCall($: EngineInterface, e: ToolCallInput, next: (e: ToolCall
     const now = await readLinks($, sid, seen.links).catch(() => null)
     if ((now?.links.find(l => l.room === turn.room)?.wakeRulesAt ?? 0) < due.at) return { deny: `coffeehouse: read this first, then make the call again. ${due.text}` }
   }
+  if (turn.role === 'drive') return driveCall($, e, next, turn, seen)
+  if (turn.role === 'talk') return { deny: TALK_REFUSAL }
   const refused = linkRefusal(turn, e)
   if (refused) return { deny: refused }
   if (INBOX_TOOL.test(e.tool)) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
@@ -1535,6 +1545,26 @@ async function linkCall($: EngineInterface, e: ToolCallInput, next: (e: ToolCall
     await inbox($, ['answered', String(reply_to), turn.flag]).catch(() => undefined)
   }
   return sent
+}
+
+// A call in a visitor's turn (decided by Anay, 2026-12-21): what this
+// session's own permission settings allow runs, as in a turn he typed; one
+// they ask about goes on to Claude Code's own prompt, which waits for him,
+// and the share is told what it waits for; one they refuse is refused.
+// Never Coffeehouse's own tools (a visitor can't change who sees what), and
+// nothing in a permission mode that runs calls without checking them, or one
+// the prompt hook wasn't told.
+async function driveCall($: EngineInterface, e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>, turn: LinkTurn, seen: Seen): Promise<ToolCallResult> {
+  if (COFFEEHOUSE_TOOLS.test(e.tool)) return { deny: DRIVE_OWN_TOOLS }
+  if (turn.mode === undefined) {
+    const now = await readLinks($, await sessionId($), seen.links).catch(() => null)
+    turn.mode = now?.links.find(l => l.room === turn.room)?.driveMode ?? null
+  }
+  if (typeof turn.mode !== 'string' || !RULE_MODES.includes(turn.mode)) return { deny: DRIVE_MODE }
+  const own = await $.tool.check({ tool: e.tool, input: callInput(e) }).catch(() => null)
+  if (!own || (own.decision !== 'allow' && own.decision !== 'ask')) return { deny: own?.reason ?? DRIVE_CHECK_FAILED }
+  if (own.decision === 'ask') await inbox($, ['share-wait', waitStep(e), turn.flag]).catch(() => undefined)
+  return next(e)
 }
 
 // The hand-over said here, shared by key with the room pane (house.tsx),
@@ -1846,7 +1876,8 @@ export const headlineHooks: Hooks = on => {
       draftedThisTurn = false
       sharePreviewedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
-      if (unattended.next && isWakeTurn(e.text)) {
+      const driving = (unattended.linkNext?.role === 'drive' || unattended.linkNext?.role === 'talk') && startedFrom(e.text, unattended.linkNext.line)
+      if (unattended.next && (isWakeTurn(e.text) || driving)) {
         unattended.now = unattended.next
         unattended.next = null
         unattended.reviewNow = unattended.reviewNext
@@ -1950,19 +1981,22 @@ export const headlineHooks: Hooks = on => {
     // and id, which the agent can't name, through the store (share-context),
     // filed under the call's topic and summary. The call itself is left as
     // the agent wrote it: Claude Code's auto mode refuses a call whose input
-    // a hook changed. The yes to the preview comes in a later turn, as for a
-    // report. A subagent can't share, and a woken turn can't call it.
+    // a hook changed. Asking to share is the person's yes (decided
+    // 2026-12-21), so a share is made only in a turn they typed; a preview,
+    // made only when they ask for one, is said yes to in a later turn. A
+    // subagent can't share, and a woken turn can't call it.
     if (!unattended.now && SHARE_TOOL.test(e.tool)) {
       if (e.agentId !== undefined) return { deny: "coffeehouse: a subagent can't share the session; the main session asks the person." }
-      if (!(e as { confirm?: unknown }).confirm) {
+      const asked = e as { preview?: unknown; confirm?: unknown }
+      if (asked.preview === true) {
         sharePreviewedThisTurn = true
-      } else if (sharePreviewedThisTurn) {
+      } else if (asked.confirm && sharePreviewedThisTurn) {
         return {
           deny:
             "coffeehouse: this share was previewed in this same turn, so your user hasn't seen the preview yet. Show it to them, say what goes out and where, and end the turn. Share it (confirm: true) only once they've said yes after that.",
         }
       } else if (!sentByPerson(e.agentId)) {
-        return { deny: "coffeehouse: not shared. This turn wasn't started by your user typing, so nobody is there to say yes to the preview. Tell them what would be shared, and share once they say yes." }
+        return { deny: "coffeehouse: not shared. This turn wasn't started by your user typing, so nobody asked to share. Tell them it can be shared, and share once they ask." }
       }
       const info = (await $.session.info().catch(() => null)) as { transcriptPath?: unknown } | null
       const transcript = typeof info?.transcriptPath === 'string' ? info.transcriptPath : undefined

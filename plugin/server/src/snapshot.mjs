@@ -1,8 +1,11 @@
 // A Claude Code session, made fit to share (see share.mjs): the snapshot a
 // shared session's page shows. What the person and the agent said stays, and
-// each step the agent took by what names it: its tool, the agent's own
-// description of it, the file or skill it was about. Not the command it ran
-// or what came back: the page doesn't show them, so they are never uploaded.
+// each step the agent took by what names it (its tool, the agent's own
+// description of it, the file or skill it was about), with the command it ran
+// or what it changed and the start of what came back (cutOutput): enough to
+// follow, never pages of it. Images and binary output are left out, and an
+// output the same as the step before it is kept once. Who said each thing:
+// the host, or a visitor driving the session (wake.mjs, driveOf).
 // What the session was handed out of sight goes: system reminders (memory,
 // CLAUDE.md, hook output), skill bodies, the summary of turns from before a
 // compaction, task notices and API errors, hook and system lines. Thinking
@@ -18,7 +21,7 @@
 
 import path from "node:path";
 import { SECRETS } from "./mode.mjs";
-import { WAKE_MARK } from "./wake.mjs";
+import { WAKE_MARK, driveOf, unwrapPluginPrompt } from "./wake.mjs";
 
 // What a snapshot blanks out: a superset of SECRETS, which only has to
 // notice a secret to hold a message back, where a page has to remove all of
@@ -56,18 +59,76 @@ const COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
 const NOTICE = /^\s*<task-notification>/;
 // The inputs that name a step on the page (session-story.mjs, stepName).
 const NAMES_STEP = ["description", "file_path", "notebook_path", "skill"];
+// The inputs that say what a step did: what it ran, changed, wrote or looked
+// for. Each is cut like an output.
+const KEPT_INPUT = ["command", "old_string", "new_string", "content", "pattern", "url", "query"];
+// How much of an output (or a long input) is kept.
+const MAX_LINES = 40;
+const MAX_CHARS = 4096;
+// Output that is no text anyone reads: NULs or replacement characters.
+const BINARY = /\u0000|\uFFFD{3,}/;
 // The tool inputs that name a file the tool read or wrote.
 const PATH_KEYS = ["file_path", "notebook_path", "path"];
 
+// The start of an output: its first 40 lines and 4 KB, then how many lines
+// were left out.
+export { unwrapPluginPrompt };
+
+export function cutOutput(text) {
+  const all = String(text ?? "").replace(/\s+$/, "").split("\n");
+  let kept = all.slice(0, MAX_LINES).join("\n");
+  if (kept.length > MAX_CHARS) kept = kept.slice(0, MAX_CHARS);
+  const shown = kept.split("\n").length;
+  const cut = kept.length < all.slice(0, shown).join("\n").length;
+  const left = all.length - shown;
+  return `${kept}${cut ? "…" : ""}${left > 0 ? `\n… +${left} lines` : ""}`;
+}
+
+// Every secret and invite in a text made "[removed]": every pattern's
+// matches, overlapping ones merged, so one key that two patterns see is one.
+export function blank(text) {
+  let t = String(text ?? "");
+  const spans = [];
+  let invites = 0;
+  for (const re of [...BLANK, ...INVITES]) {
+    const flags = [...new Set([...re.flags, "g", "d"])].join("");
+    for (const m of t.matchAll(new RegExp(re.source, flags))) {
+      if (re === KEY_NAMED && isCode(m)) continue;
+      spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
+      if (INVITES.includes(re)) invites++;
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const s of spans) {
+    const last = merged.at(-1);
+    if (last && s[0] < last[1]) last[1] = Math.max(last[1], s[1]);
+    else merged.push([...s]);
+  }
+  for (const [from, to] of merged.reverse()) t = t.slice(0, from) + "[removed]" + t.slice(to);
+  const inv = Math.min(invites, merged.length);
+  return { text: t, invites: inv, secrets: merged.length - inv };
+}
+
 // `home`: the person's home folder, written ~ on the page; the repo's own
 // files are named from its top. Neither shows who shared it, or where.
-export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } = {}) {
+// `host`: the name the host's own words are under.
+export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, host = null } = {}) {
   const removed = { context: 0, secrets: 0, coffeehouse: 0 };
   const entries = [];
   // What had been removed when each entry came: firstEntries counts as the
   // preview did.
   const counts = [];
+  // In a turn Coffeehouse started (a wake): what it does is Coffeehouse's
+  // own, and an answer it sends is in the room already, so none of it is
+  // shown. The next words someone typed (or a visitor's turn) end it.
+  let woken = false;
   const add = (entry) => {
+    if (entry.kind === "user") woken = false;
+    else if (woken) {
+      removed.coffeehouse++;
+      return;
+    }
     counts.push({ ...removed });
     entries.push(entry);
   };
@@ -80,31 +141,24 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     const reminders = t.match(REMINDER)?.length ?? 0;
     removed.context += reminders;
     if (reminders) t = t.replace(REMINDER, "");
-    // Every pattern's matches, overlapping ones merged, so one key that two
-    // patterns see is one secret.
-    const spans = [];
-    let invites = 0;
-    for (const re of [...BLANK, ...INVITES]) {
-      const flags = [...new Set([...re.flags, "g", "d"])].join("");
-      for (const m of t.matchAll(new RegExp(re.source, flags))) {
-        if (re === KEY_NAMED && isCode(m)) continue;
-        spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
-        if (INVITES.includes(re)) invites++;
-      }
-    }
-    spans.sort((a, b) => a[0] - b[0]);
-    const merged = [];
-    for (const s of spans) {
-      const last = merged.at(-1);
-      if (last && s[0] < last[1]) last[1] = Math.max(last[1], s[1]);
-      else merged.push([...s]);
-    }
-    for (const [from, to] of merged.reverse()) t = t.slice(0, from) + "[removed]" + t.slice(to);
-    removed.coffeehouse += Math.min(invites, merged.length);
-    removed.secrets += merged.length - Math.min(invites, merged.length);
-    return t.trim();
+    const blanked = blank(t);
+    removed.coffeehouse += blanked.invites;
+    removed.secrets += blanked.secrets;
+    return blanked.text.trim();
   };
-  const nameOf = (input) => Object.fromEntries(NAMES_STEP.filter((k) => typeof input?.[k] === "string").map((k) => [k, clean(input[k])]));
+  const nameOf = (input) => ({
+    ...Object.fromEntries(NAMES_STEP.filter((k) => typeof input?.[k] === "string").map((k) => [k, clean(input[k])])),
+    ...Object.fromEntries(KEPT_INPUT.filter((k) => typeof input?.[k] === "string").map((k) => [k, cutOutput(clean(input[k]))])),
+  });
+  // A step waiting for what came back, by its id.
+  const waiting = new Map();
+  let lastResult = null;
+  const outputOf = (content) => {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return null;
+    if (content.some((c) => c?.type !== "text")) return null;
+    return content.map((c) => c.text ?? "").join("\n");
+  };
 
   for (const line of String(jsonlText).split("\n")) {
     if (!line.trim()) continue;
@@ -131,15 +185,37 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     const at = typeof o.timestamp === "string" ? o.timestamp : null;
     const content = o.message?.content;
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
-    for (const b of blocks) {
+    for (let b of blocks) {
+      if (b?.type === "tool_result" && o.type === "user") {
+        const entry = waiting.get(b.tool_use_id);
+        waiting.delete(b.tool_use_id);
+        if (!entry) continue;
+        // What came back is kept for a command only: a file read, an edit's
+        // note or a connector's answer is noise at best and private at worst.
+        if (!entry.command) continue;
+        const raw = outputOf(b.content);
+        if (b.is_error === true) entry.error = true;
+        if (raw === null || BINARY.test(raw)) continue;
+        const text = cutOutput(clean(raw));
+        if (!text) continue;
+        if (text === lastResult) continue;
+        lastResult = text;
+        entry.result = text;
+        continue;
+      }
       if (b?.type === "text") {
+        // Claude Code wraps a prompt a plugin submitted (a visitor's turn, a
+        // wake) in words of its own: what was submitted is inside.
+        if (o.type === "user") b = { ...b, text: unwrapPluginPrompt(String(b.text ?? "")) };
         // A command the person typed, a task notice, or Coffeehouse waking the session: not their words.
         if (o.type === "user" && (COMMAND.test(b.text ?? "") || NOTICE.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK))) {
+          if (String(b.text ?? "").includes(WAKE_MARK)) woken = true;
           removed.context++;
           continue;
         }
-        const text = clean(b.text);
-        if (text) add({ kind: o.type, text, at });
+        const drive = o.type === "user" ? driveOf(String(b.text ?? "")) : null;
+        const text = clean(drive ? drive.text : b.text);
+        if (text) add({ kind: o.type, text, at, ...(o.type === "user" && (drive || host) && { by: drive ? drive.by : host }), ...(drive?.talk && { talk: true }) });
       } else if (b?.type === "tool_use" && o.type === "assistant") {
         if (coffeehouseStep(String(b.name ?? ""), b.input)) {
           removed.coffeehouse++;
@@ -147,6 +223,8 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
         }
         const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: nameOf(b.input), at };
         inputs.set(entry, b.input);
+        if (typeof b.input?.command === "string" && b.input.command) Object.defineProperty(entry, "command", { value: true, enumerable: false });
+        if (typeof b.id === "string") waiting.set(b.id, entry);
         add(entry);
       }
     }

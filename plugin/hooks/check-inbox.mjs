@@ -121,9 +121,9 @@ import { event, FEATURES, input, readRoom, room, session, setUp } from "./check-
 import { afterStop, afterTool, quietStop } from "./check-inbox/tool-and-stop.mjs";
 import { noteThisTurn, noteWaitingSession, quiet, readNews, startHookEvent } from "./check-inbox/turn.mjs";
 import { onEnd } from "./check-inbox/wakes.mjs";
-import { endLinkTurn, inLinkTurn } from "../server/src/session-links.mjs";
+import { endLinkTurn, inLinkTurn, linkTurnDue } from "../server/src/session-links.mjs";
 import { homeDir } from "../server/src/store.mjs";
-import { isLinkWake } from "../server/src/wake.mjs";
+import { driveOf, isLinkWake } from "../server/src/wake.mjs";
 
 await setUp();
 if (FEATURES.serverWake && event === "pretool") {
@@ -150,7 +150,9 @@ if (session && event === "end") {
 
 // A turn started for a shared session (links.mjs) is told that turn's rules
 // alone, at its prompt and until it ends.
-if (event === "prompt" && isLinkWake(input.prompt)) {
+// A visitor's turn (a prompt of their words, wake.mjs driveLine) only when
+// one was claimed for this session: the person typing that shape is theirs.
+if (event === "prompt" && (isLinkWake(input.prompt) || (driveOf(input.prompt) && linkTurnDue(homeDir(), input.session_id)))) {
   links.linkPrompt();
   process.exit(0);
 }

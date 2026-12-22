@@ -12,17 +12,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { passedOn } from "./mode.mjs";
+import { blank } from "./snapshot.mjs";
 import { dropLinks, noteEnded, sessionOpen } from "./session-links.mjs";
 import { SNAPSHOT_FILE } from "./share-answer.mjs";
 import { removeEmails } from "./share.mjs";
-import { dropShare, isPlainName, shares, updateShare } from "./store.mjs";
+import { dropShare, isPlainName, isVersion, newerVersion, shares, updateShare } from "./store.mjs";
 import { dropVisit, removeOwnFolder, visits } from "./visits.mjs";
 
 const HOUR_MS = 60 * 60_000;
 export const DEFAULT_HOURS = 3;
 export const MAX_HOURS = 24;
 const ANSWERS_AN_HOUR = 30;
-const PAGE_FILE = "page.json";
+export const PAGE_FILE = "page.json";
 // What the relay says to a connection it ends (relay/src/index.js).
 const ENDED = { "this shared session expired": "expired", "this coffeehouse was closed": "closed" };
 
@@ -157,4 +158,70 @@ export function dropEnded(home, now = Date.now(), state = () => ({})) {
     dropped.push(v.room);
   }
   return dropped;
+}
+
+// --- Visitors the host lets drive the session ---
+//
+// A visitor the host allowed in this share (Allow in the pane) drives the
+// session that shared it: their message is a turn of its own, with that
+// session's own permission settings (hooks/statusline.ts, a drive turn).
+// Talk only keeps them to answers, as before. Kept in the share's record
+// (visitors: { name: "drive" | "talk" }), for this share only, and gone
+// with it.
+
+// The plugin a visitor needs to see what their turn does (share-stream.mjs):
+// one older drops it, so it is never let drive.
+export const DRIVE_SINCE = "0.1.78";
+const WAYS = ["drive", "talk"];
+
+export function visitorWay(share, name) {
+  const way = share?.visitors?.[name];
+  return WAYS.includes(way) ? way : null;
+}
+
+// Whether this message is a visitor's the host lets drive.
+export const drives = (share, m) => Boolean(m) && visitorWay(share, m.from) === "drive";
+
+// The shared page sends as this client (unpair-website, room-client.ts): it
+// shows what the session does by itself, so it can drive whatever version.
+export const WEB_CLIENT = "coffeehouse-web";
+const fromPage = (m) => m?.client?.name === WEB_CLIENT;
+const canDrive = (version, web = false) => web || (isVersion(version) && !newerVersion(DRIVE_SINCE, version));
+
+// The visitors who wrote in this share and that the host hasn't decided on,
+// first to write first: { name, canDrive }, from the newest version each
+// sent from.
+export function askingVisitors(share, store) {
+  const latest = new Map();
+  for (const m of store.messages()) {
+    if (m.from === share.name || m.status || !isPlainName(m.from)) continue;
+    const before = latest.get(m.from);
+    latest.set(m.from, { version: before && !m.version ? before.version : m.version ?? null, web: Boolean(before?.web) || fromPage(m) });
+  }
+  return [...latest].filter(([name]) => visitorWay(share, name) === null).map(([name, { version, web }]) => ({ name, canDrive: canDrive(version, web) }));
+}
+
+// The host's Allow or Talk only for one visitor who wrote in the share.
+// False when it can't be: not a live share, nobody of that name wrote there,
+// an unknown way, or drive for a plugin too old to see it.
+export function allowVisitor(home, store, room, name, how) {
+  const share = liveShare(home, room);
+  if (!share || !WAYS.includes(how) || !isPlainName(name)) return false;
+  const wrote = store.messages().filter((m) => m.from === name && !m.status);
+  if (!wrote.length) return false;
+  if (how === "drive" && !canDrive(wrote.findLast((m) => m.version)?.version, wrote.some(fromPage))) return false;
+  updateShare(home, room, (s) => ({ ...s, visitors: { ...(s.visitors ?? {}), [name]: how } }));
+  return true;
+}
+
+// A visitor's turn waiting for the host to allow a step: what the share is
+// told. Only the tool's name when the rest looks like it holds a key.
+export function noteWait(home, room, step) {
+  const share = liveShare(home, room);
+  if (!share || typeof step !== "string" || !step.trim()) return false;
+  const short = step.trim().slice(0, 200);
+  const b = blank(short);
+  const said = b.secrets || b.invites ? short.split(":")[0] : short;
+  updateShare(home, room, (s) => ({ ...s, wait: { text: `Waiting for ${share.name} to allow: ${said}`, at: Date.now() } }));
+  return true;
 }

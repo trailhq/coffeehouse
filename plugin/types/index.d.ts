@@ -112,7 +112,9 @@ export type OtherHouse = { name: string; forMe: number; ask: { from: string; roo
 // the ones they shared, with how many questions wait there and the link, and
 // the ones of others they joined, and whether that session can answer now.
 // `left`: "Closes in 23h"; null for one with no end.
-export type SharedHere = { house: string; topic: string; left: string | null; open: number; link: string | null }
+// asking: visitors who wrote and the person hasn't decided on, whether they
+// may use the session (canDrive false: their plugin is too old to see it).
+export type SharedHere = { house: string; topic: string; left: string | null; open: number; link: string | null; asking?: { name: string; canDrive: boolean }[] }
 export type VisitHere = { house: string; host: string; topic: string; left: string | null; hostOpen: boolean }
 export type SharedSessions = { shared: SharedHere[]; visiting: VisitHere[] }
 export type RoomView =

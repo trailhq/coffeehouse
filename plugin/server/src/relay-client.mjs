@@ -14,7 +14,7 @@ const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt, isKeyPair, keyId, newKey, newKeyPair, unwrapKey, wrapKey } from "./crypto.mjs";
 import { nameSkeleton, plainLook } from "./badge.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isAlive, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
+import { KINDS, WORK, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isAlive, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { mightAskReview } from "./asked-review.mjs";
 import { plainReview } from "./review.mjs";
@@ -738,6 +738,13 @@ export class RelayConnection {
     // that came before it: one naming a later number could close a question
     // not yet asked.
     const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && body.reply_to > 0 && body.reply_to < frame.seq && REACTIONS.includes(body.body);
+    // What a shared session did, as it did it: kept apart from messages, and
+    // only from its coffeehouse (a share's or a visit's).
+    if (body.kind === WORK) {
+      if (typeof body.body === "string") store.appendWork({ seq: frame.seq, from: body.from, ts: frame.ts, body: body.body });
+      this.pending.get(frame.id)?.resolve(frame.seq);
+      return;
+    }
     if (!KINDS.includes(body.kind) && !reaction) {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;

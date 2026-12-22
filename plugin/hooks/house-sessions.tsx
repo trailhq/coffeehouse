@@ -13,7 +13,7 @@ import type { Action, Actions, Ctx, El } from './house-model'
 import { action, keyOf } from './house-model'
 import type { Kit } from './house-kit'
 
-export type SessionActions = Pick<Actions, 'house' | 'closeShare' | 'copyLink'>
+export type SessionActions = Pick<Actions, 'house' | 'closeShare' | 'copyLink' | 'allowVisitor'>
 type SessionTool = { id: string; label: string; name: string; run: (press: UiPressArgument) => void }
 export type SessionItem = { k: string; title: string; sub: string; tools: SessionTool[] }
 
@@ -30,11 +30,21 @@ export function sessionsLine(s: SharedSessions): string {
 export function sessionsModel(s: SharedSessions, act: SessionActions): { shared: SessionItem[]; visiting: SessionItem[] } {
   const shared = (x: SharedHere): SessionItem => {
     const k = keyOf(x.house)
+    const asking = x.asking ?? []
+    // Who wrote and waits on the person's choice: let them use the session
+    // (their messages run as its turns, and they see everything it does), or
+    // keep them to questions. An older plugin can't see it, so only talks.
+    const who = asking.map(a => (a.canDrive ? `${a.name} wants to use it` : `${a.name} can only talk: their Coffeehouse is too old to use it`))
+    const choose = asking.flatMap(a => [
+      ...(a.canDrive ? [{ id: `share-allow-${k}-${a.name}`, label: `Let ${a.name} use your session "${x.topic}": what they send runs as its turns, with its own permissions, and they see everything it does until the share closes`, name: `Let ${a.name} use it`, run: () => act.allowVisitor(x.house, a.name, 'drive') }] : []),
+      { id: `share-talk-${k}-${a.name}`, label: `Keep ${a.name} to asking questions in "${x.topic}"`, name: `${a.name}: talk only`, run: () => act.allowVisitor(x.house, a.name, 'talk') },
+    ])
     return {
       k: `share-${k}`,
       title: x.topic,
-      sub: line([x.left, x.open ? plural(x.open, 'open question') : 'no open questions']),
+      sub: line([x.left, x.open ? plural(x.open, 'open question') : 'no open questions', ...who]),
       tools: [
+        ...choose,
         { id: `share-open-${k}`, label: `Open your shared session "${x.topic}"`, name: 'Open', run: () => act.house(x.house) },
         ...(x.link ? [{ id: `share-copy-${k}`, label: `Copy the link to "${x.topic}"`, name: 'Copy link', run: (press: UiPressArgument) => act.copyLink(x, press) }] : []),
         { id: `share-close-${k}`, label: `Close "${x.topic}": its page stops showing it and nobody can ask there again`, name: 'Close', run: () => act.closeShare(x.house) },

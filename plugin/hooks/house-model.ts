@@ -66,6 +66,9 @@ export type Actions = {
   // Close a session they shared: the one on screen, or the one named.
   closeShare: (house?: string) => void
   copyLink: (share: SharedHere, press: UiPressArgument) => void
+  // Let a visitor who wrote in a share use the session (drive), or keep them
+  // to asking questions (talk).
+  allowVisitor: (house: string, name: string, how: 'drive' | 'talk') => void
   copyInvite: (press: UiPressArgument) => void
   // Generate an invite, and Generate another: shows the next invite and
   // copies it, in one press.
