@@ -46,6 +46,13 @@ export const DOCK_COLUMNS = 110
 let windowColumns: number | null = null
 let fullscreen: boolean | null = null
 let waiting: (() => void)[] = []
+// While the pane is open the prompt's row is the chat's column alone (a
+// docked pane takes the rest), so the width measured before it opened is
+// kept: the window, not what the pane leaves of it.
+let held = false
+export function holdColumns(on: boolean): void {
+  held = on
+}
 
 export function terminalDocks(): boolean | null {
   if (fullscreen === null || windowColumns === null) return null
@@ -57,7 +64,7 @@ export function terminalDocks(): boolean | null {
 // what waited for one (a session's start comes before any drawing).
 export function noteViewport(v: { rows?: number; columns?: number; isFullscreen?: boolean } | undefined): void {
   noteWindow(v?.rows)
-  if (typeof v?.columns === 'number' && Number.isFinite(v.columns) && v.columns > 0) windowColumns = Math.floor(v.columns)
+  if (!held && typeof v?.columns === 'number' && Number.isFinite(v.columns) && v.columns > 0) windowColumns = Math.floor(v.columns)
   if (typeof v?.isFullscreen === 'boolean') fullscreen = v.isFullscreen
   if (terminalDocks() === null || waiting.length === 0) return
   const run = waiting
@@ -76,4 +83,5 @@ export function forgetWindow(): void {
   windowColumns = null
   fullscreen = null
   waiting = []
+  held = false
 }

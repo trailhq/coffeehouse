@@ -871,12 +871,13 @@ for (const surface of ['desktop', 'terminal'] as const)
 test(`+ Invite makes an invite and copies it in one press (${surface})`, async ($, on) => {
   on('ui.copy', () => ({ value: { isCopied: true as const } }))
   // A private coffeehouse, whose invites work once.
-  const { calls } = await house($, on, surface, true, { ...STATUS, visibility: 'private' } as unknown as Status, {}, HISTORY, {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+  // In main, where Add people only invites.
+  const { calls } = await house($, on, surface, true, { ...STATUS, room: 'main', visibility: 'private' } as unknown as Status, {}, HISTORY, {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
   const ui = await $.ui.mount({ ...PANE, surface })
   await pressKeyed(ui, 'invite-top')
   expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
   const t = await texts(ui)
-  expect(t).toContain('Add people to #general')
+  expect(t).toContain('Add people to #main')
   expect(String((await ui.find({ type: 'Button', key: 'copy' }))?.props.label)).toBe('✓ Copied')
   // A one-time invite is for one person: the next is a press away, made and
   // copied without closing the sheet.
@@ -889,6 +890,8 @@ test('Add people adds a teammate by name, and main only invites', async ($, on) 
   const { calls } = await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pressKeyed(ui, 'invite-top')
+  // In a side room it leads with adding by name: no invite is made.
+  expect(calls.filter(c => c.tool === 'invite')).toHaveLength(0)
   await ui.input({ key: 'add-name', text: 'Prats, Anay' })
   expect(calls.at(-1)).toMatchObject({ tool: 'room', args: { action: 'add', name: 'general', people: ['Prats', 'Anay'] } })
   await ui.unmount()
