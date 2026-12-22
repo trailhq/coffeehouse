@@ -48,7 +48,8 @@ function engine(on: any, o: Options = {}) {
     return { text: e.text }
   })
   on('clock.every', async () => {
-    if (o.tickMs) await new Promise(resolve => setTimeout(resolve, o.tickMs))
+    const ms = o.tickMs
+    if (ms) await new Promise(resolve => setTimeout(resolve, ms))
     return period++ < (o.ticks ?? 0) ? { value: undefined } : { deny: 'test over' }
   })
   on('tool.call', (_: unknown, e: any) => {
@@ -341,7 +342,7 @@ test('in a visitor\'s turn a call the session allows runs, and one it asks about
   expect(String(r[0].text)).toContain('Permission to use Bash')
   const wait = shown.steps.filter(s => s[0] === 'share-wait')
   expect(wait.length).toBe(1)
-  expect(wait[0][1]).toBe('Bash: Publish it')
+  expect(wait[0]?.[1]).toBe('Bash: Publish it')
   expect(wait[0]).toContain(FLAG)
 })
 
@@ -414,7 +415,8 @@ test("a visitor's turn is known as theirs through Claude Code's wrapping, and th
   expect(shown.lines).toEqual([TALK])
   await $.turn.start({ text: wrapped(TALK), turnId: 't1' })
   expect(String((await $.tool.call({ tool: 'Read', file_path: 'a.js' } as any)).deny)).toContain('Answer them in plain words')
-  expect(shown.lines).toEqual([TALK], 'not while its turn runs')
+  // not while its turn runs
+  expect(shown.lines).toEqual([TALK])
   await $.turn.complete({ answer: 'It is.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
   await new Promise(resolve => setTimeout(resolve, 300))
   expect(shown.lines).toEqual([TALK, TALK])

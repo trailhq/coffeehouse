@@ -14,7 +14,7 @@ export type Links = { links: Link[]; replaced: { room: string; topic: string }[]
 // hook script be about it and not about this folder's coffeehouse. Role
 // drive: a visitor the host let drive the session, whose words are the
 // turn's prompt (`line`), and the permission mode its prompt hook was told.
-export type LinkTurn = { room: string; house: string; role: 'host' | 'visitor' | 'drive'; flag: string; at: number; line?: string; mode?: string | null }
+export type LinkTurn = { room: string; house: string; role: 'host' | 'visitor' | 'drive' | 'talk'; flag: string; at: number; line?: string; mode?: string | null }
 
 // What the share is told a visitor's turn waits for: the tool, and what the
 // agent said the call is for, or what it is about.
