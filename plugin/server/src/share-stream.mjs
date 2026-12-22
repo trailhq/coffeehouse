@@ -68,10 +68,11 @@ export function nextWork({ entries, stream, now, turns, roomSeq }) {
   if (roomSeq >= WORK_STOP_AT) return { bodies: [JSON.stringify({ entries: [], stop: "full" })], stream: { ...s, stopped: true, turns }, upload: false };
   const ended = turns > s.turns;
   let ready = entries.slice(s.sent);
-  // A step whose output hasn't come yet waits for it, unless the turn is over.
+  // A step whose output hasn't come yet waits for it, unless the turn is
+  // over. One that published something has had its answer.
   if (!ended) {
     let k = ready.length;
-    while (k > 0 && ready[k - 1].kind === "tool" && ready[k - 1].result === undefined && ready[k - 1].error !== true) k--;
+    while (k > 0 && ready[k - 1].kind === "tool" && ready[k - 1].result === undefined && ready[k - 1].error !== true && !ready[k - 1].artifact) k--;
     ready = ready.slice(0, k);
   }
   if (!ended && (!ready.length || now - s.sentAt < WORK_EVERY_MS)) return none;

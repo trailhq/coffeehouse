@@ -168,3 +168,9 @@ test("a key in a talk turn's words never reaches the visitor", async () => {
   await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
   assert.ok(sent.every((m) => !String(m.body).includes("aaaaaaaaaa")), "removed, as on the page");
 });
+
+test("a finished publish is sent without waiting for the next step", () => {
+  const entries = [{ kind: "tool", tool: "Artifact", input: {}, artifact: { id: "a1", v: 1, title: "Page" } }];
+  const out = nextWork({ entries, stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: 1 });
+  assert.deepEqual(bodies(out), [{ entries }]);
+});
