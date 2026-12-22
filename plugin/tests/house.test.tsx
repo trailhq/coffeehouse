@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+declare function setTimeout(callback: (value?: unknown) => void, ms: number): unknown
 
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
@@ -1608,9 +1609,9 @@ for (const surface of ['desktop', 'terminal'] as const) {
 }
 // Someone new finds the first step in the prompt box too, as its dim
 // suggestion, whatever the terminal's width; anyone else gets none from us.
-const suggested = (on: Parameters<Parameters<typeof test>[1]>[1]): string[] => {
+const suggested = (on: unknown): string[] => {
   const seen: string[] = []
-  on('prompt.suggest', (_$, e) => {
+  ;(on as (event: string, hook: (_$: unknown, e: { origin: { kind: string }; text: string }) => unknown) => void)('prompt.suggest', (_$, e) => {
     if (e.origin.kind === 'plugin') seen.push(e.text)
     return { isShown: true }
   })

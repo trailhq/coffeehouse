@@ -1604,7 +1604,9 @@ const isNewHere = (v: RoomView, found: RoomsHere | null): boolean =>
 // The session's start: /house and the line above the prompt open this pane
 // (room.tsx's roomActions.open).
 async function startHouse($: EngineInterface): Promise<void> {
-  roomActions.open = () => openHouse($, true)
+  roomActions.open = async () => {
+    await openHouse($, true)
+  }
   roomActions.visitJoined = async () => {
     if ((await besideChat($)) === true) await openHouse($)
   }

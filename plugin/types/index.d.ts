@@ -422,6 +422,8 @@ declare module 'claude-code' {
       houseJoining: Shaped<OpenRoom | null>
       houseSetupName: string | null
       houseStartError: string | null
+      // The name a saved seat is being entered as, while the join runs.
+      houseEnteringAs: string | null
       // The start screen's steps: Set up open, the coffeehouse's name as
       // typed (null: its repo's), the relay older than private coffeehouses
       // (so this one will be public), the invite field open, and every other
