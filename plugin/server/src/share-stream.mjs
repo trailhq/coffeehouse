@@ -10,10 +10,16 @@
 // older plugin drops. At most one every five seconds, and one at each turn's
 // end, when the page is brought up to date too. What was sent is kept in the
 // share's record (stream), so nothing goes twice across restarts.
+//
+// What a message can't hold whole, such as a long answer, goes in pieces:
+// the first marked more: true, each after it cont: true (with more: true but
+// the last), which whoever reads the room joins back into one (share-work.mjs;
+// the site's /s page). An older reader shows the pieces one after another.
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { keepPublishes } from "./artifact-keep.mjs";
 import { PAGE_FILE, noteAnswered, withoutEmails } from "./live-share.mjs";
 import { looksSecret } from "./mode.mjs";
 import { sealSnapshot } from "./share.mjs";
@@ -32,14 +38,52 @@ const PAGE_TRIES = 8;
 
 const bytes = (s) => Buffer.byteLength(s, "utf8");
 const CUT = "\n… (cut: too long to send)";
+// Text a piece holds, in bytes as JSON, leaving room for the rest of the entry.
+const PIECE_BYTES = WORK_MAX_CHARS - 4000;
+// Past this many pieces an entry is cut; the page still has it whole.
+export const MAX_PIECES = 40;
 
-// One entry small enough to send on its own.
-function fit(entry) {
-  if (bytes(JSON.stringify({ entries: [entry] })) <= WORK_MAX_CHARS) return entry;
+// Text in pieces of at most PIECE_BYTES as JSON, cut at a line's end where
+// one is near, never inside a character.
+export function splitText(text) {
+  const out = [];
+  let rest = text;
+  while (rest) {
+    // The most that fits.
+    let lo = 1;
+    let hi = Math.min(rest.length, PIECE_BYTES);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (bytes(JSON.stringify(rest.slice(0, mid))) <= PIECE_BYTES) lo = mid;
+      else hi = mid - 1;
+    }
+    let n = lo;
+    if (n < rest.length) {
+      const line = rest.lastIndexOf("\n", n - 1) + 1;
+      if (line > n / 2) n = line;
+      const c = rest.charCodeAt(n - 1);
+      if (n > 1 && c >= 0xd800 && c <= 0xdbff) n--;
+    }
+    out.push(rest.slice(0, n));
+    rest = rest.slice(n);
+  }
+  return out;
+}
+
+// One entry as what can be sent: itself, or its text in pieces (a step's
+// input and output, already short, are cut instead).
+function pieces(entry) {
+  if (bytes(JSON.stringify({ entries: [entry] })) <= WORK_MAX_CHARS) return [entry];
+  if (entry.kind !== "tool" && typeof entry.text === "string") {
+    let parts = splitText(entry.text);
+    if (parts.length > MAX_PIECES) parts = [...parts.slice(0, MAX_PIECES - 1), parts[MAX_PIECES - 1] + CUT];
+    const last = parts.length - 1;
+    return parts.map((text, i) => ({ ...entry, text, ...(i > 0 && { cont: true }), ...(i < last && { more: true }) }));
+  }
   const out = { ...entry };
   for (const k of ["text", "result"]) if (typeof out[k] === "string") out[k] = out[k].slice(0, WORK_MAX_CHARS / 8) + CUT;
   if (out.input) out.input = Object.fromEntries(Object.entries(out.input).map(([k, v]) => [k, typeof v === "string" ? v.slice(0, 2000) : v]));
-  return out;
+  return [out];
 }
 
 // Entries in bodies each under the relay's size.
@@ -58,24 +102,33 @@ function chunk(entries) {
 }
 
 // What to send now, from the whole session's entries: { bodies, stream,
-// upload }. `stream`: { sent, sentAt, turns, stopped? } as kept; `turns`:
-// how many turns the session has ended so far; `roomSeq`: the room's latest
-// message number. Pure.
-export function nextWork({ entries, stream, now, turns, roomSeq }) {
-  const s = { sent: 0, sentAt: 0, turns: 0, ...stream };
+// upload }. `stream`: { sent, sentAt, turns, stopped?, skipTurn? } as kept;
+// `turns`: how many turns the session has ended so far; `turnEnds`: how many
+// entries there were at each turn's end (snapshot.mjs); `roomSeq`: the room's
+// latest message number. Pure.
+export function nextWork({ entries, stream, now, turns, turnEnds = [], roomSeq }) {
+  let s = { sent: 0, sentAt: 0, turns: 0, ...stream };
   const none = { bodies: [], stream: s, upload: false };
   if (s.stopped) return none;
+  // The rest of the turn that shared (its reply with the link) isn't sent:
+  // nothing goes until it ends, and then from the entry after it.
+  if (s.skipTurn) {
+    if (turnEnds.length <= s.turns) return none;
+    const after = Math.max(s.sent, turnEnds[s.turns]);
+    s = { ...s, sent: after, start: Math.max(s.start ?? 0, after), turns: s.turns + 1, skipTurn: false };
+  }
   if (roomSeq >= WORK_STOP_AT) return { bodies: [JSON.stringify({ entries: [], stop: "full" })], stream: { ...s, stopped: true, turns }, upload: false };
   const ended = turns > s.turns;
   let ready = entries.slice(s.sent);
-  // A step whose output hasn't come yet waits for it, unless the turn is over.
+  // A step whose output hasn't come yet waits for it, unless the turn is
+  // over. One that published something has had its answer.
   if (!ended) {
     let k = ready.length;
-    while (k > 0 && ready[k - 1].kind === "tool" && ready[k - 1].result === undefined && ready[k - 1].error !== true) k--;
+    while (k > 0 && ready[k - 1].kind === "tool" && ready[k - 1].result === undefined && ready[k - 1].error !== true && !ready[k - 1].artifact) k--;
     ready = ready.slice(0, k);
   }
   if (!ended && (!ready.length || now - s.sentAt < WORK_EVERY_MS)) return none;
-  const parts = chunk(ready.map(fit));
+  const parts = chunk(ready.flatMap(pieces));
   const bodies = parts.map((p, i) => JSON.stringify({ entries: p, ...(ended && i === parts.length - 1 && { end: true }) }));
   return { bodies, stream: { ...s, sent: s.sent + ready.length, sentAt: now, turns }, upload: ended };
 }
@@ -96,7 +149,9 @@ async function freshPage({ share, entries, upload }) {
   } catch {
     return "no page";
   }
-  const { outside: _o, ...meta } = page;
+  // The summary stays on this computer (tools/share.mjs), also on pages
+  // shared before it did.
+  const { outside: _o, summary: _s, ...meta } = page;
   const since = entries.slice(share.stream.start ?? 0);
   const all = [...(page.entries ?? []), ...since];
   const starts = all.flatMap((e, i) => (e.kind === "user" ? [i] : []));
@@ -118,7 +173,7 @@ async function freshPage({ share, entries, upload }) {
 // One look at a live share: what the session did since the last is sent, and
 // the page brought up to date at a turn's end. `send` sends one message to
 // the share's room; `upload` puts the sealed page and says how it went.
-export async function streamShare({ home, share, store, send, upload, now = Date.now() }) {
+export async function streamShare({ home, share, store, send, upload, log = () => {}, now = Date.now() }) {
   const stream = share.stream;
   if (!stream?.transcript || !share.pageKey) return;
   // A visitor's turn waiting for the host's yes (live-share.mjs, noteWait).
@@ -137,11 +192,30 @@ export async function streamShare({ home, share, store, send, upload, now = Date
   // A last line still being written waits for the next look.
   const whole = text.slice(0, text.lastIndexOf("\n") + 1);
   const snapshot = buildSnapshot(whole, { repoDir: stream.repoDir ?? null, home: os.homedir(), host: share.name });
-  const out = nextWork({ entries: snapshot.entries, stream, now, turns: countTurns(whole), roomSeq: store.state().lastSeq ?? 0 });
+  if (stream.withheld) {
+    // What was published in the rest of the turn that shared is left out with
+    // it (skipTurn). Noted before any is kept: each is looked at once.
+    let from = share;
+    if (stream.skipTurn) {
+      const end = snapshot.turnEnds[stream.turns] ?? Infinity;
+      const skipped = snapshot.publishes.filter((p) => p.entry !== null && p.entry >= (stream.start ?? 0) && p.entry < end).map((p) => `${p.id}.${p.v}`);
+      const withheld = [...new Set([...stream.withheld, ...skipped])];
+      from = { ...share, stream: { ...stream, withheld } };
+      updateShare(home, share.room, (s) => ({ ...s, stream: { ...s.stream, withheld } }));
+    }
+    // A copy that couldn't be made never holds up the work itself.
+    try {
+      keepPublishes(from, snapshot.publishes, now);
+    } catch (err) {
+      log(`coffeehouse: couldn't keep what the shared session "${share.topic}" published: ${err.message}`);
+    }
+  } else for (const e of snapshot.entries) delete e.artifact; // shared before artifacts were: its yes didn't cover them
+  const out = nextWork({ entries: snapshot.entries, stream, now, turns: countTurns(whole), turnEnds: snapshot.turnEnds, roomSeq: store.state().lastSeq ?? 0 });
   for (const body of out.bodies) await send({ kind: WORK, body, sentBy: "automatic" });
   const caughtUp = out.stream.sent >= snapshot.entries.length && whole.length === text.length;
   updateShare(home, share.room, (s) => ({ ...s, stream: { ...s.stream, ...out.stream, size: caughtUp ? bytes(text) : null } }));
-  if (out.upload) await freshPage({ share, entries: snapshot.entries, upload });
+  // With the stream as it is now: skipping the turn that shared moves its start.
+  if (out.upload) await freshPage({ share: { ...share, stream: { ...stream, ...out.stream } }, entries: snapshot.entries, upload });
   if (out.upload) await answerTalk({ home, share, store, entries: snapshot.entries, send });
 }
 
@@ -160,7 +234,9 @@ async function answerTalk({ home, share, store, entries, send }) {
     const end = entries.findIndex((x, j) => j > i && x.kind === "user");
     const said = entries.slice(i + 1, end === -1 ? undefined : end).filter((x) => x.kind === "assistant").map((x) => x.text);
     if (!said.length) continue;
-    const body = withoutEmails(said.join("\n\n"), share.folder);
+    // One message holds so much: a longer answer is in the stream whole, in pieces.
+    const whole = withoutEmails(said.join("\n\n"), share.folder);
+    const body = bytes(whole) > WORK_MAX_CHARS ? `${splitText(whole)[0]}\n… (the rest is on the page)` : whole;
     asks.splice(asks.indexOf(ask), 1);
     if (looksSecret(body)) continue;
     await send({ kind: "answer", body, reply_to: ask.seq, to: [ask.from], sentBy: "automatic" });

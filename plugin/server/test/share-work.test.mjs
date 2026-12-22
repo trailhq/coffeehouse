@@ -33,6 +33,13 @@ test("steps in a row fold into one, each with its command and the start of its o
   assert.match(row.body, /- Read src\/a\.js/);
 });
 
+test("what the session published is a line of its own, between the steps around it", () => {
+  const tool = (tool, more = {}) => ({ kind: "tool", tool, input: {}, ...more });
+  const rows = workRows([w(3, { entries: [tool("Bash"), tool("Artifact", { artifact: { id: "a1", v: 1, title: "Pricing page" } }), tool("Artifact", { artifact: { id: "a1", v: 2, title: "Pricing *page*\n[x](http://y)" } }), tool("Artifact", { artifact: { id: "../a", v: 1, title: "t" } })] })], { me: "Maint" });
+  assert.ok(rows.every((r) => r.from === "Anay's Claude"));
+  assert.deepEqual(rows.map((r) => r.body.split("\n")[0]), ["Worked through 1 step", "published **Pricing page**", "updated **Pricing page x (http://y)**", "Worked through 1 step"]);
+});
+
 test("a wait and a stream that stopped are said", () => {
   const rows = workRows([w(2, { entries: [{ kind: "wait", text: "Waiting for Anay to allow: Bash: deploy" }] }), w(4, { entries: [], stop: "full" })], { me: "Maint" });
   assert.deepEqual(rows.map((r) => r.body), ["_Waiting for Anay to allow: Bash: deploy_", "_This shared session's room is nearly full, so what it does isn't shown here any more. The page still has it._"]);
@@ -51,4 +58,20 @@ test("a visitor's turn's reply is the session's last words once the turn ended",
   assert.equal(turnReply(work.slice(0, 1), { after: 9, me: "Maint" }), null, "not before the turn ends");
   assert.equal(turnReply(work, { after: 10, me: "Maint" }), null, "not a turn from before the message");
   assert.equal(turnReply(work, { after: 9, me: "Bea" }), null, "only that visitor's own turn");
+});
+
+test("an entry sent in pieces is one row, also across messages, and one reply", () => {
+  const work = [
+    { seq: 4, from: "Anay", ts: 1, body: JSON.stringify({ entries: [{ kind: "user", text: "q", by: "Bea" }, { kind: "assistant", text: "one ", more: true }] }) },
+    { seq: 5, from: "Anay", ts: 2, body: JSON.stringify({ entries: [{ kind: "assistant", text: "two ", cont: true, more: true }, { kind: "assistant", text: "three", cont: true }, { kind: "assistant", text: "after" }], end: true }) },
+  ];
+  assert.deepEqual(
+    workRows(work, { me: "Bea" }).map((r) => [r.from, r.body]),
+    [
+      ["Anay's Claude", "one two three"],
+      ["Anay's Claude", "after"],
+    ],
+  );
+  const reply = [{ ...work[0], body: JSON.stringify({ entries: [{ kind: "user", text: "q", by: "Bea" }, { kind: "assistant", text: "one ", more: true }] }) }, { ...work[1], body: JSON.stringify({ entries: [{ kind: "assistant", text: "two", cont: true }], end: true }) }];
+  assert.equal(turnReply(reply, { after: 3, me: "Bea" }), "one two");
 });

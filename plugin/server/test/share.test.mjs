@@ -28,11 +28,8 @@ test("the link is the site's /s page, with the short code after # and its relay 
   assert.equal(shareLink({ code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "https://own.example", builtIn, env: {} }), "https://coffeehouse.trailhq.com/s#own.example/K7QM-4XPA-9RTW-HD3F");
 });
 
-test("the coffeehouse's first message says who, what, and that they can be asked", () => {
-  assert.equal(
-    firstMessage({ name: "Anay", topic: "the parser crash on empty input", summary: "Found it.\nThree fixes." }),
-    "Anay invited you to collaborate on the parser crash on empty input.\n\nFound it.\nThree fixes.\n\nYou can talk with Anay and their Claude session here.",
-  );
+test("the coffeehouse's first message is one line, who and what: the summary isn't published", () => {
+  assert.equal(firstMessage({ name: "Anay", topic: "the parser crash on empty input", summary: "Found it.\nThree fixes." }), "Anay invited you to collaborate on the parser crash on empty input.");
 });
 
 test("only a Claude Code transcript is read for a share", async () => {
@@ -74,6 +71,12 @@ test("the preview says what goes out, what was left out, and what to look at", a
   const withPage = previewText({ snapshot: s, name: "Anay", topic: "the crash", summary: "Found it.", page: "file:///h/share-previews/k.html" });
   assert.match(withPage, /exactly as it would look, on this computer only: file:\/\/\/h\/share-previews\/k\.html/);
   assert.match(withPage, /ask them to open it and read it before they say yes/);
+  const made = { ...s, entries: [...s.entries, { kind: "tool", tool: "Artifact", input: {}, artifact: { id: "a1", v: 1, title: "Plan" } }, { kind: "tool", tool: "Artifact", input: {}, artifact: { id: "a1", v: 2, title: "Plan" } }] };
+  assert.match(previewText({ snapshot: made, name: "Anay", topic: "t", summary: "s" }), /- The artifacts it published: Plan\./);
+  assert.match(p, /artifacts it publishes show on the page as they are, email addresses and paths/, "said before the yes, whether or not there are any yet");
+  const { sharedWhat } = await import("../src/share.mjs");
+  assert.match(sharedWhat(made), /as they were published, email addresses and paths in them included: Plan\./);
+  assert.doesNotMatch(sharedWhat(s), /as they were published/);
   const clean = previewText({ snapshot: { ...s, outside: [], removed: { context: 0, secrets: 0 } }, name: "Anay", topic: "t", summary: "s" });
   assert.doesNotMatch(clean, /drop_outside|outside this repo/);
 });

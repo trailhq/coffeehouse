@@ -158,7 +158,7 @@ const REPLY = { ...ACTIVITY, needsYou: [...ROOM.needsYou, { seq: 207, from: 'Pra
 
 // A session the person shared, and one they visit, each also on screen.
 const SHARE_HERE = { house: 'the-crash-abc123', topic: 'the crash', expiresAt: null, open: 1, link: 'https://coffee.example/s#K7QM' }
-const VISIT_HERE = { house: 'exports-def456', host: 'Prats', topic: 'the exports bug', expiresAt: null, hostOpen: true }
+const VISIT_HERE = { house: 'exports-def456', host: 'Prats', topic: 'the exports bug', expiresAt: null, hostOpen: true, link: 'https://coffee.example/s#K7QM' }
 const SESSIONS = { ...ACTIVITY, sessions: { shared: [SHARE_HERE], visiting: [VISIT_HERE] } } as unknown as Status
 const ON_VISIT = { ...SESSIONS, __there: { visit: VISIT_HERE } } as unknown as Status
 const ON_SHARE = { ...SESSIONS, __there: { shared: true, share: SHARE_HERE } } as unknown as Status

@@ -20,6 +20,7 @@
 // Pure: it reads only the transcript text it is given.
 
 import path from "node:path";
+import { publishAnswer, publishCall, publishTitle } from "./artifact-publish.mjs";
 import { SECRETS } from "./mode.mjs";
 import { WAKE_MARK, driveOf, unwrapPluginPrompt } from "./wake.mjs";
 
@@ -50,6 +51,16 @@ function coffeehouseStep(name, input) {
   if (COFFEEHOUSE_TOOL.test(name)) return true;
   const strings = JSON.stringify(input ?? {});
   return (name === "ToolSearch" && COFFEEHOUSE_TOOL.test(strings)) || COFFEEHOUSE_FOLDER.test(strings);
+}
+
+// What a file has that keeps it from being shown whole, or null: "a key" (a
+// key, a password in a known shape) or "an invite". For what a session
+// published (artifact-keep.mjs), which is shown as it is or not at all, so a
+// value that only sits under a key-like name (KEY_NAMED), as in any form or
+// script, doesn't count.
+export function heldFor(text) {
+  if (BLANK.some((re) => re !== KEY_NAMED && re.test(text))) return "a key";
+  return INVITES.some((re) => re.test(text)) ? "an invite" : null;
 }
 
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
@@ -119,6 +130,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
   // What had been removed when each entry came: firstEntries counts as the
   // preview did.
   const counts = [];
+  const turnEnds = [];
   // In a turn Coffeehouse started (a wake): what it does is Coffeehouse's
   // own, and an answer it sends is in the room already, so none of it is
   // shown. The next words someone typed (or a visitor's turn) end it.
@@ -127,10 +139,10 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
     if (entry.kind === "user") woken = false;
     else if (woken) {
       removed.coffeehouse++;
-      return;
+      return null;
     }
     counts.push({ ...removed });
-    entries.push(entry);
+    return entries.push(entry) - 1;
   };
   // Each step's whole input, to flag files outside the repo from: it stays here.
   const inputs = new Map(); // its entry -> the input
@@ -153,6 +165,28 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
   // A step waiting for what came back, by its id.
   const waiting = new Map();
   let lastResult = null;
+  // What the session published (artifact-publish.mjs): each artifact is a1,
+  // a2 … by its first publish, the same whenever the transcript is read, and
+  // each publish of it the next version. Its step carries that and a title;
+  // its claude.ai id stays here, in `publishes`.
+  const publishing = new Map(); // a call's id -> { entry, call, askedAt }
+  const publishes = [];
+  const artifacts = new Map(); // its claude.ai key -> { id, v }
+  const wasPublished = (o, b) => {
+    const asked = publishing.get(b.tool_use_id);
+    if (!asked) return;
+    publishing.delete(b.tool_use_id);
+    const said = Array.isArray(b.content) ? b.content.map((c) => (c?.type === "text" ? c.text : "")).join("\n") : b.content;
+    const answer = publishAnswer(said, b.is_error === true);
+    if (!answer) return;
+    const seen = artifacts.get(answer.key) ?? { id: `a${artifacts.size + 1}`, v: 0 };
+    seen.v++;
+    artifacts.set(answer.key, seen);
+    const title = clean(publishTitle(asked.call, answer)).replace(/\s+/g, " ").slice(0, 120) || "Untitled";
+    const { id, v } = seen;
+    if (asked.entry !== null) entries[asked.entry].artifact = { id, v, title };
+    publishes.push({ id, v, title, entry: asked.entry, key: answer.key, version: answer.version, call: asked.call, askedAt: asked.askedAt, at: Date.parse(o.timestamp) || 0 });
+  };
   const outputOf = (content) => {
     if (typeof content === "string") return content;
     if (!Array.isArray(content)) return null;
@@ -172,6 +206,9 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
       aiTitle = o.aiTitle;
       continue;
     }
+    // Where each turn ended, as entries counted then (turn_duration, as
+    // share-stream.mjs counts turns).
+    if (o?.type === "system" && o.subtype === "turn_duration") turnEnds.push(entries.length);
     if (o?.type === "attachment" || o?.type === "system") {
       removed.context++;
       continue;
@@ -187,6 +224,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     for (let b of blocks) {
       if (b?.type === "tool_result" && o.type === "user") {
+        wasPublished(o, b);
         const entry = waiting.get(b.tool_use_id);
         waiting.delete(b.tool_use_id);
         if (!entry) continue;
@@ -225,7 +263,9 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
         inputs.set(entry, b.input);
         if (typeof b.input?.command === "string" && b.input.command) Object.defineProperty(entry, "command", { value: true, enumerable: false });
         if (typeof b.id === "string") waiting.set(b.id, entry);
-        add(entry);
+        const place = add(entry);
+        const call = publishCall(b.name, b.input, typeof o.cwd === "string" ? o.cwd : undefined);
+        if (call && typeof b.id === "string") publishing.set(b.id, { entry: place, call, askedAt: Date.parse(at) || 0 });
       }
     }
   }
@@ -240,6 +280,8 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
     outside: outside.map((o) => ({ ...o, path: local(o.path) })),
   };
   Object.defineProperty(snapshot, "counts", { value: counts, enumerable: false });
+  Object.defineProperty(snapshot, "publishes", { value: publishes, enumerable: false });
+  Object.defineProperty(snapshot, "turnEnds", { value: turnEnds, enumerable: false });
   return snapshot;
 }
 
@@ -298,6 +340,15 @@ function outsideOf(entries, inputs, repoDir, home) {
 export function firstEntries(snapshot, count) {
   const removed = snapshot.counts?.[count] ?? snapshot.removed;
   return { version: snapshot.version, title: snapshot.title, entries: snapshot.entries.slice(0, count), removed, outside: snapshot.outside.filter((o) => o.index < count) };
+}
+
+// How many of the first `count` entries come before the turn they end in,
+// when that turn did no step: the turn that asked to share (the ask and the
+// agent's words around the share) isn't part of what is shared. A turn that
+// also did work, such as "fix it, then share", is kept.
+export function beforeShareTurn(snapshot, count = snapshot.entries.length) {
+  const start = Math.max(0, ...(snapshot.turnEnds ?? []).filter((n) => n <= count));
+  return snapshot.entries.slice(start, count).some((e) => e.kind === "tool") ? count : start;
 }
 
 // The snapshot without the entries at `indexes` (the person chose to leave

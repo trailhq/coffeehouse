@@ -8,7 +8,7 @@
 // principle 7).
 
 import type { Elements, UiPressArgument } from 'claude-code'
-import type { AgentWaiting, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou, SharedHere } from '../types'
+import type { AgentWaiting, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou, SharedHere, VisitHere } from '../types'
 import { letters, preview, shortAgo } from './room-scene'
 import type { InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
@@ -66,6 +66,9 @@ export type Actions = {
   // Close a session they shared: the one on screen, or the one named.
   closeShare: (house?: string) => void
   copyLink: (share: SharedHere, press: UiPressArgument) => void
+  // The page of a session they visit, in their browser: what it published is
+  // drawn there.
+  openPage: (visit: VisitHere) => void
   // Let a visitor who wrote in a share use the session (drive), or keep them
   // to asking questions (talk).
   allowVisitor: (house: string, name: string, how: 'drive' | 'talk') => void

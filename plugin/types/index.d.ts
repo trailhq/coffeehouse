@@ -115,7 +115,7 @@ export type OtherHouse = { name: string; forMe: number; ask: { from: string; roo
 // asking: visitors who wrote and the person hasn't decided on, whether they
 // may use the session (canDrive false: their plugin is too old to see it).
 export type SharedHere = { house: string; topic: string; left: string | null; open: number; link: string | null; asking?: { name: string; canDrive: boolean }[] }
-export type VisitHere = { house: string; host: string; topic: string; left: string | null; hostOpen: boolean }
+export type VisitHere = { house: string; host: string; topic: string; left: string | null; hostOpen: boolean; link: string | null }
 export type SharedSessions = { shared: SharedHere[]; visiting: VisitHere[] }
 export type RoomView =
   // Outside a coffeehouse: the person's coffeehouses, this folder's repos'

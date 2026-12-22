@@ -37,7 +37,7 @@ export function sharedSessions(home) {
     });
   return {
     shared: list(mine, (r, store) => ({ open: openQuestions(r, store), link: r.link, asking: askingVisitors(r, store) })),
-    visiting: list(theirs, (r, store) => ({ host: r.host, hostOpen: hostOpen(store, r.host) })),
+    visiting: list(theirs, (r, store) => ({ host: r.host, hostOpen: hostOpen(store, r.host), link: r.link ?? null })),
   };
 }
 

@@ -105,7 +105,7 @@ async function withServer(p, r, fn, client = CLAUDE, cwd = p.folder, env = {}) {
 const files = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath ?? f.path, f.name)) : []);
 const tree = (dir) => Object.fromEntries(files(dir).map((f) => [f, fs.readFileSync(f, "utf8")]));
 
-test("a share's code joins from a folder with a coffeehouse, which it leaves alone, and keeps no way to the page", async () => {
+test("a share's code joins from a folder with a coffeehouse, which it leaves alone, and keeps the page's link in visits.json alone", async () => {
   const r = await relay();
   const p = person({ url: r.url });
   const roomFile = path.join(new Store(p.home, p.folder).dir, "room.json");
@@ -124,6 +124,12 @@ test("a share's code joins from a folder with a coffeehouse, which it leaves alo
     assert.ok(Number.isFinite(v.expiresAt));
     assert.equal(new Store(p.home, v.folder).unread().length, 0, "what was there before is not news");
     for (const [file, body] of Object.entries(tree(p.home))) assert.equal(body.includes(SNAPSHOT_KEY), false, file);
+    // The link holds the share's code, so it is for the person's own press
+    // (Open the page): never said to the agent, and in no other file.
+    assert.ok(v.link.endsWith(`/s#${r.url}/${r.share}`), v.link);
+    assert.equal(said.text.includes(r.share), false);
+    for (const [file, body] of Object.entries(tree(p.home))) assert.equal(body.includes(r.share), path.basename(file) === "visits.json", file);
+    assert.equal(fs.statSync(path.join(p.home, "visits.json")).mode & 0o777, 0o600);
     assert.equal(r.seen.http.some((x) => x.includes("/snapshot")), false);
   } finally {
     r.close();

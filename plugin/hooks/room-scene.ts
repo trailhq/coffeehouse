@@ -418,7 +418,7 @@ function visitOf(x: unknown): VisitHere[] {
   const house = words(r?.house, 60)
   const host = words(r?.host, 40)
   if (!r || !house || !host) return []
-  return [{ house, host, topic: words(r.topic, 80) || house, left: closesIn(r.expiresAt), hostOpen: r.hostOpen === true }]
+  return [{ house, host, topic: words(r.topic, 80) || house, left: closesIn(r.expiresAt), hostOpen: r.hostOpen === true, link: typeof r.link === 'string' && /^https?:\/\/\S+$/.test(r.link) ? r.link : null }]
 }
 export function sharedSessions(s: Pick<Status, 'sessions'>): SharedSessions | null {
   const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])

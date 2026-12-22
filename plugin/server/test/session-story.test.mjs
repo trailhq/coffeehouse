@@ -117,3 +117,27 @@ test("a wait for the host is its own part, and earlier turns left out of a long 
     { ask: "deploy", parts: [{ kind: "wait", text: "Waiting for Anay to allow: Bash: deploy" }] },
   ]);
 });
+
+test("a publish stands on its own, not folded in the work", () => {
+  const publish = { ...tool("Artifact", { description: "Publish it" }), artifact: { id: "a1", v: 2, title: "Plan" } };
+  const [turn] = story([user("go"), tool("Bash", { description: "Build" }), publish, tool("Bash", { description: "Tidy" }), said("Done.")]);
+  assert.deepEqual(turn.parts, [
+    { kind: "work", steps: 1, rows: [{ step: "Build" }] },
+    { kind: "artifact", id: "a1", v: 2, title: "Plan" },
+    { kind: "work", steps: 1, rows: [{ step: "Tidy" }] },
+    { kind: "reply", text: "Done." },
+  ]);
+});
+
+test("a step whose artifact is malformed is an ordinary step", () => {
+  for (const artifact of ["x", null, {}, { id: "../a", v: 1, title: "t" }, { id: "a1", v: 0, title: "t" }, { id: "a1", v: 1, title: 3 }]) {
+    const [turn] = story([user("go"), { ...tool("Artifact", { description: "Publish it" }), artifact }]);
+    assert.deepEqual(turn.parts, [{ kind: "work", steps: 1, rows: [{ step: "Publish it" }] }]);
+  }
+});
+
+test("the preview says what was published, in a line of its own", async () => {
+  const { pageHtml } = await import("../src/share-page.mjs");
+  const html = pageHtml({ entries: [user("go"), { ...tool("Artifact"), artifact: { id: "a1", v: 1, title: "Plan <b>" } }] }, { name: "Anay", topic: "t", summary: "s" });
+  assert.match(html, /<p class="published">Published Plan &lt;b&gt;<\/p>/);
+});

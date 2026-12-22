@@ -93,6 +93,7 @@ export function drawSessions(el: El, graphic: boolean, s: SharedSessions, act: S
 
 export type VisitModel = {
   back: Action
+  page: Action | null
   title: string
   topic: string
   left: string | null
@@ -114,6 +115,8 @@ export function visitModel(c: Ctx, act: Actions, v: VisitHere): VisitModel {
   const earlier = all.length - shown.length
   return {
     back: leaveSession(act),
+    // What the session published is drawn on its page, not in a terminal.
+    page: v.link ? action('visit-page', `Open the page of ${v.host}'s session in your browser`, 'Open the page', undefined, () => act.openPage(v)) : null,
     title: `${v.host}'s session`,
     topic: v.topic,
     left: v.left,
@@ -131,18 +134,20 @@ export function drawVisit(el: El, kit: Kit, look: { graphic: boolean; short: boo
   const { Box, Text, Markdown } = el
   const { press, small, edge } = kit
   const back = press(m.back.id, m.back.label, m.back.run, <Text dimColor size="footnote">{m.back.name}</Text>)
+  const page = m.page ? press(m.page.id, m.page.label, m.page.run, <Text dimColor size="footnote">{m.page.name}</Text>) : null
   const state = <Text key="visit-state" size="footnote" wrap="truncate-end" {...(m.hostOpen ? { dimColor: true } : { color: 'warning' })}>{line([m.left, m.state])}</Text>
   const title = <Text key="visit-title" weight="semibold" wrap="truncate-end">{m.title}</Text>
   const head = look.short ? (
     <Box key="visit-head" flexDirection="row" alignItems="center" gap={1} flexShrink={0} {...edge}>
       <Box flexShrink={0}>{back}</Box>
+      {page ? <Box key="visit-page-at" flexShrink={0}>{page}</Box> : null}
       <Box flexShrink={0}>{title}</Box>
       <Box flexShrink={0}>{state}</Box>
       <Box flexShrink={1} minWidth={0}>{small('visit-topic', m.topic)}</Box>
     </Box>
   ) : (
     <Box key="visit-head" flexDirection="column" flexShrink={0} {...edge}>
-      <Box flexDirection="row">{back}</Box>
+      <Box flexDirection="row" justifyContent="space-between">{[back, page].filter(Boolean)}</Box>
       {title}
       {small('visit-topic', m.topic)}
       {state}
