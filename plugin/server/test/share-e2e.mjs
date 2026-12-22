@@ -189,13 +189,16 @@ const opened = await openSnapshot((await res.json()).data, seat.snapshotKey);
 assert.deepEqual(opened.entries, previewed, "exactly what the preview showed, nothing the session did after it");
 assert.equal(opened.title, share.topic);
 assert.equal(opened.by, "Anay", "the page names who shared it");
-assert.equal(opened.summary, share.summary, "and says why it was shared");
+assert.equal(opened.summary, undefined, "the summary stays on the computer that shared it");
 const [saved] = shares(anayHome);
 assert.equal(saved.room, room);
 assert.equal(saved.session, "s-anay");
 assert.ok(fs.existsSync(saved.folder) && saved.folder.startsWith(path.join(anayHome, "shares")), "its folder is Coffeehouse's, not the repo's");
 assert.deepEqual(fs.readdirSync(repo), [], "nothing was written to the repo");
 assert.match(await anay.ok("status"), /Shared session open: "the parser crash on empty input"/);
+// The turn that shared ends, as Claude Code writes it: its reply isn't sent,
+// and the stream starts with the turn after it.
+fs.appendFileSync(transcript, [{ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Shared. Here is the link." }] } }, { type: "system", subtype: "turn_duration", durationMs: 1000 }].map((l) => JSON.stringify(l)).join("\n") + "\n");
 console.log("2 ok: shared; the link opens the snapshot");
 
 // 3. A maintainer whose folder has its own coffeehouse joins with the code.
@@ -290,6 +293,7 @@ assert.deepEqual([ran2.input.command, ran2.result], ["npm test", "pass 12\nfail 
 assert.equal(work.find((e) => e.kind === "user")?.by, "Maintainer", "their words, under their name");
 assert.ok(!JSON.stringify(work).includes("coffeehouse__"), "no Coffeehouse steps");
 assert.ok(!JSON.stringify(work).includes("after the preview"), "nor what the session did between the preview and the yes");
+assert.ok(!JSON.stringify(work).includes("Here is the link"), "nor the reply with the link");
 
 // The page, sealed again with the same key, now has the turn.
 await until("the page to be sealed again with the turn", async () => {

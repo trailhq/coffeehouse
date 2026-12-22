@@ -13,7 +13,7 @@ import { newKey } from "../src/crypto.mjs";
 import { savePage } from "../src/live-share.mjs";
 import { openSnapshot } from "../src/share.mjs";
 import { keptState } from "../src/artifact-keep.mjs";
-import { WORK_EVERY_MS, WORK_MAX_CHARS, WORK_STOP_AT, nextWork, streamShare } from "../src/share-stream.mjs";
+import { MAX_PIECES, WORK_EVERY_MS, WORK_MAX_CHARS, WORK_STOP_AT, nextWork, splitText, streamShare } from "../src/share-stream.mjs";
 import { Store, saveShare, shares } from "../src/store.mjs";
 import { talkLine } from "../src/wake.mjs";
 
@@ -51,13 +51,51 @@ test("a step still running waits for what comes back, until the turn ends", () =
   assert.equal(out.stream.sent, 1);
 });
 
-test("a body over the relay's size is split, and one huge entry is cut to fit", () => {
+test("a body over the relay's size is split, and one huge entry goes whole, in pieces", () => {
   const entries = Array.from({ length: 30 }, (_, i) => ({ kind: "assistant", text: `${i} ` + "x".repeat(3000) }));
-  entries.push({ kind: "assistant", text: "y".repeat(WORK_MAX_CHARS * 2) });
+  const huge = Array.from({ length: 4000 }, (_, i) => `line ${i} ` + "é😀\"\n".repeat(3)).join("");
+  entries.push({ kind: "assistant", text: huge, at: "t" });
   const out = nextWork({ entries, stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: 1 });
   assert.ok(out.bodies.length > 1);
-  for (const b of out.bodies) assert.ok(b.length <= WORK_MAX_CHARS, `${b.length}`);
-  assert.equal(bodies(out).flatMap((b) => b.entries).length, 31);
+  for (const b of out.bodies) assert.ok(Buffer.byteLength(b) <= WORK_MAX_CHARS, `${Buffer.byteLength(b)}`);
+  const sent = bodies(out).flatMap((b) => b.entries);
+  assert.equal(sent.filter((e) => !e.cont).length, 31, "still 31 entries");
+  const parts = sent.slice(30);
+  assert.ok(parts.length > 1);
+  assert.equal(parts.map((e) => e.text).join(""), huge, "joined, the entry whole");
+  assert.deepEqual(
+    parts.map((e) => [e.kind, e.at, e.cont === true, e.more === true]),
+    parts.map((_, i) => ["assistant", "t", i > 0, i < parts.length - 1]),
+  );
+  assert.equal(out.stream.sent, 31, "pieces count as the one entry they are");
+});
+
+test("an entry past its pieces is cut, and says so", () => {
+  const text = "z".repeat(WORK_MAX_CHARS * (MAX_PIECES + 5));
+  const parts = bodies(nextWork({ entries: [{ kind: "assistant", text }], stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: 1 })).flatMap((b) => b.entries);
+  assert.equal(parts.length, MAX_PIECES);
+  assert.match(parts.at(-1).text, /cut: too long to send\)$/);
+});
+
+test("text is split at a line's end where one is near, never inside a character", () => {
+  const text = "a".repeat(30_000) + "\n" + "😀".repeat(20_000);
+  const parts = splitText(text);
+  assert.equal(parts.join(""), text);
+  assert.ok(parts[0].endsWith("\n"));
+  for (const p of parts) assert.ok(!/[\ud800-\udbff]$/.test(p) && !/^[\udc00-\udfff]/.test(p));
+});
+
+test("the rest of the turn that shared isn't sent: the stream starts with the turn after it", () => {
+  // At the share: 2 entries, 1 turn ended. The share turn then says the link.
+  const stream = { sent: 2, start: 2, sentAt: 0, turns: 1, skipTurn: true };
+  const entries = [{ kind: "user", text: "a" }, { kind: "assistant", text: "b" }, { kind: "assistant", text: "Shared. The link: …" }];
+  const waiting = nextWork({ entries, stream, now: T, turns: 1, turnEnds: [1], roomSeq: 1 });
+  assert.deepEqual(waiting.bodies, [], "nothing while the share's turn runs");
+  const next = [...entries, { kind: "user", text: "next" }, { kind: "assistant", text: "done" }];
+  const out = nextWork({ entries: next, stream, now: T, turns: 3, turnEnds: [1, 3, 5], roomSeq: 1 });
+  assert.deepEqual(bodies(out), [{ entries: [{ kind: "user", text: "next" }, { kind: "assistant", text: "done" }], end: true }]);
+  assert.equal(out.stream.start, 3, "the page doesn't hold the link either");
+  assert.equal(out.stream.skipTurn, false);
 });
 
 test("near the room's limit the stream stops, and says so once", () => {
@@ -194,4 +232,37 @@ test("a share made before artifacts were shown keeps to what its yes covered", a
   await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
   assert.ok(!sent[0].body.includes("a1"), sent[0].body);
   assert.deepEqual(keptState(s.share()).items, []);
+});
+
+test("the share's own turn reaches neither the room nor the page, and the page never gets the summary", async () => {
+  const s = sharing(said("user", "before") + turnEnd + said("user", "share this") + said("assistant", "Shared. The link: https://x/s#CODE"));
+  const { updateShare } = await import("../src/store.mjs");
+  updateShare(s.home, ROOM, (x) => ({ ...x, stream: { ...x.stream, start: 1, sent: 1, turns: 1, skipTurn: true } }));
+  const sent = [];
+  let page = null;
+  const look = (now) => streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async (data) => ((page = data), "ok"), now });
+  await look(T);
+  assert.deepEqual(sent, []);
+  fs.appendFileSync(s.file, turnEnd + said("user", "what next?") + said("assistant", "this") + turnEnd);
+  await look(T + 60_000);
+  assert.deepEqual(sent.flatMap((m) => JSON.parse(m.body).entries.map((e) => e.text)), ["what next?", "this"]);
+  const opened = await openSnapshot(page, s.pageKey);
+  assert.deepEqual(opened.entries.map((e) => e.text), ["before", "what next?", "this"]);
+  assert.equal(opened.streamed, 2);
+  assert.equal(opened.summary, undefined);
+});
+
+test("what is published in the rest of the turn that shared is kept off the page, and what comes after isn't", async () => {
+  const publish = (id, key) => call(id, "mcp__claude-artifacts__publish_version", { title: key, content: `<p>${key}</p>` }) + result(id, JSON.stringify({ url: `https://claude.ai/artifact/${key}`, version: "1" }));
+  const s = sharing(said("user", "before") + turnEnd + said("user", "share this, then make a page") + publish("p", "Skipped"));
+  const { updateShare } = await import("../src/store.mjs");
+  updateShare(s.home, ROOM, (x) => ({ ...x, stream: { ...x.stream, start: 2, sent: 2, turns: 1, skipTurn: true, withheld: [] } }));
+  const sent = [];
+  const look = (now) => streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now });
+  await look(T);
+  assert.deepEqual(keptState(s.share()).items, [], "while that turn is still going");
+  fs.appendFileSync(s.file, publish("q", "Skipped too") + turnEnd + said("user", "go on") + publish("r", "Shown") + turnEnd);
+  await look(T + 60_000);
+  assert.deepEqual(keptState(s.share()).items.map((i) => i.title), ["Shown"]);
+  assert.ok(!sent.some((m) => m.body.includes("Skipped")), "nor in the room");
 });
