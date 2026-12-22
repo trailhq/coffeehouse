@@ -33,6 +33,13 @@ test("steps in a row fold into one, each with its command and the start of its o
   assert.match(row.body, /- Read src\/a\.js/);
 });
 
+test("what the session published is a line of its own, between the steps around it", () => {
+  const tool = (tool, more = {}) => ({ kind: "tool", tool, input: {}, ...more });
+  const rows = workRows([w(3, { entries: [tool("Bash"), tool("Artifact", { artifact: { id: "a1", v: 1, title: "Pricing page" } }), tool("Artifact", { artifact: { id: "a1", v: 2, title: "Pricing *page*\n[x](http://y)" } }), tool("Artifact", { artifact: { id: "../a", v: 1, title: "t" } })] })], { me: "Maint" });
+  assert.ok(rows.every((r) => r.from === "Anay's Claude"));
+  assert.deepEqual(rows.map((r) => r.body.split("\n")[0]), ["Worked through 1 step", "published **Pricing page**", "updated **Pricing page x (http://y)**", "Worked through 1 step"]);
+});
+
 test("a wait and a stream that stopped are said", () => {
   const rows = workRows([w(2, { entries: [{ kind: "wait", text: "Waiting for Anay to allow: Bash: deploy" }] }), w(4, { entries: [], stop: "full" })], { me: "Maint" });
   assert.deepEqual(rows.map((r) => r.body), ["_Waiting for Anay to allow: Bash: deploy_", "_This shared session's room is nearly full, so what it does isn't shown here any more. The page still has it._"]);

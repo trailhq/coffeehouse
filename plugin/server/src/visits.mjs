@@ -4,8 +4,10 @@
 // session-links.mjs.
 //
 // <home>/visits.json: [{ room, relayUrl, folder, host, topic, name,
-// expiresAt, allow }]. host is who shared it, name the name this person
-// joined under, and allow their "Always allow for this shared session".
+// expiresAt, allow, link }]. host is who shared it, name the name this person
+// joined under, and allow their "Always allow for this shared session". link
+// opens the share's page and holds its code: it goes to the pane and nowhere
+// else.
 
 import fs from "node:fs";
 import path from "node:path";

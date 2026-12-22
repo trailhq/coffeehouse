@@ -253,7 +253,7 @@ test("the pane is told of a visit it shows, and whether the session there is ope
   const shown = () => run(at, ["status", "--pane", `--house=${HOUSE}`]);
   const s = shown();
   assert.equal(s.lookingAt, HOUSE);
-  assert.deepEqual({ ...s.visit, expiresAt: s.visit.expiresAt > Date.now() }, { house: HOUSE, host: "Anay", topic: "the crash", expiresAt: true, hostOpen: true });
+  assert.deepEqual({ ...s.visit, expiresAt: s.visit.expiresAt > Date.now() }, { house: HOUSE, host: "Anay", topic: "the crash", expiresAt: true, hostOpen: true, link: null });
   assert.equal(s.share, undefined);
   store.appendMessage({ ts: Date.now(), seq: 2, kind: "tell", from: "Anay", to: ["Maint"], body: CLOSED_LINE("Anay") });
   assert.equal(shown().visit.hostOpen, false, "its computer is on, and it said the session is closed");

@@ -68752,7 +68752,8 @@ async function openInviteFor(invite) {
   try {
     const relay = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
     const parts = await resolveShare(invite, { fetchCode, relay: relay.url, builtIn: BUILT_IN_RELAY, repoRelay: REPO_ROOM_FILES.includes(relay.source) });
-    return { parts, share: typeof parts.snapshotKey === "string" };
+    const code2 = parseCode(String(invite).trim())?.code;
+    return { parts, share: typeof parts.snapshotKey === "string", link: code2 ? shareLink({ code: code2, relayUrl: parts.relayUrl, builtIn: BUILT_IN_RELAY }) : null };
   } catch (error62) {
     return { error: error62, over: isOverLine(error62.message) };
   }
@@ -68762,7 +68763,7 @@ function peekAnswer({ parts, share, error: error62 }) {
   if (!share) return text(JSON.stringify({ share: false }));
   return text(JSON.stringify({ share: true, by: parts.by ?? null, topic: parts.house ?? null, name: nameFor(parts.room) }));
 }
-async function joinShare(parts, given) {
+async function joinShare(parts, given, link = null) {
   const { snapshotKey, ticket, by, house, github, expiresAt = null, ...credentials } = parts;
   if (liveShare(home, parts.room)) return fail("This is a session your user shared from this computer: there's nothing to join. Visitors use the code from anywhere else.");
   const before = visits(home).find((v) => v.room === parts.room);
@@ -68813,7 +68814,7 @@ async function joinShare(parts, given) {
     return fail("Couldn't join: this code's key doesn't open the shared session, so it was likely changed when copied. Ask for it again.");
   }
   if (!kept) view.markRead(view.state().lastSeq);
-  saveVisit(home, { room: parts.room, relayUrl: parts.relayUrl, folder, host, topic, name, expiresAt: expiresAt ?? before?.expiresAt ?? null, allow: before?.allow === true });
+  saveVisit(home, { room: parts.room, relayUrl: parts.relayUrl, folder, host, topic, name, expiresAt: expiresAt ?? before?.expiresAt ?? null, allow: before?.allow === true, link: link ?? before?.link ?? null });
   leaveWaiting(home, { room: parts.room, pid: server.server.getClientVersion()?.name === "coffeehouse-cli" ? null : HOST_PID });
   log(`coffeehouse: visiting ${host}'s shared session in ${folder}`);
   const here = view.state().members?.includes(host) === true;
@@ -69132,7 +69133,7 @@ function registerStartJoin(tool2) {
     async ({ invite, repo_room, name: given, peek }) => {
       const opened = invite !== void 0 && repo_room === void 0 && !pendingJoins.has(parseCode(invite)?.code) ? await openInviteFor(invite) : null;
       if (peek) return opened ? peekAnswer(opened) : fail("Give the invite to look at.");
-      if (opened?.share) return joinShare(opened.parts, given);
+      if (opened?.share) return joinShare(opened.parts, given, opened.link);
       if (opened?.over) return fail(`Couldn't join: ${opened.error.message}.`);
       if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
       if (given !== void 0 && isPlaceholderName(given)) return fail(placeholderNameAnswer(given));

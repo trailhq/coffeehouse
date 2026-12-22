@@ -6,10 +6,13 @@
 //
 // Pure.
 
-import { stepName } from "./session-story.mjs";
+import { published, stepName } from "./session-story.mjs";
 
 const MAX_OUTPUT_LINES = 12;
 const indent = (text) => text.split("\n").map((l) => `  ${l}`).join("\n");
+
+// A title inside bold: what markdown would read in it, taken out.
+const plainTitle = (t) => t.replace(/[\\`*_[\]<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "Untitled";
 
 function parse(w) {
   try {
@@ -48,6 +51,12 @@ export function workRows(work, { me }) {
       steps = [];
     };
     for (const e of Array.isArray(body.entries) ? body.entries : []) {
+      const made = e?.kind === "tool" ? published(e) : null;
+      if (made) {
+        fold();
+        out.push({ from: claude, body: `${made.v > 1 ? "updated" : "published"} **${plainTitle(made.title)}**` });
+        continue;
+      }
       if (e?.kind === "tool") {
         steps.push(e);
         continue;

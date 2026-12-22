@@ -12,7 +12,7 @@ const REPLY = 400;
 const notice = (e) => (e.kind === "user" ? /^\s*<task-notification>/.test(e.text) : e.kind === "assistant" && /^API Error\b/.test(e.text));
 
 // What a step published, as the snapshot names it, or null.
-function published(e) {
+export function published(e) {
   const a = e.kind === "tool" ? e.artifact : null;
   return a && /^a\d{1,4}$/.test(a.id) && Number.isInteger(a.v) && a.v > 0 && typeof a.title === "string" ? { id: a.id, v: a.v, title: a.title } : null;
 }
