@@ -128,6 +128,36 @@ test("closing a share deletes its list and every piece", opts, async () => {
   for (const table of ["artifact_list", "artifact_pieces"]) assert.equal(room.sql.exec(`SELECT count(*) AS n FROM ${table}`).one().n, 0, table);
 });
 
+test("a write still coming in when the share closes keeps nothing", opts, async () => {
+  const slow = (url, headers, body) => {
+    let end;
+    const stream = new ReadableStream({ start: (c) => (c.enqueue(body.slice(0, 1)), (end = () => (c.enqueue(body.slice(1)), c.close()))) });
+    return { request: new Request(url, { method: "POST", headers, body: stream, duplex: "half" }), end: () => end() };
+  };
+  const at = `https://relay.test/rooms/${ROOM}/artifacts`;
+  for (const write of [
+    slow(`${at}/pieces/${FILE}/0`, { "X-Coffeehouse-Member-Secret": ALICE }, bytes(1000)),
+    slow(at, { "Content-Type": "application/json" }, new TextEncoder().encode(JSON.stringify({ member: ALICE, data: "x", keep: [] }))),
+  ]) {
+    const { env, room } = await setup();
+    const answer = worker.fetch(write.request, env, ctx);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await worker.fetch(post(`/rooms/${ROOM}/close`, { member: ALICE }), env, ctx)).status, 204);
+    write.end();
+    assert.equal((await answer).status, 410);
+    for (const table of ["artifact_list", "artifact_pieces"]) assert.equal(room.sql.exec(`SELECT count(*) AS n FROM ${table}`).one().n, 0, table);
+  }
+});
+
+// Every piece put adds up the sizes of those there: SQLite reads a row's
+// columns in order, so with the bytes first it would read them all.
+test("a piece's size comes before its bytes in its row", opts, async () => {
+  const { room } = await setup();
+  const { sql } = room.sql.exec(`SELECT sql FROM sqlite_master WHERE name = 'artifact_pieces'`).one();
+  assert.ok(sql.indexOf("size") < sql.indexOf("data"), sql);
+  assert.ok(sql.indexOf("dropped_at") < sql.indexOf("data"), sql);
+});
+
 test("so does its time running out", opts, async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: START });
   const env = {};

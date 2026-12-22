@@ -27,9 +27,11 @@ const FILE = /^[A-Za-z0-9_-]{22}$/;
 
 export const ARTIFACT_PATH = /^\/rooms\/([^/]+)\/artifacts(?:\/pieces\/([^/]+)\/([^/]+))?$/;
 
+// The bytes last: SQLite reads a row in order, and the sizes are added up on
+// every write.
 export function createArtifactTables(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS artifact_list (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)`);
-  sql.exec(`CREATE TABLE IF NOT EXISTS artifact_pieces (file TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, size INTEGER NOT NULL, dropped_at INTEGER, PRIMARY KEY (file, n))`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS artifact_pieces (file TEXT NOT NULL, n INTEGER NOT NULL, size INTEGER NOT NULL, dropped_at INTEGER, data BLOB NOT NULL, PRIMARY KEY (file, n))`);
 }
 
 export function dropArtifacts(sql) {
@@ -53,6 +55,10 @@ async function writeRefusal(room, member) {
   return null;
 }
 
+// The share can close while a write is still coming in, after what it held was
+// deleted: nothing would delete what is kept then. Asked after the last wait.
+const closed = (room) => (room.meta("closed_at") || room.isOver() ? text(room.closedReason(), 410) : null);
+
 const clearDropped = (sql, now) => sql.exec(`DELETE FROM artifact_pieces WHERE dropped_at <= ?`, now - DROPPED_FOR_MS);
 
 async function putPiece(room, request, file, n) {
@@ -62,6 +68,8 @@ async function putPiece(room, request, file, n) {
   const data = new Uint8Array(await request.arrayBuffer());
   if (!data.length) return text("expected the piece's bytes", 400);
   if (data.length > MAX_PIECE) return text("the piece is too big", 413);
+  const over = closed(room);
+  if (over) return over;
   clearDropped(room.sql, Date.now());
   const kept = room.sql.exec(`SELECT COALESCE(SUM(size), 0) AS size FROM artifact_pieces WHERE NOT (file = ? AND n = ?)`, file, n).toArray()[0].size;
   if (kept + data.length > limits.kept) return text("the share is full", 413);
@@ -78,6 +86,8 @@ async function putList(room, request) {
   }
   const refused = await writeRefusal(room, body?.member);
   if (refused) return refused;
+  const over = closed(room);
+  if (over) return over;
   if (typeof body.data !== "string" || !body.data) return text("expected data", 400);
   if (!Array.isArray(body.keep) || body.keep.length > MAX_KEEP || !body.keep.every((f) => typeof f === "string" && FILE.test(f))) return text("expected the files to keep", 400);
   if (body.data.length > MAX_LIST) return text("the list is too big", 413);
