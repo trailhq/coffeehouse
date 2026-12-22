@@ -14,6 +14,7 @@ import { savePage } from "../src/live-share.mjs";
 import { openSnapshot } from "../src/share.mjs";
 import { WORK_EVERY_MS, WORK_MAX_CHARS, WORK_STOP_AT, nextWork, streamShare } from "../src/share-stream.mjs";
 import { Store, saveShare, shares } from "../src/store.mjs";
+import { talkLine } from "../src/wake.mjs";
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ch-stream-")));
 const T = 1_800_000_000_000;
@@ -140,4 +141,30 @@ test("a step waiting for the host's yes is said in the stream, once", async () =
   assert.deepEqual(sent.map((m) => JSON.parse(m.body)), [{ entries: [{ kind: "wait", text: "Waiting for Anay to allow: Bash: npm publish" }] }]);
   await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T + 2 });
   assert.equal(sent.length, 1);
+});
+
+test("a visitor who only talks is answered with the turn's own words, once, as a reply to their question", async () => {
+  const asked = talkLine({ from: "Batman", text: "is this secure?", topic: "t", host: "Anay" });
+  const s = sharing(said("user", "before") + said("user", asked) + said("assistant", "Anyone with the link can read it.") + said("assistant", "Don't send secrets.") + turnEnd);
+  s.store.appendMessage({ seq: 6, ts: T, kind: "ask", from: "Batman", to: ["Anay"], body: "is this secure?" });
+  const sent = [];
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
+  const work = JSON.parse(sent.find((m) => m.kind === "work").body);
+  assert.deepEqual(work.entries[0], { kind: "user", text: "is this secure?", at: null, by: "Batman", talk: true }, "the visitor's words, as theirs");
+  const answers = sent.filter((m) => m.kind === "answer");
+  assert.deepEqual(answers, [{ kind: "answer", body: "Anyone with the link can read it.\n\nDon't send secrets.", reply_to: 6, to: ["Batman"], sentBy: "automatic" }]);
+  assert.equal(s.share().answered.length, 1, "counted toward the hour's answers");
+  s.store.appendMessage({ seq: 7, ts: T, kind: "answer", from: "Anay", reply_to: 6, body: answers[0].body });
+  fs.appendFileSync(s.file, said("user", "my own") + turnEnd);
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T + 60_000 });
+  assert.equal(sent.filter((m) => m.kind === "answer").length, 1, "never twice");
+});
+
+test("a key in a talk turn's words never reaches the visitor", async () => {
+  const asked = talkLine({ from: "Batman", text: "key?", topic: "t", host: "Anay" });
+  const s = sharing(said("user", "before") + said("user", asked) + said("assistant", "it is sk-ant-api03-" + "a".repeat(80)) + turnEnd);
+  s.store.appendMessage({ seq: 6, ts: T, kind: "ask", from: "Batman", to: ["Anay"], body: "key?" });
+  const sent = [];
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
+  assert.ok(sent.every((m) => !String(m.body).includes("aaaaaaaaaa")), "removed, as on the page");
 });

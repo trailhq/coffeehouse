@@ -28,6 +28,15 @@ test("what the person and the agent said stays, in order", () => {
   ]);
 });
 
+test("a visitor's question is theirs, marked as talk, and a turn they drive is theirs unmarked", async () => {
+  const { talkLine, driveLine, driveOf } = await import("../src/wake.mjs");
+  const q = talkLine({ from: "Batman", text: "is it secure?", topic: "the page", host: "Anay" });
+  assert.deepEqual(driveOf(q), { by: "Batman", text: "is it secure?", talk: true });
+  assert.deepEqual(driveOf(driveLine({ from: "Batman", text: "run it", topic: "the page", host: "Anay" })), { by: "Batman", text: "run it" });
+  const s = buildSnapshot(lines({ type: "user", message: { content: q } }), { repoDir: "/x/repo", host: "Anay" });
+  assert.deepEqual(s.entries, [{ kind: "user", text: "is it secure?", at: null, by: "Batman", talk: true }]);
+});
+
 test("a turn a plugin submitted is read without Claude Code's wrapping, and a visitor's as theirs", () => {
   const wrap = (t) => `The coffeehouse plugin sent a message:\n${t}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.`;
   const line = 'Utkarsh: add a bullet\n\n(Utkarsh wrote this in "the page", the session Anay shared. Anay sees it.)';

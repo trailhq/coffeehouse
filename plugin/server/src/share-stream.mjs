@@ -14,7 +14,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PAGE_FILE } from "./live-share.mjs";
+import { PAGE_FILE, noteAnswered, withoutEmails } from "./live-share.mjs";
+import { looksSecret } from "./mode.mjs";
 import { sealSnapshot } from "./share.mjs";
 import { buildSnapshot } from "./snapshot.mjs";
 import { WORK, updateShare } from "./store.mjs";
@@ -141,4 +142,28 @@ export async function streamShare({ home, share, store, send, upload, now = Date
   const caughtUp = out.stream.sent >= snapshot.entries.length && whole.length === text.length;
   updateShare(home, share.room, (s) => ({ ...s, stream: { ...s.stream, ...out.stream, size: caughtUp ? bytes(text) : null } }));
   if (out.upload) await freshPage({ share, entries: snapshot.entries, upload });
+  if (out.upload) await answerTalk({ home, share, store, entries: snapshot.entries, send });
+}
+
+// A question from a visitor who may only talk ran as a turn of its own (its
+// prompt the visitor's words, wake.mjs talkLine): once that turn has ended,
+// its words go to the visitor as the answer, so it shows as the session said
+// it, in the host's terminal and on the page alike. Once a question, and
+// never words that look like a key.
+async function answerTalk({ home, share, store, entries, send }) {
+  const open = new Set(store.pending().toAnswer);
+  const asks = store.messages().filter((m) => m.kind === "ask" && open.has(m.seq));
+  for (const [i, e] of entries.entries()) {
+    if (e.kind !== "user" || !e.talk) continue;
+    const ask = asks.find((m) => m.from === e.by && String(m.body ?? "").trim() === e.text.trim());
+    if (!ask) continue;
+    const end = entries.findIndex((x, j) => j > i && x.kind === "user");
+    const said = entries.slice(i + 1, end === -1 ? undefined : end).filter((x) => x.kind === "assistant").map((x) => x.text);
+    if (!said.length) continue;
+    const body = withoutEmails(said.join("\n\n"), share.folder);
+    asks.splice(asks.indexOf(ask), 1);
+    if (looksSecret(body)) continue;
+    await send({ kind: "answer", body, reply_to: ask.seq, to: [ask.from], sentBy: "automatic" });
+    noteAnswered(home, share.room);
+  }
 }

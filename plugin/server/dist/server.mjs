@@ -65293,11 +65293,11 @@ function idleSession(hook, now = Date.now(), agent = null) {
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
 }
 var DRIVE_PREFIX = (name) => `${name}: `;
-var DRIVE_NOTE = /\n\n\((.+?) wrote this in "(?:[^"\\]|\\.)*", the session .+ shared\. .+ sees it\.\)\s*$/;
+var DRIVE_NOTE = /\n\n\((.+?) (wrote|asked) this in "(?:[^"\\]|\\.)*", the session .+ shared\. .+ sees it\.\)\s*$/;
 function driveOf(prompt) {
   const m = typeof prompt === "string" ? prompt.match(DRIVE_NOTE) : null;
   if (!m || !prompt.startsWith(DRIVE_PREFIX(m[1]))) return null;
-  return { by: m[1], text: prompt.slice(DRIVE_PREFIX(m[1]).length, m.index) };
+  return { by: m[1], text: prompt.slice(DRIVE_PREFIX(m[1]).length, m.index), ...m[2] === "asked" && { talk: true } };
 }
 
 // src/snapshot.mjs
@@ -65452,7 +65452,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
         }
         const drive = o.type === "user" ? driveOf(String(b.text ?? "")) : null;
         const text2 = clean(drive ? drive.text : b.text);
-        if (text2) add({ kind: o.type, text: text2, at, ...o.type === "user" && (drive || host) && { by: drive ? drive.by : host } });
+        if (text2) add({ kind: o.type, text: text2, at, ...o.type === "user" && (drive || host) && { by: drive ? drive.by : host }, ...drive?.talk && { talk: true } });
       } else if (b?.type === "tool_use" && o.type === "assistant") {
         if (coffeehouseStep(String(b.name ?? ""), b.input)) {
           removed.coffeehouse++;
@@ -65689,6 +65689,9 @@ var lately = (share, now) => (Array.isArray(share?.answered) ? share.answered : 
 function overLimit(share, now = Date.now()) {
   return lately(share, now).length >= ANSWERS_AN_HOUR;
 }
+function noteAnswered2(home2, room, now = Date.now()) {
+  updateShare(home2, room, (s) => ({ ...s, answered: [...lately(s, now), now] }));
+}
 function linesDue(home2, room, store2, now = Date.now()) {
   const share = liveShare(home2, room);
   if (!share) return [];
@@ -65858,6 +65861,24 @@ async function streamShare({ home: home2, share, store: store2, send, upload, no
   const caughtUp = out.stream.sent >= snapshot.entries.length && whole.length === text2.length;
   updateShare(home2, share.room, (s) => ({ ...s, stream: { ...s.stream, ...out.stream, size: caughtUp ? bytes(text2) : null } }));
   if (out.upload) await freshPage({ share, entries: snapshot.entries, upload });
+  if (out.upload) await answerTalk({ home: home2, share, store: store2, entries: snapshot.entries, send });
+}
+async function answerTalk({ home: home2, share, store: store2, entries: entries2, send }) {
+  const open2 = new Set(store2.pending().toAnswer);
+  const asks = store2.messages().filter((m) => m.kind === "ask" && open2.has(m.seq));
+  for (const [i, e] of entries2.entries()) {
+    if (e.kind !== "user" || !e.talk) continue;
+    const ask2 = asks.find((m) => m.from === e.by && String(m.body ?? "").trim() === e.text.trim());
+    if (!ask2) continue;
+    const end = entries2.findIndex((x, j) => j > i && x.kind === "user");
+    const said = entries2.slice(i + 1, end === -1 ? void 0 : end).filter((x) => x.kind === "assistant").map((x) => x.text);
+    if (!said.length) continue;
+    const body = withoutEmails(said.join("\n\n"), share.folder);
+    asks.splice(asks.indexOf(ask2), 1);
+    if (looksSecret(body)) continue;
+    await send({ kind: "answer", body, reply_to: ask2.seq, to: [ask2.from], sentBy: "automatic" });
+    noteAnswered2(home2, share.room);
+  }
 }
 
 // src/signin.mjs

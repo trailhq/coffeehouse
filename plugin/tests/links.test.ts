@@ -16,11 +16,12 @@ const FLAG = `--link=s1/${ROOM}`
 const LINE = 'A question from "Maint" about the session you shared ("the crash") arrived while this session was idle. Coffeehouse started this turn for a shared session, to answer it for you; type anything to take over.'
 const RULES = 'RULES FOR THIS TURN'
 const DRIVE = 'Maint: run the tests\n\n(Maint wrote this in "the crash", the session Anay shared. Anay sees it.)'
+const TALK = 'Maint: which fix?\n\n(Maint asked this in "the crash", the session Anay shared. Anay sees it.)'
 const HOST = { room: ROOM, house: HOUSE, role: 'host', host: 'Anay', topic: 'the crash', expiresAt: null }
 const VISITOR = { ...HOST, role: 'visitor' }
 const OUTSIDE = { inRoom: false, dir: '/work/app', offer: null, hasLinks: true }
 
-type Options = { drive?: boolean; mode?: string | null; verdict?: 'allow' | 'ask' | 'deny'; link?: object; asks?: { seq: number; from: string }[]; status?: object; draft?: string; ticks?: number; sendcheck?: object | 'fail'; answerable?: object; replaced?: object[]; ended?: object[]; told?: boolean; interactive?: boolean }
+type Options = { drive?: boolean; talk?: boolean; mode?: string | null; verdict?: 'allow' | 'ask' | 'deny'; link?: object; asks?: { seq: number; from: string }[]; status?: object; draft?: string; ticks?: number; sendcheck?: object | 'fail'; answerable?: object; replaced?: object[]; ended?: object[]; told?: boolean; interactive?: boolean }
 
 function engine(on: any, o: Options = {}) {
   const shown = { toasts: [] as string[], logs: [] as string[], lines: [] as string[], steps: [] as string[][], ran: [] as any[], pids: [] as unknown[] }
@@ -40,7 +41,7 @@ function engine(on: any, o: Options = {}) {
   on('prompt.read', () => ({ value: { text: o.draft ?? '', cursor: 0 } }))
   on('tool.check', () => ({ decision: o.verdict ?? 'allow', reason: `the person's setting: ${o.verdict ?? 'allow'}` }))
   on('prompt.submit', (_: unknown, e: { text: string }) => {
-    if (e.text === LINE || e.text === DRIVE) {
+    if (e.text === LINE || e.text === DRIVE || e.text === TALK) {
       shown.lines.push(e.text)
       if (o.told !== false) told = Date.now()
     }
@@ -70,7 +71,7 @@ function engine(on: any, o: Options = {}) {
     }
     if (step === 'wake') {
       claimed.add(Number(args[1]))
-      return say(o.drive ? { claimed: true, drive: true, line: DRIVE, rules: RULES } : { claimed: true, line: LINE, rules: RULES })
+      return say(o.drive ? { claimed: true, drive: true, line: DRIVE, rules: RULES } : o.talk ? { claimed: true, talk: true, line: TALK, rules: RULES } : { claimed: true, line: LINE, rules: RULES })
     }
     if (step === 'sendcheck') return o.sendcheck === 'fail' ? { value: { exitCode: 1, stdout: '', stderr: 'unreadable' } } : say(o.sendcheck ?? { mode: 'manual' })
     if (step === 'answerable') return say(o.answerable ?? { ok: true })
@@ -387,4 +388,16 @@ test('a visitor who wants to use the session is said once, with where to choose'
   const shown = engine(on, { link: { ...HOST, asking: ['Maint'] }, asks: [], ticks: 2 })
   await start($)
   expect(shown.toasts.filter(t => t.includes('wants to use'))).toEqual(['Maint wants to use your shared session "the crash". Open /house to let them, or keep them to questions.'])
+})
+
+// --- A visitor who may only talk, in a share that streams ---
+
+test("a talking visitor's question is the turn's prompt itself, and nothing runs in that turn", async ($, on) => {
+  const shown = engine(on, { talk: true })
+  await start($)
+  expect(shown.lines).toEqual([TALK])
+  await $.turn.start({ text: TALK, turnId: 't1' })
+  for (const c of [{ tool: 'Read', file_path: 'a.js' }, { tool: SEND, body: 'x', reply_to: 1 }]) {
+    expect(String((await $.tool.call(c as any)).deny)).toContain('Answer them in plain words')
+  }
 })

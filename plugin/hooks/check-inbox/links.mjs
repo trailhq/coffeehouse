@@ -11,7 +11,7 @@ import { looksSecret, modeOf, passedOn } from "../../server/src/mode.mjs";
 import { claimWaiting, linkTurnMode, linkTurnToldAt, linksFor, moveVisits, noteLinkTurn, replacedBy, startLinkTurn, takeEnded, touchLinks, triedOut } from "../../server/src/session-links.mjs";
 import { claimMemberWake, homeDir, isPlainName, memberWakeFired, releaseMemberWake, settings, shares, wakeClaimRoom, yourHouses } from "../../server/src/store.mjs";
 import { allowVisit, pickVisit, visits } from "../../server/src/visits.mjs";
-import { LINK_NO_RULES, driveLine, driveRules, linkLine, linkRules } from "../../server/src/wake.mjs";
+import { LINK_NO_RULES, driveLine, driveRules, linkLine, linkRules, talkLine, talkRules } from "../../server/src/wake.mjs";
 import { args, claudePid, emit, input, link } from "./setup.mjs";
 
 // One linked room: what is kept of the share or the visit, and its store.
@@ -159,6 +159,15 @@ export function claimLinkWake(l, sid, seq) {
     const rules = driveRules({ host: l.host, from: m.from });
     noteLinkTurn(home, sid, l.room, rules, null);
     return emit({ claimed: true, drive: true, line: driveLine({ from: m.from, text: m.body, topic: l.topic, host: l.host }), rules });
+  }
+  // A visitor who may only talk: their question is the turn's prompt too,
+  // and the turn's words go to them as the answer (share-stream.mjs). A
+  // share from before the stream has nothing to send them, so it answers as
+  // before, with the send tool.
+  if (l.role === "host" && isPlainName(m.from) && l.record?.stream) {
+    const rules = talkRules({ host: l.host, from: m.from, topic: l.topic });
+    noteLinkTurn(home, sid, l.room, rules, seq);
+    return emit({ claimed: true, talk: true, line: talkLine({ from: m.from, text: m.body, topic: l.topic, host: l.host }), rules });
   }
   const about = { role: l.role, topic: l.topic, house: l.house, host: l.host, seq, from: nameOf(m) };
   const rules = linkRules(about);

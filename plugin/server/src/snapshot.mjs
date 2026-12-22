@@ -218,7 +218,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
         }
         const drive = o.type === "user" ? driveOf(String(b.text ?? "")) : null;
         const text = clean(drive ? drive.text : b.text);
-        if (text) add({ kind: o.type, text, at, ...(o.type === "user" && (drive || host) && { by: drive ? drive.by : host }) });
+        if (text) add({ kind: o.type, text, at, ...(o.type === "user" && (drive || host) && { by: drive ? drive.by : host }), ...(drive?.talk && { talk: true }) });
       } else if (b?.type === "tool_use" && o.type === "assistant") {
         if (coffeehouseStep(String(b.name ?? ""), b.input)) {
           removed.coffeehouse++;

@@ -395,6 +395,9 @@ async function actsTurn($: EngineInterface, wake: number, tool?: string): Promis
 const REVIEW_TOOL = coffeehouseTool('review')
 const FEEDBACK_TOOL = coffeehouseTool('feedback')
 const SHARE_TOOL = coffeehouseTool('share_session')
+// A visitor's question, in a share where they may only talk: the turn answers
+// in words, and Coffeehouse sends them those words.
+export const TALK_REFUSAL = "coffeehouse: nothing runs in a turn that answers a visitor who may only talk. Answer them in plain words; Coffeehouse sends your reply to them."
 const INBOX_TOOL = coffeehouseTool('inbox')
 const SEND_TOOL = coffeehouseTool('send')
 export const WOKEN_REVIEW_ACTIONS = ['checkout', 'diff', 'read', 'check', 'submit', 'feedback']
@@ -1491,11 +1494,14 @@ async function pollLinks($: EngineInterface, seen: Seen, session: Omit<Session, 
   if (!l || !session.interactive || session.busy || unattended.next || isPending(unattended.linkNext)) return
   if ((await $.prompt.read()).text.trim() !== '') return
   const flag = linkFlag(sid, l.room)
-  const claimed = (await inbox($, ['wake', String(l.wake), '', sid, flag])) as { claimed?: boolean; line?: string; rules?: string; drive?: boolean }
+  const claimed = (await inbox($, ['wake', String(l.wake), '', sid, flag])) as { claimed?: boolean; line?: string; rules?: string; drive?: boolean; talk?: boolean }
   if (claimed.claimed !== true || !claimed.line || !claimed.rules) return
   // A visitor the host let drive: their words are the prompt.
   const drive = claimed.drive === true && l.role === 'host'
-  unattended.linkNext = { room: l.room, house: l.house, role: drive ? 'drive' : l.role, flag, at: Date.now(), ...(drive && { line: claimed.line }) }
+  // A visitor who may only talk: their question is the prompt too, and the
+  // turn answers in words, which Coffeehouse sends them.
+  const talk = !drive && claimed.talk === true && l.role === 'host'
+  unattended.linkNext = { room: l.room, house: l.house, role: drive ? 'drive' : talk ? 'talk' : l.role, flag, at: Date.now(), ...((drive || talk) && { line: claimed.line }) }
   unattended.next = l.role === 'host' ? 'answer' : 'draft'
   unattended.reviewNext = false
   unattended.wakeNext = null
@@ -1520,6 +1526,7 @@ async function linkCall($: EngineInterface, e: ToolCallInput, next: (e: ToolCall
     if ((now?.links.find(l => l.room === turn.room)?.wakeRulesAt ?? 0) < due.at) return { deny: `coffeehouse: read this first, then make the call again. ${due.text}` }
   }
   if (turn.role === 'drive') return driveCall($, e, next, turn, seen)
+  if (turn.role === 'talk') return { deny: TALK_REFUSAL }
   const refused = linkRefusal(turn, e)
   if (refused) return { deny: refused }
   if (INBOX_TOOL.test(e.tool)) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
@@ -1869,7 +1876,7 @@ export const headlineHooks: Hooks = on => {
       draftedThisTurn = false
       sharePreviewedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
-      const driving = unattended.linkNext?.role === 'drive' && typeof e.text === 'string' && e.text === unattended.linkNext.line
+      const driving = (unattended.linkNext?.role === 'drive' || unattended.linkNext?.role === 'talk') && typeof e.text === 'string' && e.text === unattended.linkNext.line
       if (unattended.next && (isWakeTurn(e.text) || driving)) {
         unattended.now = unattended.next
         unattended.next = null
