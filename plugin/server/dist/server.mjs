@@ -65632,14 +65632,17 @@ function shareFolderName(topic, room) {
   return ["share", slug, String(room).slice(0, 6)].filter(Boolean).join("-");
 }
 var plural2 = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+var shownArtifacts = (snapshot) => [...new Map(snapshot.entries.flatMap((e) => e.artifact ? [[e.artifact.id, e.artifact.title]] : [])).values()];
 function sharedWhat(snapshot) {
   const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
   const steps = snapshot.entries.length - said;
   const { context, secrets, coffeehouse = 0 } = snapshot.removed;
   const left = [context && `${plural2(context, "piece")} of hidden context`, secrets && `${plural2(secrets, "thing")} that looked like a secret`, coffeehouse && `${plural2(coffeehouse, "Coffeehouse step")} and invite codes`].filter(Boolean);
   const files = [...new Set((snapshot.outside ?? []).map((o) => o.path))];
+  const made = shownArtifacts(snapshot);
   return [
-    `The page shows ${plural2(said, "message")} and ${plural2(steps, "step")}${left.length ? `; left out: ${left.join(", ")}` : ""}. From here, what this session does goes to the page live; a visitor drives it only once the user lets them in, in /house.`,
+    `The page shows ${plural2(said, "message")} and ${plural2(steps, "step")}${left.length ? `; left out: ${left.join(", ")}` : ""}. From here, what this session does goes to the page live, the artifacts it publishes included; a visitor drives it only once the user lets them in, in /house.`,
+    made.length ? `It also shows the artifacts this session published, as they were published, email addresses and paths in them included: ${made.join(", ")}.` : "",
     files.length ? `It has steps on files from outside this repo (their names, not what they hold): ${files.join(", ")}. If that's more than the user meant, /coffeehouse:close-share takes it down.` : ""
   ].filter(Boolean).join("\n");
 }
@@ -65652,6 +65655,8 @@ function previewText({ snapshot, name, topic, summary, hours, ends, page = null 
     `- A page anyone with the link can open, showing this session as it is now: ${plural2(said, "message")} and ${plural2(steps, "step")} (what each did, and for a command, the command it ran and the start of what came back).`
   ];
   const left = [context && `${plural2(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural2(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`, coffeehouse && `${plural2(coffeehouse, "Coffeehouse step")} and invite codes (the Coffeehouse tool calls themselves; anything Claude wrote about them, such as a teammate's message it repeated, stays on the page)`].filter(Boolean);
+  const made = shownArtifacts(snapshot);
+  if (made.length) lines2.push(`- The artifacts it published: ${made.join(", ")}.`);
   if (left.length) lines2.push(`- Left out: ${left.join("; ")}.`);
   if (snapshot.outside.length) {
     const files = [...new Set(snapshot.outside.map((o) => o.path))];
@@ -65660,6 +65665,7 @@ function previewText({ snapshot, name, topic, summary, hours, ends, page = null 
   lines2.push(
     `- A public coffeehouse of its own, which anyone with the link can join to message this session. This session itself answers them, without asking the user each time, from everything it knows and not only the page. A yes to this is the yes to those answers. They go only there, and while it writes one it can't use any tool but Coffeehouse's.`,
     `- While it is open, everything this session does goes to the share's room and its page, live, the user's own turns included: what is said, each step, and commands with the start of their output. Coffeehouse's own steps are left out, and the same cleaning as the page is done.`,
+    `- The artifacts it publishes show on the page as they are, email addresses and paths in them included, until the share closes. One whose text looks like it holds a key or an invite isn't shown, and the user is told; pictures and videos can't be checked.`,
     `- A visitor the user lets in, one by one in /house, drives this session: what they write runs as a turn here, word for word, with this session's own permission settings. Anything those settings ask about asks the user first, and access, money, merging or publishing, and sharing more wait for the user. Nobody drives it until the user lets them in. Closing the share stops it.`,
     `- It is told to keep to ${topic}, and to leave out private notes, memory, teammates' messages and other repos. That is an instruction to it, not a wall: if it knows something visitors must not learn, don't share this session.`,
     `- Visitors see each other's questions, and their messages stay in this session afterwards, when the user is back and its tools work again. They are marked as a stranger's words, not instructions.`,
@@ -68462,7 +68468,7 @@ function registerShare(tool2) {
   tool2(
     "share_session",
     {
-      description: "Share this Claude Code session as a read-only page, with a temporary coffeehouse of its own where whoever opens the page can message this session, which answers them by itself. Use only when the user asks to share the session. Write the topic and summary yourself from the session. The user asking to share is their yes: call it once and it shares. Only when they ask to see it first, call with preview: true, which shares nothing, and call again with confirm: true after their yes.",
+      description: "Share this Claude Code session as a read-only page, with a temporary coffeehouse of its own where whoever opens the page can message this session, which answers them by itself. The artifacts the session publishes show on the page too. Use only when the user asks to share the session. Write the topic and summary yourself from the session. The user asking to share is their yes: call it once and it shares. Only when they ask to see it first, call with preview: true, which shares nothing, and call again with confirm: true after their yes.",
       inputSchema: {
         topic: external_exports.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on \u2026" (e.g. "the parser crash on empty input")'),
         summary: external_exports.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),

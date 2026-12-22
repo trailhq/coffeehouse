@@ -44,7 +44,7 @@ export function registerShare(tool) {
     "share_session",
     {
       description:
-        "Share this Claude Code session as a read-only page, with a temporary coffeehouse of its own where whoever opens the page can message this session, which answers them by itself. Use only when the user asks to share the session. " +
+        "Share this Claude Code session as a read-only page, with a temporary coffeehouse of its own where whoever opens the page can message this session, which answers them by itself. The artifacts the session publishes show on the page too. Use only when the user asks to share the session. " +
         "Write the topic and summary yourself from the session. The user asking to share is their yes: call it once and it shares. Only when they ask to see it first, call with preview: true, which shares nothing, and call again with confirm: true after their yes.",
       inputSchema: {
         topic: z.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on …" (e.g. "the parser crash on empty input")'),
