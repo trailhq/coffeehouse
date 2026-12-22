@@ -429,11 +429,10 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
     )
   }
   // The todo it belongs to, a press that opens it, with how late it is and
-  // how many more wait on it; or that it is on none, and Add it.
+  // how many more wait on it.
   const decTodo = (x: Shown) => {
     const t = x.todoLine
-    const add = x.add
-    if (!t && !add) return null
+    if (!t) return null
     const chip = (a: Action | null, words: RenderNode) => {
       const body = cards ? <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} paddingX="sm" backgroundColor={CHIP} {...round}>{words}</Box> : words
       if (!a) return body
@@ -441,9 +440,8 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
     }
     return (
       <Box key="dec-todo-at" flexDirection="row" alignItems="center" gap={cards ? 'sm' : 1} minWidth={0} flexWrap="wrap">
-        {t ? <Box flexShrink={1} minWidth={0}>{chip(t.act, <Text size="footnote" weight="semibold" wrap="truncate-end">{t.text}</Text>)}</Box> : <Text size="footnote" dimColor>Not on a todo yet</Text>}
-        {t?.tail ? <Text size="footnote" dimColor>{t.tail}</Text> : null}
-        {!t && add ? chip(add, <Text size="footnote" weight="semibold">{add.name}</Text>) : null}
+        <Box flexShrink={1} minWidth={0}>{chip(t.act, <Text size="footnote" weight="semibold" wrap="truncate-end">{t.text}</Text>)}</Box>
+        {t.tail ? <Text size="footnote" dimColor>{t.tail}</Text> : null}
       </Box>
     )
   }

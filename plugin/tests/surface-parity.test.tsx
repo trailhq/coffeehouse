@@ -290,6 +290,7 @@ const PANES: Pane[] = [
       { screen: 'decisions home, one from the feed open', status: TWO_TABS, path: ['dc-fd-board_ask-1-q'] },
       { screen: 'decisions home, one on a todo open', status: MANY, path: ['dc-fd-x_1-q'] },
       { screen: 'todos', status: TWO_TABS, path: ['tab-todos'] },
+      { screen: 'todos, typing a new one', status: TWO_TABS, path: ['tab-todos', 'todo-new'] },
       { screen: 'todos, one opened', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q'] },
       { screen: 'settings, two tabs', status: TWO_TABS, path: ['more-top', 'settings'], terminalPath: ['settings'] },
     ],

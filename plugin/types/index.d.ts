@@ -484,6 +484,11 @@ declare module 'claude-code' {
       // since the pane opened, so they stay listed.
       houseDecFocus: string | null
       houseDecHidden: string[]
+      // Changes to the person's list made here, until the feed shows them.
+      houseErrands: { kind: 'add' | 'done' | 'moved'; title: string; key?: string; at: number; agentId?: string; saved?: boolean }[]
+      houseNewTodo: boolean
+      // Sessions started from Work on it: the item, the chat, and when.
+      houseWorkStarted: { key: string; chat: string; at: number }[]
       houseDecPending: Shaped<{ token: number; key: string; text: string } | null>
       houseDecText: string
       houseDecDrawn: string | null

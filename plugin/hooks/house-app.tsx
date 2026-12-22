@@ -381,7 +381,7 @@ const STATE_WORDS = { todo: 'To do', doing: 'Under way', review: 'In review', wa
 const TODO_X = 0.8
 const TODO_Y = 0.35
 export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
-  const { Box, Text, Button } = el
+  const { Box, Text, Button, Input } = el
   const { Pic, edge, round, face, small, press, pressedKey, pressing } = kit
   const ring = (key: string, state: TodoState, top = false) => (
     <Box key={key} width={3} flexShrink={0} alignItems="center" {...(top ? { paddingTop: 0.15 } : {})}>
@@ -433,6 +433,7 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
           {r.priority !== null ? <Box flexShrink={0}><Text size="footnote" dimColor>{`P${r.priority}`}</Text></Box> : null}
           {r.steps && !r.open ? <Box flexShrink={0}><Text size="footnote" dimColor>{`${r.steps.done}/${r.steps.total}`}</Text></Box> : null}
           {r.due ? <Box flexShrink={0}><Text size="footnote" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.due}</Text></Box> : null}
+          {r.state === 'waiting' && r.others.length ? <Box flexShrink={0}><Text size="footnote" dimColor>{`on ${r.others[0]!.name}`}</Text></Box> : null}
           {r.others.slice(0, 2).map((o, i) => face(`${r.k}-with-${i}`, o, 18))}
           {r.others.length > 2 ? <Box flexShrink={0}><Text size="footnote" dimColor>{`+${r.others.length - 2}`}</Text></Box> : null}
         </Box>
@@ -446,8 +447,19 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
       </Box>
     )
   }
+  // A new one, from Enter until the list it was saved to shows it.
+  const addedRow = (a: TodosModel['added'][number]) => (
+    <Box key={a.k} flexDirection="row" alignItems="center" gap="sm" minWidth={0} paddingX={TODO_X} paddingY={TODO_Y}>
+      <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
+        {ring(`${a.k}-state`, 'todo')}
+        <Box flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">{a.title}</Text></Box>
+      </Box>
+      {a.saving ? <Box flexShrink={0}><Text size="footnote" dimColor>Saving…</Text></Box> : null}
+    </Box>
+  )
   return (
     <Box key="todos" flexDirection="column" gap="md" paddingTop="xs" {...edge}>
+      {m.box && Input ? <Input key="todo-title" placeholder={m.box.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => m.box!.submit(value)} /> : null}
       {m.empty ? (
         <Box key="todos-empty" flexDirection="column" gap="xs" flexShrink={0} paddingY="md" alignItems="center">
           <Text weight="semibold">{m.empty.title}</Text>
@@ -460,11 +472,11 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
           <Box key={`${g.k}-h`} flexDirection="row" alignItems="center" minWidth={0} backgroundColor={CARD} paddingX={TODO_X} paddingY={0.2} {...round}>
             {ring(`${g.k}-state`, g.state)}
             <Text size="footnote" weight="semibold">{g.title}</Text>
-            <Text size="footnote" dimColor>{`\u2002${g.rows.length}`}</Text>
+            <Text size="footnote" dimColor>{`\u2002${g.rows.length + (g.state === 'todo' ? m.added.length : 0)}`}</Text>
             <Box flexGrow={1} />
             {i === 0 ? add : null}
           </Box>
-          <Box key={`${g.k}-rows`} flexDirection="column">{g.rows.map(row)}</Box>
+          <Box key={`${g.k}-rows`} flexDirection="column">{g.state === 'todo' ? m.added.map(addedRow) : null}{g.rows.map(row)}</Box>
         </Box>
       ))}
       {m.sources ? small('todos-from', m.sources) : null}

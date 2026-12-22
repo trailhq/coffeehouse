@@ -98,6 +98,14 @@ export type Actions = {
   tab: (to: 'decisions' | 'todos' | 'activity' | 'rooms' | 'room') => void
   toggleClosed: () => void
   fill: (text: string, about?: { room?: string; seq: number; what: string }) => void
+  // Work on it: a session of its own starts on this at once where the app can
+  // start one, or else a turn in this chat. Started already, it opens that.
+  startWork: (w: { key: string; title: string; text: string }) => void
+  // A change to the person's own list, saved out of sight of this chat and
+  // shown here at once.
+  saveTodo: (s: { kind: Errand['kind']; title: string; key?: string; text: string }) => void
+  // The box for a new todo, opened or put away.
+  toggleNewTodo: () => void
   setFaces: (style: FaceStyle) => void
   // Your own character, or null for the one picked from your name.
   setLook: (chosen: CharacterLook | null) => void
@@ -162,6 +170,10 @@ export type Actions = {
   setRule: (name: string | null, on: boolean) => void
 }
 
+// A change the person made to their list here, until the feed shows it: a
+// todo added, one marked done, or one in review moved on.
+export type Errand = { kind: 'add' | 'done' | 'moved'; title: string; key?: string; at: number; agentId?: string; saved?: boolean }
+export type WorkStarted = { key: string; chat: string; at: number }
 export type HouseData = {
   // What the surface can do (surface.ts): pictures, hover, a claude:// link,
   // its size, and where the keyboard is.
@@ -230,6 +242,10 @@ export type HouseData = {
   // turned on), and the todo opened in Todos.
   allTabs?: boolean
   todoOpen?: string | null
+  // Sessions started from Work on it, by the item's key.
+  workStarted?: WorkStarted[]
+  errands?: Errand[]
+  newTodo?: boolean
 }
 
 // look: the character a teammate picked, as the relay last showed it.

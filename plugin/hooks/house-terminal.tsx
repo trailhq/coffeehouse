@@ -331,7 +331,7 @@ export function terminalDecisions(el: El, kit: Kit, can: Abilities, m: Decisions
 // and how far along. A title opens it: its subtasks left and what can be
 // done from here. Red only for what is due now or late.
 export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): RenderNode {
-  const { Box, Text } = el
+  const { Box, Text, Input } = el
   const { press, rowPress, toolWords } = kit
   // The heading's line is dashes, as many as the pane is wide.
   const groupHead = (key: string, title: string, n: number) => {
@@ -385,6 +385,7 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
           ))}
         </Box>
       ) : null}
+      {m.box && Input ? <Input key="todo-title" placeholder={m.box.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => m.box!.submit(value)} /> : null}
       {m.empty ? (
         <Box key="todos-empty" flexDirection="column" gap="xs" flexShrink={0}>
           <Text weight="semibold">{m.empty.title}</Text>
@@ -393,7 +394,8 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
       ) : null}
       {m.groups.map(g => (
         <Box key={g.k} flexDirection="column" gap={can.short ? 0 : 1} flexShrink={0}>
-          {groupHead(`${g.k}-h`, g.title, g.rows.length)}
+          {groupHead(`${g.k}-h`, g.title, g.rows.length + (g.state === 'todo' ? m.added.length : 0))}
+          {g.state === 'todo' ? m.added.map(a => <Text key={a.k} weight="semibold" wrap="truncate-end">{a.title}{a.saving ? <Text dimColor>{'  Saving…'}</Text> : null}</Text>) : null}
           {g.rows.map(row)}
         </Box>
       ))}
