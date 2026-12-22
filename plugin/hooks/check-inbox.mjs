@@ -49,6 +49,8 @@
 //   visit-check JSON, visit-allow ROOM -> before message_session sends: which
 //               shared session it is for and what the person said about
 //               sending there; and their "Always allow" for it
+//   share-artifact SESSION TOOL JSON -> that session has just published the
+//               files JSON names: copied, if it is a shared one, for its page
 //   links SESSION -> the shared sessions that session shared or joined: what
 //               each is, and the message it should have a turn for. wake,
 //               answerable, sendcheck, sent, answered and suggest take
@@ -112,6 +114,7 @@ import * as wakes from "./check-inbox/wakes.mjs";
 import * as links from "./check-inbox/links.mjs";
 import * as handOver from "./check-inbox/hand-over.mjs";
 import * as focus from "./check-inbox/focus.mjs";
+import * as artifacts from "./check-inbox/artifacts.mjs";
 import { denyTool, gateTool } from "./check-inbox/checks.mjs";
 import { onNotify } from "./check-inbox/for-you.mjs";
 import { noRoom } from "./check-inbox/no-room.mjs";
@@ -137,7 +140,7 @@ if (FEATURES.serverWake && event === "pretool") {
 readRoom();
 
 // The module's and the panes' steps, each answered by its area's module.
-const ON = { ...checks.events, ...reviews.events, ...status.events, ...forYou.events, ...pane.events, ...history.events, ...wakes.events, ...handOver.events, ...links.events, ...focus.events };
+const ON = { ...checks.events, ...reviews.events, ...status.events, ...forYou.events, ...pane.events, ...history.events, ...wakes.events, ...handOver.events, ...links.events, ...focus.events, ...artifacts.events };
 if (Object.hasOwn(ON, event)) {
   await ON[event]();
   process.exit(0);

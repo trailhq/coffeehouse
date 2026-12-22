@@ -53,6 +53,16 @@ function coffeehouseStep(name, input) {
   return (name === "ToolSearch" && COFFEEHOUSE_TOOL.test(strings)) || COFFEEHOUSE_FOLDER.test(strings);
 }
 
+// What a file has that keeps it from being shown whole, or null: "a key" (a
+// key, a password in a known shape) or "an invite". For what a session
+// published (artifact-keep.mjs), which is shown as it is or not at all, so a
+// value that only sits under a key-like name (KEY_NAMED), as in any form or
+// script, doesn't count.
+export function heldFor(text) {
+  if (BLANK.some((re) => re !== KEY_NAMED && re.test(text))) return "a key";
+  return INVITES.some((re) => re.test(text)) ? "an invite" : null;
+}
+
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 // A command the person typed (/clear) and its output, as Claude Code records them.
 const COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
