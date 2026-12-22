@@ -1046,6 +1046,13 @@ async function closeShare($: EngineInterface, named?: string): Promise<void> {
   }
 }
 
+// Allow or Talk only for a visitor in a share of the person's.
+async function allowVisitor($: EngineInterface, house: string, name: string, how: 'drive' | 'talk'): Promise<void> {
+  const got = (await checkInbox($, ['share-allow', house, name, how]).catch(() => null)) as { ok?: boolean } | null
+  $.ui.toast(got?.ok ? (how === 'drive' ? `${name} can use your shared session now.` : `${name} can ask questions; their messages won't run as turns.`) : `Couldn't change what ${name} can do there.`, { timeoutMs: 6000 })
+  await poll($).catch(() => undefined)
+}
+
 async function copyLink($: EngineInterface, share: SharedHere, press: UiPressArgument): Promise<void> {
   if (!share.link) return
   const done = await $.ui.copy({ text: share.link, surface: pressedOn(press) }).catch(() => null)
@@ -1735,6 +1742,7 @@ export const houseHooks: Hooks = on => {
           house: name => void showHouse($, name),
           closeShare: house => void closeShare($, house),
           copyLink: (share, press) => void copyLink($, share, press),
+          allowVisitor: (house, name, how) => void allowVisitor($, house, name, how),
           typeName: text => void typeName($, text),
           start: name => void startCoffeehouse($, name),
           joinListed: (room, name) => void joinListed($, room, name),
@@ -1900,6 +1908,7 @@ export const houseHooks: Hooks = on => {
         makeInvite: () => void makeInvite($),
         closeShare: house => void closeShare($, house),
         copyLink: (share, press) => void copyLink($, share, press),
+        allowVisitor: (house, name, how) => void allowVisitor($, house, name, how),
         copyInvite: press => void copyInvite($, press),
         generateInvite: press => void generateInvite($, press),
         copySent: (n, press) => void copySent($, n, press),

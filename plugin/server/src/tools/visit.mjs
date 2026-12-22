@@ -13,6 +13,7 @@ import { FEATURES, HOST_PID, MAX_BODY_CHARS, PEER_FRAME, fail, home, log, newMem
 import { dropHouse, houseReady, useHouse } from "../houses.mjs";
 import { REPO_ROOM_FILES, newRoomRelay } from "../invite.mjs";
 import { historySettled } from "../joining.mjs";
+import { turnReply } from "../share-work.mjs";
 import { forVisitor, isAutomaticLine, isOverLine, liveShare, timeLeft } from "../live-share.mjs";
 import { nameOffers, refusedNameAnswer } from "../names.mjs";
 import { fetchCode } from "../relay-client.mjs";
@@ -128,13 +129,20 @@ const REPLY_WAIT_MS = /^\d+$/.test(process.env.COFFEEHOUSE_REPLY_WAIT_MS ?? "") 
 
 // What came back to message `seq`: an answer to it, or the line that says
 // nobody can answer now. Null when nothing has by then, or the share is over.
+// The answer to message `seq`, or, where the host let this person use the
+// session, the session's last words in the turn it ran (share-work.mjs):
+// { message } or { turn: text }, or null when neither came in time.
 async function replyTo(open, host, seq, waitMs) {
   const forMe = forVisitor(open.store, host);
+  const me = open.store.room().name;
   const isReply = (m) => m.seq > seq && forMe(m) && (m.reply_to === seq || isAutomaticLine(m.body, host));
   const until = Date.now() + waitMs;
   for (;;) {
     const found = open.store.messages().find(isReply);
-    if (found || open.conn.refused || Date.now() >= until) return found ?? null;
+    if (found) return { message: found };
+    const turn = turnReply(open.store.work().filter((w) => w.from === host), { after: seq, me });
+    if (turn !== null) return { turn };
+    if (open.conn.refused || Date.now() >= until) return null;
     await new Promise((r) => setTimeout(r, 200));
   }
 }
@@ -162,11 +170,19 @@ async function messageSession({ message, share }) {
   }
   // The reply shows in the session that asked, whichever one joined.
   if (!visitsFrom(home, room, HOST_PID)) leaveWaiting(home, { room, pid: HOST_PID });
-  const reply = await replyTo(open, host, seq, REPLY_WAIT_MS);
-  if (!reply) {
+  const got = await replyTo(open, host, seq, REPLY_WAIT_MS);
+  if (!got) {
     if (open.conn.refused) return text(`Sent, but no answer came: ${open.conn.refused}.`);
     return text(`Sent. ${host}'s session hasn't answered yet; its reply will show here when it does.`);
   }
+  // A turn of that session ran for this message: its own last words, with
+  // everything it did in the pane and on the page.
+  if (got.turn !== undefined) {
+    return text(
+      [`${host}'s session ran your message as a turn of its own, and says:`, "", PEER_FRAME, "", got.turn || "(nothing in words)", "", `Everything it did is in the Coffeehouse pane and on the shared page. Show your user this reply whole, word for word, before anything you add.`].join("\n"),
+    );
+  }
+  const reply = got.message;
   // Everything for this person up to the reply is shown here, so none of it
   // starts a turn to show it again.
   const view = open.store;

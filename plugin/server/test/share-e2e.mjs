@@ -8,6 +8,10 @@
 //    code. Their question reaches the session that shared it, and only that
 //    one, and its answer comes back to them. Their folder's coffeehouse is as
 //    it was, and nothing on their side holds the session.
+// 3c. Anay lets the maintainer use the session (once their Coffeehouse is
+//    new enough): their next message is a turn of Anay's session, word for
+//    word. What the turn does streams to the maintainer as it happens, the
+//    page is sealed again with it, and the turn's last words are their reply.
 // 3b. A share made before shares were live is still answered by a fresh
 //    session given only the page.
 // 4. A relay older than shared sessions is asked first, and nothing is left
@@ -28,6 +32,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { codeLookup, openInvite } from "../src/codes.mjs";
+import { DRIVE_SINCE } from "../src/live-share.mjs";
+import { driveLine } from "../src/wake.mjs";
 import { openSnapshot } from "../src/share.mjs";
 import { buildSnapshot } from "../src/snapshot.mjs";
 import { Store, shares } from "../src/store.mjs";
@@ -93,20 +99,16 @@ const hookRun = (home, event, ...args) =>
   JSON.parse(execFileSync(process.execPath, [hookJs, event, ...args], { input: "{}", env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: repo, CLAUDE_PID: "", CLAUDE_CONFIG_DIR: config } }).toString());
 const note = (home = anayHome, call = share) => assert.equal(hookRun(home, "share-context", JSON.stringify({ topic: call.topic, summary: call.summary }), transcript, "s-anay").ok, true);
 
-// 1. A preview makes nothing.
+// 1. A preview, when asked for, makes nothing; the yes to it shares what it showed.
 const anay = await session(anayHome, repo, relay);
 const unnoted = await anay.call("share_session", { ...share, transcript_path: transcript });
 assert.equal(unnoted.isError, true, "a path the agent names is never read");
 assert.match(unnoted.text, /Claude Code/);
 note();
-const early = await anay.call("share_session", { ...share, confirm: true });
-assert.equal(early.isError, true, "a share with no preview before it is refused");
-assert.match(early.text, /preview/i);
-assert.deepEqual(shares(anayHome), []);
-note();
-const preview = await anay.ok("share_session", share);
+const preview = await anay.ok("share_session", { ...share, preview: true });
+assert.deepEqual(shares(anayHome), [], "a preview asked for makes nothing");
 // The session goes on after the preview; only what was previewed is shared.
-const previewed = buildSnapshot(fs.readFileSync(transcript, "utf8"), { repoDir: repo }).entries;
+const previewed = buildSnapshot(fs.readFileSync(transcript, "utf8"), { repoDir: repo, host: "Anay" }).entries;
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const previewedText = () => previewed.filter((e) => e.kind !== "tool").map((e) => esc(e.text));
 fs.appendFileSync(transcript, JSON.stringify({ type: "user", message: { role: "user", content: "after the preview: the deploy key is in ~/notes" } }) + "\n");
@@ -178,7 +180,7 @@ const ownStore = new Store(theirHome, theirDir);
 const own = JSON.stringify(ownStore.room());
 const joined = await them.ok("join", { invite, name: "Maintainer" });
 assert.match(joined, /^Connected to Anay's session: the parser crash on empty input\./);
-assert.match(joined, /Anay is online now\. The shared session ends in 2[34]h/);
+assert.match(joined, /Anay is online now\. The shared session ends in (3h|2h 5\dm)/, "3 hours unless the person says otherwise");
 assert.match(joined, /invited you to collaborate on the parser crash/, "the first message");
 
 // They ask; the question is for the session that shared it, and no other.
@@ -211,15 +213,75 @@ for (const line of lines) assert.ok(!theirs.includes(line), `the visitor holds a
 assert.ok(!theirs.includes(seat.snapshotKey), "nor the key that opens its page");
 console.log("3 ok: the maintainer asked the live session and got its answer, their own coffeehouse untouched");
 
+// 3c. The share's row offers Anay a choice for the maintainer.
+const house = path.basename(saved.folder);
+const allow = (name, how) => hookRun(anayHome, "share-allow", house, name, how).ok;
+assert.equal(allow("Nobody", "drive"), false, "only someone who wrote there");
+// This build may be older than the first that can drive: a visitor on it is
+// offered Talk only. A newer one is stood in for by the version their
+// message carries.
+const hostStore = new Store(anayHome, saved.folder);
+const sentFrom = hostStore.messages().filter((m) => m.from === "Maintainer").map((m) => m.version);
+assert.ok(sentFrom.length && sentFrom.every(Boolean), "each message says what sent it");
+const msgFile = path.join(hostStore.dir, "messages.jsonl");
+const setVersion = (v) => fs.writeFileSync(msgFile, fs.readFileSync(msgFile, "utf8").split("\n").map((l) => (l.includes('"from":"Maintainer"') ? l.replace(/"version":"[^"]*"/, `"version":"${v}"`) : l)).join("\n"));
+setVersion("0.1.70");
+assert.equal(allow("Maintainer", "drive"), false, "an older Coffeehouse can only talk");
+setVersion(DRIVE_SINCE);
+assert.equal(allow("Maintainer", "drive"), true);
+assert.equal(shares(anayHome)[0].visitors.Maintainer, "drive");
+
+// Their message wakes Anay's session with their words as the prompt.
+const driving = them.ok("message_session", { message: "Rename the guard to isEmpty and run the tests." });
+await until("the maintainer's message to wake the session", async () => linksOf("s-anay")[0]?.wake > link1.wake);
+const [link2] = linksOf("s-anay");
+assert.equal(link2.drive, true);
+const driven = hookRun(anayHome, "wake", String(link2.wake), `--link=s-anay/${room}`);
+assert.equal(driven.claimed, true);
+assert.equal(driven.drive, true);
+assert.equal(driven.line, driveLine({ from: "Maintainer", text: "Rename the guard to isEmpty and run the tests.", topic: share.topic, host: "Anay" }));
+assert.match(driven.rules, /Maintainer/);
+
+// The turn, as Claude Code writes it: their line, a command and its output,
+// the answer, and the turn's end.
+const at = "2026-12-21T10:00:00Z";
+const turnLines = [
+  { type: "user", message: { role: "user", content: driven.line }, timestamp: at },
+  { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Renaming it, then the tests." }, { type: "tool_use", id: "t-run", name: "Bash", input: { command: "npm test", description: "Run the tests" } }] }, timestamp: at },
+  { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t-run", content: "pass 12\nfail 0" }] }, timestamp: at },
+  { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Done: the guard is isEmpty and all 12 tests pass." }] }, timestamp: at },
+  { type: "system", subtype: "turn_duration", durationMs: 4000, timestamp: at },
+];
+fs.appendFileSync(transcript, turnLines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+const reply = await driving;
+assert.match(reply, /^Anay's session ran your message as a turn of its own, and says:/);
+assert.match(reply, /Done: the guard is isEmpty and all 12 tests pass\./);
+
+// What it did reached the maintainer, command and output included.
+const [visit] = JSON.parse(fs.readFileSync(path.join(theirHome, "visits.json"), "utf8"));
+const work = new Store(theirHome, visit.folder).work().map((w) => JSON.parse(w.body).entries).flat();
+const ran2 = work.find((e) => e.kind === "tool");
+assert.deepEqual([ran2.input.command, ran2.result], ["npm test", "pass 12\nfail 0"]);
+assert.equal(work.find((e) => e.kind === "user")?.by, "Maintainer", "their words, under their name");
+assert.ok(!JSON.stringify(work).includes("coffeehouse__"), "no Coffeehouse steps");
+assert.ok(!JSON.stringify(work).includes("after the preview"), "nor what the session did between the preview and the yes");
+
+// The page, sealed again with the same key, now has the turn.
+await until("the page to be sealed again with the turn", async () => {
+  const r = await fetch(new URL(`/rooms/${room}/snapshot`, relayUrl));
+  const page = await openSnapshot((await r.json()).data, seat.snapshotKey);
+  return page.entries.some((e) => e.kind === "user" && e.by === "Maintainer");
+});
+console.log("3c ok: an allowed visitor drove the session, and what it did streamed to them and to the page");
+
 // 3b. A share as an earlier version left it: no `live`, its page under the
 // older name, and no session linked to it.
 const beforeHome = path.join(root, "before-home");
 fs.mkdirSync(beforeHome);
 const maker = await session(beforeHome, repo, relay);
 note(beforeHome);
-await maker.ok("share_session", share);
-note(beforeHome);
-const beforeCode = /https:\/\/site\.test\/s#(\S+)/.exec(await maker.ok("share_session", { ...share, confirm: true }))[1];
+// Asked to share, it shares at once: no preview.
+const beforeCode = /https:\/\/site\.test\/s#(\S+)/.exec(await maker.ok("share_session", share))[1];
 await maker.client.close();
 const [{ live, expiresAt, answered, ...older }] = shares(beforeHome);
 fs.writeFileSync(path.join(beforeHome, "shares.json"), JSON.stringify([older]));
@@ -258,9 +320,7 @@ const oldHome = path.join(root, "old-home");
 fs.mkdirSync(oldHome);
 const onOld = await session(oldHome, repo, `http://127.0.0.1:${old.address().port}`);
 note(oldHome);
-await onOld.ok("share_session", share);
-note(oldHome);
-const refused = await onOld.call("share_session", { ...share, confirm: true });
+const refused = await onOld.call("share_session", share);
 assert.equal(refused.isError, true);
 assert.match(refused.text, /doesn't keep shared sessions yet/);
 assert.deepEqual(shares(oldHome), []);

@@ -180,7 +180,7 @@ test("the share's preview page reads as visitors would read it, escaped, and is 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ch-preview-"));
   const entries = [
     { kind: "user", text: "<script>x</script> why?" },
-    { kind: "tool", tool: "Read", input: { file_path: "src/<b>.js" }, result: "what came back" },
+    { kind: "tool", tool: "Read", input: { file_path: "src/<b>.js" }, result: "what <u>came</u> back" },
     { kind: "assistant", text: "**Because** of `<i>`.\n\n[x](https://e.example/\"onclick=)\n\n- one <img src=x>" },
     { kind: "user", text: "fix it then" },
   ];
@@ -194,7 +194,7 @@ test("the share's preview page reads as visitors would read it, escaped, and is 
   assert.match(html, /<strong>Because<\/strong> of <code>&lt;i&gt;<\/code>/);
   assert.match(html, /Worked through 1 step</);
   assert.match(html, /Read src\/&lt;b&gt;\.js/);
-  assert.doesNotMatch(html, /what came back/);
+  assert.match(html, /<summary>Read src\/&lt;b&gt;\.js<\/summary><pre class="out">what &lt;u&gt;came&lt;\/u&gt; back<\/pre>/, "what came back, folded under the step and escaped");
   assert.equal(html.match(/Directly ask Anay’s Claude session/g).length, 2, "beside the session and at its end");
   assert.equal(html.match(/npx -y @trailhq\/coffeehouse@latest join X/g).length, 2);
   assert.equal(html.match(/\/coffeehouse:join X/g).length, 2);

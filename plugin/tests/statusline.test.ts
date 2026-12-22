@@ -2036,8 +2036,9 @@ test('a wake says nothing of whether the person is there, and nor does a note fe
 })
 
 const SHARE = 'mcp__plugin_coffeehouse_coffeehouse__share_session' as const
-const PREVIEW = { tool: SHARE, topic: 'the parser crash', summary: 'Found it; three ways to fix it.' }
-const CONFIRM = { ...PREVIEW, confirm: true }
+const SHARE_NOW = { tool: SHARE, topic: 'the parser crash', summary: 'Found it; three ways to fix it.' }
+const PREVIEW = { ...SHARE_NOW, preview: true }
+const CONFIRM = { ...SHARE_NOW, confirm: true }
 
 test("a share is told the session's own transcript and id through the store, and its input is left as the agent wrote it", async ($, on) => {
   // Claude Code's auto mode refuses a call whose input a hook changed, so
@@ -2079,18 +2080,23 @@ test("a share can't be confirmed in the turn that previewed it, since the person
   expect(shown.sends).toEqual([SHARE, SHARE])
 })
 
-test("a share is confirmed only in a turn the person typed", async ($, on) => {
+test("a share is made only in a turn the person typed, with or without a preview first", async ($, on) => {
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
   on('session.info', () => ({ value: { transcriptPath: '/u/.claude/projects/-work-app/s1.jsonl' } }))
-  engine(on, [NONE], 0)
+  const shown = engine(on, [NONE], 0)
   await start($)
+  // Asking to share is the yes: it shares in that turn.
+  await $.prompt.submit({ text: 'share this session', turnId: 't1', wait: false, origin: { kind: 'composer' } })
   await $.turn.start({ text: 'share this session', turnId: 't1' })
+  expect((await $.tool.call(SHARE_NOW)).deny).toBe(undefined)
   expect((await $.tool.call(PREVIEW)).deny).toBe(undefined)
-  await $.turn.complete({ answer: 'Share it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await $.turn.complete({ answer: 'Shared.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
   // A background task's turn: nobody typed it.
   await $.turn.start({ text: 'a background task finished', turnId: 't2' })
+  expect((await $.tool.call(SHARE_NOW)).deny).toContain("wasn't started by your user")
   expect((await $.tool.call(CONFIRM)).deny).toContain("wasn't started by your user")
+  expect(shown.sends).toEqual([SHARE, SHARE])
 })
 
 test("a subagent can't share the session", async ($, on) => {

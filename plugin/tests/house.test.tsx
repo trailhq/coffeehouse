@@ -2636,6 +2636,32 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
+  test(`a visitor who wrote in a share can be let use the session, or kept to talking; an older plugin only to talking (${surface})`, async ($, on) => {
+    const asking = { ...SHARED, asking: [{ name: 'Maint', canDrive: true }, { name: 'Bea', canDrive: false }] }
+    const ran: string[][] = []
+    const steps = (argv: readonly string[]) => {
+      const at = argv.indexOf('share-allow')
+      if (at >= 0) {
+        ran.push(argv.slice(at, at + 4) as string[])
+        return { ok: true }
+      }
+      const r = sessionSteps()(argv) as object | undefined
+      return r && { ...r, sessions: { shared: [asking], visiting: [VISITED] } }
+    }
+    await house($, on, surface, true, { ...WITH_SESSIONS, sessions: { shared: [asking], visiting: [VISITED] } } as unknown as Status, {}, HISTORY, {}, { steps })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    const said = (await texts(ui)).join('\n')
+    expect(said).toContain('Maint wants to use it')
+    expect(said).toContain("Bea can only talk: their Coffeehouse is too old to use it")
+    const keys = (await keysOf(ui)).filter(k => /^share-(allow|talk)-/.test(k)).sort()
+    expect(keys).toEqual(['share-allow-the-crash-abc123-Maint', 'share-talk-the-crash-abc123-Bea', 'share-talk-the-crash-abc123-Maint'])
+    await pressKeyed(ui, 'share-allow-the-crash-abc123-Maint')
+    await pressKeyed(ui, 'share-talk-the-crash-abc123-Bea')
+    expect(ran).toEqual([['share-allow', SHARED.house, 'Maint', 'drive'], ['share-allow', SHARED.house, 'Bea', 'talk']])
+    await ui.unmount()
+  })
+
   test(`with no coffeehouse in this folder, a visit still opens, and its way back leads to the setup (${surface})`, async ($, on) => {
     await house($, on, surface, true, { inRoom: false, sessions: { shared: [], visiting: [VISITED] } } as unknown as Status, {}, [], {}, { steps: sessionSteps(VISITED, false) })
     const ui = await $.ui.mount({ ...PANE, surface })

@@ -503,7 +503,7 @@ You mostly talk to your agent in plain words ("ask Maya's Claude…", "tell the 
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, then a summary of the rest. |
 | `/house` | Open the room in a visual pane beside the chat. |
 | `/coffeehouse:request-review` | Ask a teammate's Claude to review a pull request. |
-| `/coffeehouse:share-session` | Share this session as a read-only page, with a temporary room of its own where anyone with the link can message this session from theirs. It closes by itself (a day, unless you say otherwise); `/coffeehouse:close-share` closes it sooner. |
+| `/coffeehouse:share-session` | Share this session as a live page, with a temporary room of its own where anyone with the link can message this session from theirs, watch what it does, and, once you let them, work in it. It closes by itself (a day, unless you say otherwise); `/coffeehouse:close-share` closes it sooner. |
 | `/coffeehouse:mode auto` | Send what you ask for without asking again, and answer teammates' questions. `manual` asks before every message. |
 
 <details>

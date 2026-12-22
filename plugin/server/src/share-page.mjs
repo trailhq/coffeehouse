@@ -48,7 +48,14 @@ const ask = (text) =>
 
 function part(p) {
   if (p.kind === "reply") return `<div class="say">${prose(p.text)}</div>`;
-  const rows = p.rows.map((r) => (r.step === undefined ? `<li class="note">${prose(r.note)}</li>` : `<li class="step">${esc(r.step)}</li>`)).join("");
+  if (p.kind === "wait") return `<p class="wait">${esc(p.text)}</p>`;
+  // A step with its command and the start of what came back, when the
+  // snapshot has them: the step's name, and opened, the rest.
+  const step = (r) =>
+    r.command || r.result
+      ? `<li class="step"><details><summary>${esc(r.step)}</summary>${r.command ? `<pre class="cmd">${esc(r.command)}</pre>` : ""}${r.result ? `<pre class="out${r.error ? " err" : ""}">${esc(r.result)}</pre>` : ""}</details></li>`
+      : `<li class="step">${esc(r.step)}</li>`;
+  const rows = p.rows.map((r) => (r.step === undefined ? `<li class="note">${prose(r.note)}</li>` : step(r))).join("");
   return `<details class="fold"><summary>Worked through ${p.steps} step${p.steps === 1 ? "" : "s"}</summary><ul class="work">${rows}</ul></details>`;
 }
 
@@ -81,7 +88,7 @@ a{color:var(--ink)}h1,h2,h3{color:var(--ink);font-weight:600}
 .say ul,.say ol{margin:12px 0;padding-left:22px}.say li{margin:6px 0;white-space:pre-line}blockquote{margin:12px 0;color:var(--muted);white-space:pre-line}
 .reply code{padding:1px 5px;background:var(--card-2);color:var(--ink);font:400 .87em/1.5 var(--mono)}pre{margin:16px 0;padding:14px 16px;overflow-x:auto;background:var(--card);border:1px solid var(--line);font:400 13px/1.6 var(--mono);overflow-wrap:normal}
 .wide{overflow-x:auto;margin:16px 0}table{border-collapse:collapse;font-size:14.5px;overflow-wrap:normal}th,td{padding:9px 14px 9px 0;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}th{color:var(--ink)}
-.fold{margin:18px 0}.fold summary{cursor:pointer;color:var(--muted);font-size:14.5px}.work{margin:8px 0 26px;padding:16px 20px;background:var(--card);list-style:none;font-size:14.5px;line-height:1.5}.step{padding:3px 0 3px 17px;color:var(--muted)}.note:not(:first-child){margin-top:18px}.note+.step{margin-top:8px}
+.fold{margin:18px 0}.fold summary{cursor:pointer;color:var(--muted);font-size:14.5px}.work{margin:8px 0 26px;padding:16px 20px;background:var(--card);list-style:none;font-size:14.5px;line-height:1.5}.step{padding:3px 0 3px 17px;color:var(--muted)}.note:not(:first-child){margin-top:18px}.note+.step{margin-top:8px}.step summary{cursor:pointer}.cmd,.out{margin:6px 0;padding:8px 10px;font:12.5px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(127,127,127,.08);border-radius:6px}.cmd::before{content:"$ ";opacity:.5}.out{max-height:22em;overflow:auto}.err{border-left:3px solid #c0392b}
 .side{grid-column:2;grid-row:1/3}.stick{position:sticky;top:60px;max-height:calc(100vh - 80px);overflow-y:auto}
 .cta h2{margin:0;font-size:18px;line-height:1.35}.cta h3{margin:20px 0 0;font-size:14.5px}.cta p{margin:2px 0 9px;color:var(--muted);font-size:13.5px;line-height:1.45}
 .cmd{padding:10px 12px;border:1px solid var(--line-2);background:var(--card);color:var(--ink);font:400 12.5px/1.5 var(--mono)}

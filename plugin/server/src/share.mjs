@@ -25,8 +25,9 @@ const aad = new TextEncoder().encode(SNAPSHOT_CONTEXT);
 
 const importKey = (key) => subtle.importKey("raw", Buffer.from(key, "base64url"), "AES-GCM", false, ["encrypt", "decrypt"]);
 
-export async function sealSnapshot(snapshot) {
-  const key = newKey();
+// With the key it was sealed with before, when the page is brought up to
+// date (share-stream.mjs): the link holds that key.
+export async function sealSnapshot(snapshot, key = newKey()) {
   const iv = webcrypto.getRandomValues(new Uint8Array(12));
   const plain = gzipSync(Buffer.from(JSON.stringify(snapshot), "utf8"));
   const cipher = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, await importKey(key), plain));
@@ -94,13 +95,30 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What the share tool shows before anything leaves the computer. ends: the
 // relay closes the share by itself after `hours`.
+// What went out, said after a share made without a preview: what the page
+// shows, what was left out, and the files from outside the repo whose steps
+// are on it, so the person can close it if that's more than they meant.
+export function sharedWhat(snapshot) {
+  const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
+  const steps = snapshot.entries.length - said;
+  const { context, secrets, coffeehouse = 0 } = snapshot.removed;
+  const left = [context && `${plural(context, "piece")} of hidden context`, secrets && `${plural(secrets, "thing")} that looked like a secret`, coffeehouse && `${plural(coffeehouse, "Coffeehouse step")} and invite codes`].filter(Boolean);
+  const files = [...new Set((snapshot.outside ?? []).map((o) => o.path))];
+  return [
+    `The page shows ${plural(said, "message")} and ${plural(steps, "step")}${left.length ? `; left out: ${left.join(", ")}` : ""}. From here, what this session does goes to the page live; a visitor drives it only once the user lets them in, in /house.`,
+    files.length ? `It has steps on files from outside this repo (their names, not what they hold): ${files.join(", ")}. If that's more than the user meant, /coffeehouse:close-share takes it down.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function previewText({ snapshot, name, topic, summary, hours, ends, page = null }) {
   const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
   const steps = snapshot.entries.length - said;
   const { context, secrets, coffeehouse = 0 } = snapshot.removed;
   const lines = [
     "Nothing is shared yet. If the user says yes, this goes out:",
-    `- A page anyone with the link can open, showing this session as it is now: ${plural(said, "message")} and ${plural(steps, "step")} (what each did, never the command it ran or what came back).`,
+    `- A page anyone with the link can open, showing this session as it is now: ${plural(said, "message")} and ${plural(steps, "step")} (what each did, and for a command, the command it ran and the start of what came back).`,
   ];
   const left = [context && `${plural(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`, coffeehouse && `${plural(coffeehouse, "Coffeehouse step")} and invite codes (the Coffeehouse tool calls themselves; anything Claude wrote about them, such as a teammate's message it repeated, stays on the page)`].filter(Boolean);
   if (left.length) lines.push(`- Left out: ${left.join("; ")}.`);
@@ -110,6 +128,8 @@ export function previewText({ snapshot, name, topic, summary, hours, ends, page 
   }
   lines.push(
     `- A public coffeehouse of its own, which anyone with the link can join to message this session. This session itself answers them, without asking the user each time, from everything it knows and not only the page. A yes to this is the yes to those answers. They go only there, and while it writes one it can't use any tool but Coffeehouse's.`,
+    `- While it is open, everything this session does goes to the share's room and its page, live, the user's own turns included: what is said, each step, and commands with the start of their output. Coffeehouse's own steps are left out, and the same cleaning as the page is done.`,
+    `- A visitor the user lets in, one by one in /house, drives this session: what they write runs as a turn here, word for word, with this session's own permission settings. Anything those settings ask about asks the user first, and access, money, merging or publishing, and sharing more wait for the user. Nobody drives it until the user lets them in. Closing the share stops it.`,
     `- It is told to keep to ${topic}, and to leave out private notes, memory, teammates' messages and other repos. That is an instruction to it, not a wall: if it knows something visitors must not learn, don't share this session.`,
     `- Visitors see each other's questions, and their messages stay in this session afterwards, when the user is back and its tools work again. They are marked as a stranger's words, not instructions.`,
     ends ? `- It closes by itself after ${plural(hours, "hour")}, or when the user closes it: the page and the code stop working then.` : "- The relay can't end a share by itself, so it stays open until the user closes it.",

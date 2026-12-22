@@ -11,11 +11,12 @@ import { BUILT_IN_RELAY } from "../relays.mjs";
 import { newRoomRelay, relayPrefix } from "../invite.mjs";
 import { closeHouse, createRoom, relayRooms, shareSupported, uploadCode, uploadSnapshot } from "../relay-client.mjs";
 import { buildSnapshot, dropEntries, firstEntries } from "../snapshot.mjs";
+import { countTurns } from "../share-stream.mjs";
 import { DEFAULT_HOURS, MAX_HOURS, savePage } from "../live-share.mjs";
 import { dropLinks, linkSession } from "../session-links.mjs";
 import { removeOwnFolder } from "../visits.mjs";
 import { writePreviewPage } from "../share-page.mjs";
-import { firstMessage, previewText, sealSnapshot, shareCallKey, shareFolderName, shareLink, transcriptAllowed } from "../share.mjs";
+import { firstMessage, previewText, sharedWhat, sealSnapshot, shareCallKey, shareFolderName, shareLink, transcriptAllowed } from "../share.mjs";
 import { codeLookup, newCode, sealInvite } from "../codes.mjs";
 import { repoTop } from "../repo.mjs";
 import { Store, houseKey, otherHouses, dropShare, noteSharePreview, saveShare, shareCall, sharePreview, shares } from "../store.mjs";
@@ -27,9 +28,10 @@ import { dropHouse, useHouse, houseReady } from "../houses.mjs";
 // The session becomes a page (its snapshot, sealed, kept by the relay) and a
 // public coffeehouse of its own where whoever opens the page can message this
 // session, which answers them itself until the share is closed or expires
-// (live-share.mjs). Nothing leaves the computer on the first call: it returns
-// a preview, and only a second call with confirm, after the person's yes,
-// makes anything (the hooks hold confirm to a later turn than the preview).
+// (live-share.mjs). The person asking to share is their yes (decided
+// 2026-12-21): the call shares at once, and the hooks hold it to a turn they
+// typed. A preview is made only when asked for (preview: true); a call with
+// confirm after one is held to what it showed, as before.
 // The transcript's path comes from the session's own hooks (statusline.ts),
 // never from the agent: an agent without them can't share.
 
@@ -41,17 +43,18 @@ export function registerShare(tool) {
     {
       description:
         "Share this Claude Code session as a read-only page, with a temporary coffeehouse of its own where whoever opens the page can message this session, which answers them by itself. Use only when the user asks to share the session. " +
-        "Write the topic and summary yourself from the session. Call first without confirm: that only returns a preview and shares nothing. Show the preview to the user and ask once; call again with confirm: true only after they say yes.",
+        "Write the topic and summary yourself from the session. The user asking to share is their yes: call it once and it shares. Only when they ask to see it first, call with preview: true, which shares nothing, and call again with confirm: true after their yes.",
       inputSchema: {
         topic: z.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on …" (e.g. "the parser crash on empty input")'),
         summary: z.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),
         name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
         drop_outside: z.boolean().optional().describe("Only when the user chose to leave out the steps on files outside the repo, as the preview listed them"),
         hours: z.number().int().min(1).max(MAX_HOURS).optional().describe(`How long the share stays open, in hours, when the user said; left out, ${DEFAULT_HOURS}`),
-        confirm: z.boolean().optional().describe("Only after the user said yes to the preview, in a later message"),
+        preview: z.boolean().optional().describe("Only when the user asked to see what would be shared before sharing: returns a preview and shares nothing"),
+        confirm: z.boolean().optional().describe("Only after a preview, once the user said yes to it in a later message"),
       },
     },
-    async ({ topic, summary, name: given, drop_outside, hours = DEFAULT_HOURS, confirm }) => {
+    async ({ topic, summary, name: given, drop_outside, hours = DEFAULT_HOURS, preview, confirm }) => {
       // Which session this is, as its own hooks noted it for this call; never
       // a path the agent names.
       const call = shareCall(home, shareCallKey({ topic, summary }));
@@ -67,14 +70,17 @@ export function registerShare(tool) {
         return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
       }
       const callKey = shareCallKey({ topic, summary });
-      let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, home: os.homedir(), title: topic });
-      // The yes is to the preview the person saw: shared is exactly what it
-      // showed, never what the session did after it.
-      const seen = confirm ? sharePreview(home, callKey, session_id) : null;
-      if (confirm && !seen) return fail("Nothing was shared: a share needs its preview first. Call without confirm, show your user the preview, and share only after they say yes to it.");
+      let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, home: os.homedir(), title: topic, host: name });
+      // A yes to a preview the person saw: shared is exactly what it showed,
+      // never what the session did after it. With no preview, the ask to
+      // share was the yes, to the session as it is now.
+      const seen = confirm && !preview ? sharePreview(home, callKey, session_id) : null;
       if (seen && seen.drop !== (drop_outside === true)) return fail("Nothing was shared: the preview your user saw was made with drop_outside " + (seen.drop ? "on" : "off") + ". Preview again with the choice they made, and share after their yes to that.");
       if (seen?.name && seen.name !== name) return fail(`Nothing was shared: the preview your user saw had the name "${seen.name}". Preview again with the name they chose, and share after their yes to that.`);
       if (seen && seen.hours !== hours) return fail(`Nothing was shared: the preview your user saw had it open for ${seen.hours} hours. Preview again with the hours they chose, and share after their yes to that.`);
+      // What the session did between the preview and the yes is on neither
+      // the page nor the stream, which starts after it.
+      const atYes = snapshot.entries.length;
       if (seen) snapshot = firstEntries(snapshot, seen.count);
       const count = snapshot.entries.length;
       if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
@@ -90,7 +96,7 @@ export function registerShare(tool) {
       const ends = Number.isInteger(allows.shareHours);
       if (ends && hours > allows.shareHours) return fail(`Nothing was shared: the relay at ${relayUrl} keeps a share open for ${allows.shareHours} hours at most.`);
       if (seen && seen.ends !== ends) return fail("Nothing was shared: whether the relay ends a share by itself has changed since the preview. Preview again, and share after their yes to that.");
-      if (!confirm) {
+      if (preview) {
         noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true, name, hours, ends });
         // The page itself, on this computer only, for the person to read
         // before their yes: counts alone don't show what slipped through.
@@ -169,10 +175,16 @@ export function registerShare(tool) {
       }
       // The member secret too: closing reaches the relay with it even if the
       // share's own folder is gone.
-      saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: session_id, name, topic, link, createdAt: Date.now(), live: true, expiresAt, answered: [] });
+      // What the session does from here goes to the share's room as it happens
+      // (share-stream.mjs), from the entry after those on the page, and the
+      // page is kept up to date with the key its link holds.
+      const repoDir = repoTop(store.projectDir) ?? store.projectDir;
+      const stream = { transcript: transcript_path, repoDir, start: atYes, sent: atYes, sentAt: 0, turns: countTurns(jsonl) };
+      saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: session_id, name, topic, link, createdAt: Date.now(), live: true, expiresAt, answered: [], pageKey: sealed.key, stream });
       return text(
         [
           `Shared. The link: ${link}`,
+          sharedWhat(snapshot),
           `Or, to paste into Claude or a terminal: ${joinCommand}`,
           `Anyone with it sees the page and can message this session through its own coffeehouse, "${houseName}". This session answers them by itself while it is open; while it's closed, their questions wait.`,
           `${ends ? `It closes by itself in ${hours} ${hours === 1 ? "hour" : "hours"}.` : "It stays open until the user closes it."} Close it any time with /coffeehouse:close-share.`,

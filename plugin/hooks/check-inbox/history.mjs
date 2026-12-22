@@ -1,7 +1,9 @@
 // The room pane's History.
 
 import { agentName } from "../../server/src/agent.mjs";
-import { closesAsk, isPlainName } from "../../server/src/store.mjs";
+import { closesAsk, homeDir, isPlainName } from "../../server/src/store.mjs";
+import { workRows } from "../../server/src/share-work.mjs";
+import { visits } from "../../server/src/visits.mjs";
 import { emit, room, store } from "./setup.mjs";
 import { ago, personBadge, whole } from "./shared.mjs";
 
@@ -49,5 +51,24 @@ function printHistory() {
       agent: agentName(m.client),
       ...personBadge(isPlainName(m.from) ? m.from : "a teammate"),
     }));
+  // In a session the person visits, what that session did as it did it
+  // (share-work.mjs), among what was said, newest first.
+  const visit = visits(homeDir()).find((v) => v.room === room.room);
+  if (visit) {
+    const work = workRows(store.work().filter((w) => w.from === visit.host), { me: room.name }).map((r) => ({
+      seq: r.seq,
+      from: r.from,
+      kind: "tell",
+      to: [],
+      ago: ago(now - r.at),
+      minutes: Math.max(0, Math.round((now - r.at) / 60000)),
+      at: r.at,
+      body: whole(r.body),
+      reactions: [],
+      work: true,
+    }));
+    emit({ messages: [...messages, ...work].sort((a, b) => b.seq - a.seq).slice(0, HISTORY_MAX * 4) });
+    return;
+  }
   emit({ messages });
 }

@@ -26,6 +26,8 @@ const ASKED_FILE = "asked-reviews.json";
 export const ASKED_HOLD_MS = 60_000;
 
 export const KINDS = ["tell", "ask", "answer"];
+// A shared session's work as it happens (share-stream.mjs): not a message.
+export const WORK = "work";
 // A reaction to a teammate's message: done (✓, dealt with; it closes their
 // question) or seen (👀, on it); none takes the person's reaction back
 // (Undo). Sealed as a message of its own kind, which plugins from before
@@ -1046,7 +1048,9 @@ function safeSameRelay(a, b) {
 // under <home>/shares, never the repo's: sharing writes nothing to the repo.
 // session is the Claude Code session that shared it, the one woken to
 // answer there. A live share (live-share.mjs) adds live: true, expiresAt
-// (null when its relay can't end one) and answered, when it last answered.
+// (null when its relay can't end one) and answered, when it last answered;
+// visitors, who the host let drive it; and pageKey and stream, for sending
+// what the session does as it does it (share-stream.mjs).
 const SHARES_FILE = "shares.json";
 
 export function shares(home) {
@@ -1772,6 +1776,23 @@ export class Store {
       if (message.seq > lastSeq) this.updateState((s) => (message.seq > s.lastSeq ? { lastSeq: message.seq } : null));
       return true;
     });
+  }
+
+  // What a shared session sends as it works (share-stream.mjs), kept apart
+  // from the room's messages: nothing that reads messages (the inbox,
+  // unread, questions, wakes) ever counts one. { seq, from, ts, body }.
+  appendWork(work) {
+    this.ensureDir();
+    return this.withLock("append.lock", () => {
+      if (this.readLines("work.jsonl").some((w) => w.seq === work.seq)) return false;
+      fs.appendFileSync(this.file("work.jsonl"), JSON.stringify({ seq: work.seq, from: work.from, ts: work.ts, body: String(work.body) }) + "\n", { mode: FILE_MODE });
+      if (work.seq > this.state().lastSeq) this.updateState({ lastSeq: work.seq });
+      return true;
+    });
+  }
+
+  work() {
+    return this.readLines("work.jsonl");
   }
 
   // Runs fn while holding a lock file shared by this folder's processes. A
