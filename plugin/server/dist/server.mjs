@@ -64933,12 +64933,8 @@ function shareCallKey({ topic, summary }) {
   const t = (v) => typeof v === "string" ? v.trim() : "";
   return createHash7("sha256").update(JSON.stringify([t(topic), t(summary)])).digest("base64url");
 }
-function firstMessage({ name, topic, summary }) {
-  return `${name} invited you to collaborate on ${topic}.
-
-${summary}
-
-You can talk with ${name} and their Claude session here.`;
+function firstMessage({ name, topic }) {
+  return `${name} invited you to collaborate on ${topic}.`;
 }
 function transcriptAllowed(file2, { env = process.env, home: home2 = os6.homedir() } = {}) {
   if (typeof file2 !== "string" || !path15.isAbsolute(file2) || !file2.endsWith(".jsonl")) return false;
@@ -65369,6 +65365,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
   const removed = { context: 0, secrets: 0, coffeehouse: 0 };
   const entries2 = [];
   const counts = [];
+  const turnEnds = [];
   let woken = false;
   const add = (entry) => {
     if (entry.kind === "user") woken = false;
@@ -65415,6 +65412,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
       aiTitle = o.aiTitle;
       continue;
     }
+    if (o?.type === "system" && o.subtype === "turn_duration") turnEnds.push(entries2.length);
     if (o?.type === "attachment" || o?.type === "system") {
       removed.context++;
       continue;
@@ -65477,6 +65475,7 @@ function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null, h
     outside: outside.map((o) => ({ ...o, path: local(o.path) }))
   };
   Object.defineProperty(snapshot, "counts", { value: counts, enumerable: false });
+  Object.defineProperty(snapshot, "turnEnds", { value: turnEnds, enumerable: false });
   return snapshot;
 }
 function localPaths(repoDir, home2) {
@@ -65524,6 +65523,10 @@ function outsideOf(entries2, inputs, repoDir, home2) {
 function firstEntries(snapshot, count) {
   const removed = snapshot.counts?.[count] ?? snapshot.removed;
   return { version: snapshot.version, title: snapshot.title, entries: snapshot.entries.slice(0, count), removed, outside: snapshot.outside.filter((o) => o.index < count) };
+}
+function beforeShareTurn(snapshot, count = snapshot.entries.length) {
+  const start = Math.max(0, ...(snapshot.turnEnds ?? []).filter((n) => n <= count));
+  return snapshot.entries.slice(start, count).some((e) => e.kind === "tool") ? count : start;
 }
 function dropEntries(snapshot, indexes) {
   const drop = new Set(indexes);
@@ -65777,12 +65780,43 @@ var WORK_MAX_CHARS = 4e4;
 var PAGE_TRIES = 8;
 var bytes = (s) => Buffer.byteLength(s, "utf8");
 var CUT = "\n\u2026 (cut: too long to send)";
-function fit(entry) {
-  if (bytes(JSON.stringify({ entries: [entry] })) <= WORK_MAX_CHARS) return entry;
+var PIECE_BYTES = WORK_MAX_CHARS - 4e3;
+var MAX_PIECES = 40;
+function splitText(text2) {
+  const out = [];
+  let rest = text2;
+  while (rest) {
+    let lo = 1;
+    let hi = Math.min(rest.length, PIECE_BYTES);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (bytes(JSON.stringify(rest.slice(0, mid))) <= PIECE_BYTES) lo = mid;
+      else hi = mid - 1;
+    }
+    let n = lo;
+    if (n < rest.length) {
+      const line = rest.lastIndexOf("\n", n - 1) + 1;
+      if (line > n / 2) n = line;
+      const c = rest.charCodeAt(n - 1);
+      if (n > 1 && c >= 55296 && c <= 56319) n--;
+    }
+    out.push(rest.slice(0, n));
+    rest = rest.slice(n);
+  }
+  return out;
+}
+function pieces(entry) {
+  if (bytes(JSON.stringify({ entries: [entry] })) <= WORK_MAX_CHARS) return [entry];
+  if (entry.kind !== "tool" && typeof entry.text === "string") {
+    let parts = splitText(entry.text);
+    if (parts.length > MAX_PIECES) parts = [...parts.slice(0, MAX_PIECES - 1), parts[MAX_PIECES - 1] + CUT];
+    const last = parts.length - 1;
+    return parts.map((text2, i) => ({ ...entry, text: text2, ...i > 0 && { cont: true }, ...i < last && { more: true } }));
+  }
   const out = { ...entry };
   for (const k of ["text", "result"]) if (typeof out[k] === "string") out[k] = out[k].slice(0, WORK_MAX_CHARS / 8) + CUT;
   if (out.input) out.input = Object.fromEntries(Object.entries(out.input).map(([k, v]) => [k, typeof v === "string" ? v.slice(0, 2e3) : v]));
-  return out;
+  return [out];
 }
 function chunk(entries2) {
   const out = [];
@@ -65797,10 +65831,15 @@ function chunk(entries2) {
   if (now.length || !out.length) out.push(now);
   return out;
 }
-function nextWork({ entries: entries2, stream, now, turns, roomSeq }) {
-  const s = { sent: 0, sentAt: 0, turns: 0, ...stream };
+function nextWork({ entries: entries2, stream, now, turns, turnEnds = [], roomSeq }) {
+  let s = { sent: 0, sentAt: 0, turns: 0, ...stream };
   const none = { bodies: [], stream: s, upload: false };
   if (s.stopped) return none;
+  if (s.skipTurn) {
+    if (turnEnds.length <= s.turns) return none;
+    const after = Math.max(s.sent, turnEnds[s.turns]);
+    s = { ...s, sent: after, start: Math.max(s.start ?? 0, after), turns: s.turns + 1, skipTurn: false };
+  }
   if (roomSeq >= WORK_STOP_AT) return { bodies: [JSON.stringify({ entries: [], stop: "full" })], stream: { ...s, stopped: true, turns }, upload: false };
   const ended = turns > s.turns;
   let ready = entries2.slice(s.sent);
@@ -65810,7 +65849,7 @@ function nextWork({ entries: entries2, stream, now, turns, roomSeq }) {
     ready = ready.slice(0, k);
   }
   if (!ended && (!ready.length || now - s.sentAt < WORK_EVERY_MS)) return none;
-  const parts = chunk(ready.map(fit));
+  const parts = chunk(ready.flatMap(pieces));
   const bodies = parts.map((p, i) => JSON.stringify({ entries: p, ...ended && i === parts.length - 1 && { end: true } }));
   return { bodies, stream: { ...s, sent: s.sent + ready.length, sentAt: now, turns }, upload: ended };
 }
@@ -65824,7 +65863,7 @@ async function freshPage({ share, entries: entries2, upload }) {
   } catch {
     return "no page";
   }
-  const { outside: _o, ...meta3 } = page;
+  const { outside: _o, summary: _s, ...meta3 } = page;
   const since = entries2.slice(share.stream.start ?? 0);
   const all = [...page.entries ?? [], ...since];
   const starts = all.flatMap((e, i) => e.kind === "user" ? [i] : []);
@@ -65857,11 +65896,11 @@ async function streamShare({ home: home2, share, store: store2, send, upload, no
   }
   const whole = text2.slice(0, text2.lastIndexOf("\n") + 1);
   const snapshot = buildSnapshot(whole, { repoDir: stream.repoDir ?? null, home: os8.homedir(), host: share.name });
-  const out = nextWork({ entries: snapshot.entries, stream, now, turns: countTurns(whole), roomSeq: store2.state().lastSeq ?? 0 });
+  const out = nextWork({ entries: snapshot.entries, stream, now, turns: countTurns(whole), turnEnds: snapshot.turnEnds, roomSeq: store2.state().lastSeq ?? 0 });
   for (const body of out.bodies) await send({ kind: WORK, body, sentBy: "automatic" });
   const caughtUp = out.stream.sent >= snapshot.entries.length && whole.length === text2.length;
   updateShare(home2, share.room, (s) => ({ ...s, stream: { ...s.stream, ...out.stream, size: caughtUp ? bytes(text2) : null } }));
-  if (out.upload) await freshPage({ share, entries: snapshot.entries, upload });
+  if (out.upload) await freshPage({ share: { ...share, stream: { ...stream, ...out.stream } }, entries: snapshot.entries, upload });
   if (out.upload) await answerTalk({ home: home2, share, store: store2, entries: snapshot.entries, send });
 }
 async function answerTalk({ home: home2, share, store: store2, entries: entries2, send }) {
@@ -65874,7 +65913,9 @@ async function answerTalk({ home: home2, share, store: store2, entries: entries2
     const end = entries2.findIndex((x, j) => j > i && x.kind === "user");
     const said = entries2.slice(i + 1, end === -1 ? void 0 : end).filter((x) => x.kind === "assistant").map((x) => x.text);
     if (!said.length) continue;
-    const body = withoutEmails(said.join("\n\n"), share.folder);
+    const whole = withoutEmails(said.join("\n\n"), share.folder);
+    const body = bytes(whole) > WORK_MAX_CHARS ? `${splitText(whole)[0]}
+\u2026 (the rest is on the page)` : whole;
     asks.splice(asks.indexOf(ask2), 1);
     if (looksSecret(body)) continue;
     await send({ kind: "answer", body, reply_to: ask2.seq, to: [ask2.from], sentBy: "automatic" });
@@ -67963,7 +68004,7 @@ a{color:var(--ink)}h1,h2,h3{color:var(--ink);font-weight:600}
 .bar{position:sticky;top:0;z-index:2;padding:8px 16px;background:#3a2f12;color:#f3dfa0;font:600 13px/1.4 var(--sans)}
 .app{display:grid;grid-template-columns:minmax(0,740px) 340px;grid-template-rows:auto 1fr;column-gap:72px;max-width:1216px;margin:0 auto;padding:36px 32px 96px}
 .brand{font:700 15px/1 var(--mono);color:var(--ink)}h1{margin:32px 0 0;font-size:34px;line-height:1.15;letter-spacing:-.02em}h1::first-letter{text-transform:uppercase}
-.meta{margin:12px 0 0;color:var(--muted);font-size:14.5px}.summary{margin:22px 0 0;font-size:17px;white-space:pre-wrap}
+.meta{margin:12px 0 0;color:var(--muted);font-size:14.5px}
 .log{margin-top:20px}.turn{padding-top:44px}.who{display:block;margin-bottom:6px;font-weight:600;font-size:14px;color:var(--muted)}
 .ask{padding:16px 20px 18px;background:var(--card-2);border:1px solid var(--line-2)}.ask .who{color:var(--accent)}.ask p{margin:0;white-space:pre-wrap;color:var(--ink);font-size:17px;line-height:1.55}
 .reply{padding:24px 20px 0}.say+.say{margin-top:26px;padding-top:26px;border-top:1px solid var(--line)}
@@ -67979,7 +68020,7 @@ a{color:var(--ink)}h1,h2,h3{color:var(--ink);font-weight:600}
 .log>.cta{margin-top:64px;padding:28px;background:var(--card);border:1px solid var(--line-2)}.log>.cta .cmd{background:var(--bg)}.fine{margin:26px 0 0;color:var(--muted);font-size:13.5px}
 @media (max-width:980px){.app{display:block;max-width:740px;padding:24px 18px 64px}.stick{position:static;max-height:none;margin-top:28px}.asks{display:none}.reply{padding-inline:0}h1{font-size:28px}}
 `;
-function pageHtml(snapshot, { name, topic, summary }) {
+function pageHtml(snapshot, { name, topic }) {
   const when = snapshot.entries.find((e) => e.at)?.at;
   const date5 = when ? new Date(when).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : null;
   const removed = removedLine(snapshot.removed);
@@ -67992,7 +68033,7 @@ function pageHtml(snapshot, { name, topic, summary }) {
 <body>
 <div class="bar">Preview, on this computer only. Nothing is shared yet: this is what anyone with the link would see.</div>
 <div class="app">
-<header><span class="brand">coffeehouse</span><h1>${esc2(topic)}</h1><p class="meta">${esc2(name)}\u2019s Claude Code session${date5 ? `, ${esc2(date5)}` : ""}</p><p class="summary">${esc2(summary)}</p></header>
+<header><span class="brand">coffeehouse</span><h1>${esc2(topic)}</h1><p class="meta">${esc2(name)}\u2019s Claude Code session${date5 ? `, ${esc2(date5)}` : ""}</p></header>
 <aside class="side"><div class="stick">${join(name)}${asks.length > 1 ? `<nav class="asks"><h2>What ${esc2(name)} asked</h2>${asks.map((a) => `<a href="#ask-${a.turn + 1}">${esc2(a.label)}</a>`).join("")}</nav>` : ""}</div></aside>
 <main class="log">${turns.map((t, i) => turn(t, i, name)).join("")}${join(name)}${removed ? `<p class="fine">Removed before sharing: ${esc2(removed)}.</p>` : ""}</main>
 </div></body></html>`;
@@ -68047,8 +68088,8 @@ function registerShare(tool2) {
       if (seen?.name && seen.name !== name) return fail(`Nothing was shared: the preview your user saw had the name "${seen.name}". Preview again with the name they chose, and share after their yes to that.`);
       if (seen && seen.hours !== hours) return fail(`Nothing was shared: the preview your user saw had it open for ${seen.hours} hours. Preview again with the hours they chose, and share after their yes to that.`);
       const atYes = snapshot.entries.length;
-      if (seen) snapshot = firstEntries(snapshot, seen.count);
-      const count = snapshot.entries.length;
+      const count = seen ? seen.count : snapshot.entries.length;
+      snapshot = firstEntries(snapshot, beforeShareTurn(snapshot, count));
       if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
       if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
       const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
@@ -68097,7 +68138,7 @@ function registerShare(tool2) {
       let sealed;
       try {
         const { outside, ...page } = snapshot;
-        sealed = await sealSnapshot({ ...page, by: name, summary });
+        sealed = await sealSnapshot({ ...page, by: name });
         const put2 = await uploadSnapshot(room, sealed.data);
         if (put2 === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
         if (put2 === "too big") return undo("This session is too long to share (a shared page holds about 1.9 MB, sealed).");
@@ -68129,7 +68170,7 @@ function registerShare(tool2) {
         return undo(`Couldn't open the shared session's coffeehouse (${err.message}).`);
       }
       const repoDir = repoTop(store.projectDir) ?? store.projectDir;
-      const stream = { transcript: transcript_path, repoDir, start: atYes, sent: atYes, sentAt: 0, turns: countTurns(jsonl) };
+      const stream = { transcript: transcript_path, repoDir, start: atYes, sent: atYes, sentAt: 0, turns: countTurns(jsonl), skipTurn: true };
       saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: session_id, name, topic, link, createdAt: Date.now(), live: true, expiresAt, answered: [], pageKey: sealed.key, stream });
       return text(
         [
@@ -68284,8 +68325,11 @@ function turnReply(work, { after, me }) {
         if (e?.kind === "user" && e.by === me) started = true;
         continue;
       }
-      if (e?.kind === "user") return last;
-      if (e?.kind === "assistant" && typeof e.text === "string") last = e.text;
+      if (e?.kind === "user") {
+        if (e.cont === true) continue;
+        return last;
+      }
+      if (e?.kind === "assistant" && typeof e.text === "string") last = e.cont === true && last !== null ? last + e.text : e.text;
     }
     if (started && body.end === true) return last;
   }

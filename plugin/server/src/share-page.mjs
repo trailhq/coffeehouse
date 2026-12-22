@@ -80,7 +80,7 @@ a{color:var(--ink)}h1,h2,h3{color:var(--ink);font-weight:600}
 .bar{position:sticky;top:0;z-index:2;padding:8px 16px;background:#3a2f12;color:#f3dfa0;font:600 13px/1.4 var(--sans)}
 .app{display:grid;grid-template-columns:minmax(0,740px) 340px;grid-template-rows:auto 1fr;column-gap:72px;max-width:1216px;margin:0 auto;padding:36px 32px 96px}
 .brand{font:700 15px/1 var(--mono);color:var(--ink)}h1{margin:32px 0 0;font-size:34px;line-height:1.15;letter-spacing:-.02em}h1::first-letter{text-transform:uppercase}
-.meta{margin:12px 0 0;color:var(--muted);font-size:14.5px}.summary{margin:22px 0 0;font-size:17px;white-space:pre-wrap}
+.meta{margin:12px 0 0;color:var(--muted);font-size:14.5px}
 .log{margin-top:20px}.turn{padding-top:44px}.who{display:block;margin-bottom:6px;font-weight:600;font-size:14px;color:var(--muted)}
 .ask{padding:16px 20px 18px;background:var(--card-2);border:1px solid var(--line-2)}.ask .who{color:var(--accent)}.ask p{margin:0;white-space:pre-wrap;color:var(--ink);font-size:17px;line-height:1.55}
 .reply{padding:24px 20px 0}.say+.say{margin-top:26px;padding-top:26px;border-top:1px solid var(--line)}
@@ -97,7 +97,7 @@ a{color:var(--ink)}h1,h2,h3{color:var(--ink);font-weight:600}
 @media (max-width:980px){.app{display:block;max-width:740px;padding:24px 18px 64px}.stick{position:static;max-height:none;margin-top:28px}.asks{display:none}.reply{padding-inline:0}h1{font-size:28px}}
 `;
 
-export function pageHtml(snapshot, { name, topic, summary }) {
+export function pageHtml(snapshot, { name, topic }) {
   const when = snapshot.entries.find((e) => e.at)?.at;
   const date = when ? new Date(when).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : null;
   const removed = removedLine(snapshot.removed);
@@ -110,7 +110,7 @@ export function pageHtml(snapshot, { name, topic, summary }) {
 <body>
 <div class="bar">Preview, on this computer only. Nothing is shared yet: this is what anyone with the link would see.</div>
 <div class="app">
-<header><span class="brand">coffeehouse</span><h1>${esc(topic)}</h1><p class="meta">${esc(name)}’s Claude Code session${date ? `, ${esc(date)}` : ""}</p><p class="summary">${esc(summary)}</p></header>
+<header><span class="brand">coffeehouse</span><h1>${esc(topic)}</h1><p class="meta">${esc(name)}’s Claude Code session${date ? `, ${esc(date)}` : ""}</p></header>
 <aside class="side"><div class="stick">${join(name)}${asks.length > 1 ? `<nav class="asks"><h2>What ${esc(name)} asked</h2>${asks.map((a) => `<a href="#ask-${a.turn + 1}">${esc(a.label)}</a>`).join("")}</nav>` : ""}</div></aside>
 <main class="log">${turns.map((t, i) => turn(t, i, name)).join("")}${join(name)}${removed ? `<p class="fine">Removed before sharing: ${esc(removed)}.</p>` : ""}</main>
 </div></body></html>`;

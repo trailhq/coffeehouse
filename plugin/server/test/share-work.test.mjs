@@ -52,3 +52,19 @@ test("a visitor's turn's reply is the session's last words once the turn ended",
   assert.equal(turnReply(work, { after: 10, me: "Maint" }), null, "not a turn from before the message");
   assert.equal(turnReply(work, { after: 9, me: "Bea" }), null, "only that visitor's own turn");
 });
+
+test("an entry sent in pieces is one row, also across messages, and one reply", () => {
+  const work = [
+    { seq: 4, from: "Anay", ts: 1, body: JSON.stringify({ entries: [{ kind: "user", text: "q", by: "Bea" }, { kind: "assistant", text: "one ", more: true }] }) },
+    { seq: 5, from: "Anay", ts: 2, body: JSON.stringify({ entries: [{ kind: "assistant", text: "two ", cont: true, more: true }, { kind: "assistant", text: "three", cont: true }, { kind: "assistant", text: "after" }], end: true }) },
+  ];
+  assert.deepEqual(
+    workRows(work, { me: "Bea" }).map((r) => [r.from, r.body]),
+    [
+      ["Anay's Claude", "one two three"],
+      ["Anay's Claude", "after"],
+    ],
+  );
+  const reply = [{ ...work[0], body: JSON.stringify({ entries: [{ kind: "user", text: "q", by: "Bea" }, { kind: "assistant", text: "one ", more: true }] }) }, { ...work[1], body: JSON.stringify({ entries: [{ kind: "assistant", text: "two", cont: true }], end: true }) }];
+  assert.equal(turnReply(reply, { after: 3, me: "Bea" }), "one two");
+});

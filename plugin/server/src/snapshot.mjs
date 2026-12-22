@@ -119,6 +119,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
   // What had been removed when each entry came: firstEntries counts as the
   // preview did.
   const counts = [];
+  const turnEnds = [];
   // In a turn Coffeehouse started (a wake): what it does is Coffeehouse's
   // own, and an answer it sends is in the room already, so none of it is
   // shown. The next words someone typed (or a visitor's turn) end it.
@@ -172,6 +173,9 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
       aiTitle = o.aiTitle;
       continue;
     }
+    // Where each turn ended, as entries counted then (turn_duration, as
+    // share-stream.mjs counts turns).
+    if (o?.type === "system" && o.subtype === "turn_duration") turnEnds.push(entries.length);
     if (o?.type === "attachment" || o?.type === "system") {
       removed.context++;
       continue;
@@ -240,6 +244,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null, h
     outside: outside.map((o) => ({ ...o, path: local(o.path) })),
   };
   Object.defineProperty(snapshot, "counts", { value: counts, enumerable: false });
+  Object.defineProperty(snapshot, "turnEnds", { value: turnEnds, enumerable: false });
   return snapshot;
 }
 
@@ -298,6 +303,15 @@ function outsideOf(entries, inputs, repoDir, home) {
 export function firstEntries(snapshot, count) {
   const removed = snapshot.counts?.[count] ?? snapshot.removed;
   return { version: snapshot.version, title: snapshot.title, entries: snapshot.entries.slice(0, count), removed, outside: snapshot.outside.filter((o) => o.index < count) };
+}
+
+// How many of the first `count` entries come before the turn they end in,
+// when that turn did no step: the turn that asked to share (the ask and the
+// agent's words around the share) isn't part of what is shared. A turn that
+// also did work, such as "fix it, then share", is kept.
+export function beforeShareTurn(snapshot, count = snapshot.entries.length) {
+  const start = Math.max(0, ...(snapshot.turnEnds ?? []).filter((n) => n <= count));
+  return snapshot.entries.slice(start, count).some((e) => e.kind === "tool") ? count : start;
 }
 
 // The snapshot without the entries at `indexes` (the person chose to leave
