@@ -5,6 +5,8 @@
 //   INVITE_TTL_HOURS = 1..12           how long a private invite lasts
 //   REPO_DIRECTORY = "off"             no repo directory at all
 
+import { ARTIFACTS } from "./artifacts.js";
+
 export const MAX_TTL_HOURS = 12;
 // The longest a shared session may stay open before it ends by itself.
 export const MAX_SHARE_HOURS = 24;
@@ -37,5 +39,8 @@ export function roomsConfig(policy) {
     // This relay ends a shared session by itself, at most this many hours
     // after it was made; one that doesn't say so keeps it until it's closed.
     shareHours: MAX_SHARE_HOURS,
+    // This relay keeps what a shared session publishes, up to these sizes;
+    // a plugin sends it only to a relay that says so.
+    artifacts: ARTIFACTS,
   };
 }

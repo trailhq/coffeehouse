@@ -16,6 +16,10 @@
 //   GET  /repos/:repoKey/rooms                  -> { rooms } (a repo's rooms, by its first commit)
 //   POST /rooms/:room/snapshot                  -> 204 (the creator puts a shared session's sealed snapshot)
 //   GET  /rooms/:room/snapshot                  -> { data } (anyone; CORS *)
+//   POST /rooms/:room/artifacts                 -> 204 (the creator puts the sealed list of what the session published)
+//   GET  /rooms/:room/artifacts                 -> { data } (anyone; CORS *)
+//   POST /rooms/:room/artifacts/pieces/:file/:n -> 204 (the creator puts a sealed piece of a file)
+//   GET  /rooms/:room/artifacts/pieces/:file/:n -> the piece (anyone; CORS *)
 //   POST /rooms/:room/close                     -> 204 (the creator closes the coffeehouse; 410 from then on)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
@@ -24,6 +28,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Directory, MAX_REPO_ROOMS, validateLookup, validateRepoKey, validateSealed } from "./directory.js";
 import { MAX_SHARE_HOURS, effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
+import { ARTIFACT_PATH, artifacts, createArtifactTables, dropArtifacts } from "./artifacts.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, installFrom, metricsResponse, prResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
@@ -141,9 +146,10 @@ export default {
     // A shared session's sealed snapshot, kept by the coffeehouse it was
     // shared in: its creator puts it, any page may read it (ciphertext; the
     // key is only in the link's #).
-    const snapshot = url.pathname.match(/^\/rooms\/([^/]+)\/snapshot$/);
+    // What it published (artifacts.js) is put and read the same way.
+    const snapshot = url.pathname.match(/^\/rooms\/([^/]+)\/snapshot$/) ?? url.pathname.match(ARTIFACT_PATH);
     if (snapshot && (request.method === "GET" || request.method === "POST")) {
-      if (request.method === "POST" && !(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("snapshots");
+      if (request.method === "POST" && !(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("uploads");
       try {
         validateRoomId(snapshot[1]);
       } catch (err) {
@@ -423,6 +429,11 @@ export class Room extends DurableObject {
     if (version < 12) {
       this.sql.exec(`CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, at INTEGER NOT NULL)`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '12')`);
+    }
+    //  13: artifacts, what a shared session published (artifacts.js).
+    if (version < 13) {
+      createArtifactTables(this.sql);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '13')`);
     }
     // Who made each standing code (their member-secret hash), so a member's
     // newer code takes the place of their older one in the count. Added in
@@ -835,6 +846,7 @@ export class Room extends DurableObject {
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('closed_at', ?)`, String(Date.now()));
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('closed_reason', ?)`, reason);
       this.sql.exec(`DELETE FROM snapshot`);
+      dropArtifacts(this.sql);
       this.sql.exec(`DELETE FROM messages`);
       this.sql.exec(`DELETE FROM room_messages`);
     }
@@ -885,6 +897,13 @@ export class Room extends DurableObject {
     if (body.data.length > MAX_SNAPSHOT) return new Response("the snapshot is too big", { status: 413 });
     this.sql.exec(`INSERT OR REPLACE INTO snapshot (id, data, at) VALUES (1, ?, ?)`, body.data, Date.now());
     return new Response(null, { status: 204 });
+  }
+
+  // Why this request may not read the shared session, or null. Anyone with
+  // the link may; a limit on that belongs here, so the page and what it
+  // published are always limited together.
+  readRefusal() {
+    return null;
   }
 
   getSnapshot() {
@@ -1461,7 +1480,14 @@ export class Room extends DurableObject {
     if (request.method === "POST" && url.pathname.endsWith("/redeem")) return this.redeem(request);
     if (url.pathname.startsWith("/repos/")) return this.repoEntry(request);
     if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
+    // Whoever may read a shared session's page may read what it published,
+    // and nobody else.
+    if (request.method === "GET" && (url.pathname.endsWith("/snapshot") || ARTIFACT_PATH.test(url.pathname))) {
+      const refused = this.readRefusal(request);
+      if (refused) return refused;
+    }
     if (url.pathname.endsWith("/snapshot")) return request.method === "POST" ? this.putSnapshot(request) : this.getSnapshot();
+    if (ARTIFACT_PATH.test(url.pathname)) return artifacts(this, request);
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
 
