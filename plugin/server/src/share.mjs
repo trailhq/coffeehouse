@@ -54,8 +54,10 @@ export function shareCallKey({ topic, summary }) {
   return createHash("sha256").update(JSON.stringify([t(topic), t(summary)])).digest("base64url");
 }
 
-export function firstMessage({ name, topic, summary }) {
-  return `${name} invited you to collaborate on ${topic}.\n\n${summary}\n\nYou can talk with ${name} and their Claude session here.`;
+// One line: the page and the session itself say the rest. The agent's
+// summary stays on this computer (live-share.mjs, savePage), for answers.
+export function firstMessage({ name, topic }) {
+  return `${name} invited you to collaborate on ${topic}.`;
 }
 
 // Whether `file` is a Claude Code transcript: a .jsonl under the projects

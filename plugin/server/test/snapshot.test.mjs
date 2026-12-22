@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { buildSnapshot, cutOutput, dropEntries, firstEntries } from "../src/snapshot.mjs";
+import { beforeShareTurn, buildSnapshot, cutOutput, dropEntries, firstEntries } from "../src/snapshot.mjs";
 import { driveLine } from "../src/wake.mjs";
 
 const jsonl = fs.readFileSync(new URL("./fixtures/transcript.jsonl", import.meta.url), "utf8");
@@ -342,4 +342,21 @@ test("the first entries carry what was removed up to them, so the page counts wh
   const first = firstEntries(s, 1);
   assert.equal(first.removed.context, 1);
   assert.deepEqual(Object.keys(first).sort(), ["entries", "outside", "removed", "title", "version"]);
+});
+
+test("the turn that asked to share is left out, unless it also did work", () => {
+  const user = (text) => ({ type: "user", message: { content: [{ type: "text", text }] } });
+  const said = (text) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const end = { type: "system", subtype: "turn_duration", durationMs: 1 };
+  const share = call("s", "mcp__plugin_coffeehouse_coffeehouse__share_session", { topic: "t" });
+  const asked = buildSnapshot(lines(user("fix it"), said("fixed"), end, user("share this session"), said("Sharing it."), share), { repoDir: "/x/repo" });
+  assert.equal(beforeShareTurn(asked), 2);
+  assert.deepEqual(firstEntries(asked, beforeShareTurn(asked)).entries.map((e) => e.text), ["fix it", "fixed"]);
+  const worked = buildSnapshot(lines(user("fix it"), said("fixed"), end, user("run the tests, then share"), call("a", "Bash", { command: "npm test" }), result("a", "ok"), share), { repoDir: "/x/repo" });
+  assert.equal(beforeShareTurn(worked), worked.entries.length);
+  // After a preview: counted to what it showed (3 entries at its call).
+  const previewed = buildSnapshot(lines(user("fix it"), said("fixed"), end, user("share, show me first"), share, said("Here it is."), end, user("yes"), share), { repoDir: "/x/repo" });
+  assert.equal(beforeShareTurn(previewed, 3), 2);
+  // Asked by a command, which isn't on the page: nothing more goes.
+  assert.equal(beforeShareTurn(previewed, 4), 4);
 });

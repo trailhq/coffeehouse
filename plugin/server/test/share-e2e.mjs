@@ -164,7 +164,7 @@ const opened = await openSnapshot((await res.json()).data, seat.snapshotKey);
 assert.deepEqual(opened.entries, previewed, "exactly what the preview showed, nothing the session did after it");
 assert.equal(opened.title, share.topic);
 assert.equal(opened.by, "Anay", "the page names who shared it");
-assert.equal(opened.summary, share.summary, "and says why it was shared");
+assert.equal(opened.summary, undefined, "the summary stays on the computer that shared it");
 const [saved] = shares(anayHome);
 assert.equal(saved.room, room);
 assert.equal(saved.session, "s-anay");

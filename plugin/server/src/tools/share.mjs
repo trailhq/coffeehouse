@@ -10,7 +10,7 @@ import { newKey } from "../crypto.mjs";
 import { BUILT_IN_RELAY } from "../relays.mjs";
 import { newRoomRelay, relayPrefix } from "../invite.mjs";
 import { closeHouse, createRoom, relayRooms, shareSupported, uploadCode, uploadSnapshot } from "../relay-client.mjs";
-import { buildSnapshot, dropEntries, firstEntries } from "../snapshot.mjs";
+import { beforeShareTurn, buildSnapshot, dropEntries, firstEntries } from "../snapshot.mjs";
 import { countTurns } from "../share-stream.mjs";
 import { DEFAULT_HOURS, MAX_HOURS, savePage } from "../live-share.mjs";
 import { dropLinks, linkSession } from "../session-links.mjs";
@@ -81,8 +81,10 @@ export function registerShare(tool) {
       // What the session did between the preview and the yes is on neither
       // the page nor the stream, which starts after it.
       const atYes = snapshot.entries.length;
-      if (seen) snapshot = firstEntries(snapshot, seen.count);
-      const count = snapshot.entries.length;
+      // The turn that asked to share is left out, as the reply with the link
+      // is from the stream (share-stream.mjs, skipTurn): visitors see the work.
+      const count = seen ? seen.count : snapshot.entries.length;
+      snapshot = firstEntries(snapshot, beforeShareTurn(snapshot, count));
       if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
       if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
       // Whether this relay ends a share by itself, which the preview says.
@@ -134,10 +136,10 @@ export function registerShare(tool) {
       if (ends && !expiresAt) return undo("The relay didn't say when the share ends.");
       let sealed;
       try {
-        // The page names who shared it and says why (by, summary): the
-        // snapshot is all it has. The files flagged for the person stay here.
+        // The page names who shared it (by): the snapshot is all it has. The
+        // files flagged for the person, and the summary (for answers), stay here.
         const { outside, ...page } = snapshot;
-        sealed = await sealSnapshot({ ...page, by: name, summary });
+        sealed = await sealSnapshot({ ...page, by: name });
         const put = await uploadSnapshot(room, sealed.data);
         if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
         if (put === "too big") return undo("This session is too long to share (a shared page holds about 1.9 MB, sealed).");
@@ -179,7 +181,9 @@ export function registerShare(tool) {
       // (share-stream.mjs), from the entry after those on the page, and the
       // page is kept up to date with the key its link holds.
       const repoDir = repoTop(store.projectDir) ?? store.projectDir;
-      const stream = { transcript: transcript_path, repoDir, start: atYes, sent: atYes, sentAt: 0, turns: countTurns(jsonl) };
+      // skipTurn: the rest of the turn that shared (its reply with the link)
+      // isn't sent; the stream starts with the turn after it.
+      const stream = { transcript: transcript_path, repoDir, start: atYes, sent: atYes, sentAt: 0, turns: countTurns(jsonl), skipTurn: true };
       saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: session_id, name, topic, link, createdAt: Date.now(), live: true, expiresAt, answered: [], pageKey: sealed.key, stream });
       return text(
         [
