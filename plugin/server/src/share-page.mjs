@@ -49,6 +49,7 @@ const ask = (text) =>
 function part(p) {
   if (p.kind === "reply") return `<div class="say">${prose(p.text)}</div>`;
   if (p.kind === "wait") return `<p class="wait">${esc(p.text)}</p>`;
+  if (p.kind === "artifact") return `<p class="published">Published ${esc(p.title)}</p>`;
   // A step with its command and the start of what came back, when the
   // snapshot has them: the step's name, and opened, the rest.
   const step = (r) =>

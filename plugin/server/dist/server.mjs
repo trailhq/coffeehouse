@@ -58797,8 +58797,8 @@ function repoInvite(projectDir) {
     if (parsed?.invite === void 0 && parsed?.code === void 0) continue;
     const roomName = cleanLabel(typeof parsed.name === "string" ? parsed.name : "") || null;
     if (parsed.code !== void 0) {
-      const published3 = publishedCode(parsed);
-      if (published3) return { ...published3, file: file2, roomName };
+      const published4 = publishedCode(parsed);
+      if (published4) return { ...published4, file: file2, roomName };
       if (parsed.invite === void 0) return null;
     }
     const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
@@ -62074,11 +62074,11 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
     if (!found.has(key)) found.set(key, entry);
   };
   const top = repoTop(projectDir) ?? projectDir;
-  const published3 = repoInvite(top);
-  if (published3) {
-    const { invite, file: file2, roomName, code: code2, ...credentials } = published3;
+  const published4 = repoInvite(top);
+  if (published4) {
+    const { invite, file: file2, roomName, code: code2, ...credentials } = published4;
     const how = code2 ? invite : credentials;
-    add(published3.relayUrl, published3.room, { source: "file", label: roomName ?? path7.basename(top), visibility: "public", joinable: true, ...code2 && { room: published3.room }, invite: how });
+    add(published4.relayUrl, published4.room, { source: "file", label: roomName ?? path7.basename(top), visibility: "public", joinable: true, ...code2 && { room: published4.room }, invite: how });
   }
   for (const marker of privateMarkers(top)) {
     add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
@@ -62167,11 +62167,11 @@ function roomsOnThisMachine(home2) {
 // src/rooms.mjs
 function autoJoinPlan({ home: home2, projectDir }) {
   if (settings(home2).autoJoin === false || isSpareFolder(projectDir)) return null;
-  const published3 = repoInvite(projectDir);
-  if (!published3) return null;
+  const published4 = repoInvite(projectDir);
+  if (!published4) return null;
   const onRelay = (url2) => {
     try {
-      return sameRelay(url2, published3.relayUrl);
+      return sameRelay(url2, published4.relayUrl);
     } catch {
       return false;
     }
@@ -62179,10 +62179,10 @@ function autoJoinPlan({ home: home2, projectDir }) {
   if (!roomFiles(home2).some(({ room }) => onRelay(room.relayUrl))) return null;
   const note2 = autoJoinNote(home2, projectDir);
   if (note2?.state === "left" || note2?.state === "failed") return null;
-  const mine = membershipElsewhere(home2, published3.relayUrl, published3.room);
+  const mine = membershipElsewhere(home2, published4.relayUrl, published4.room);
   const name = mine?.name ?? usualName(home2);
   if (!isPlainName(name)) return null;
-  return { published: published3, name, member: mine?.name === name ? mine.member : null };
+  return { published: published4, name, member: mine?.name === name ? mine.member : null };
 }
 var HEAD_BYTES = 64 * 1024;
 function published(room) {
@@ -62269,11 +62269,11 @@ function adoptRepoToken(store2, userHome = os2.homedir()) {
 async function adoptRepoCode(store2, resolve, userHome = os2.homedir()) {
   const room = store2.room();
   if (!room) return false;
-  const published3 = publishedCodeFor(room, repoRoot(store2.projectDir, userHome) ?? store2.projectDir);
-  if (!published3 || published3.code === room.code) return false;
+  const published4 = publishedCodeFor(room, repoRoot(store2.projectDir, userHome) ?? store2.projectDir);
+  if (!published4 || published4.code === room.code) return false;
   let parts;
   try {
-    parts = await resolve(published3.invite, published3.relayUrl);
+    parts = await resolve(published4.invite, published4.relayUrl);
   } catch (err) {
     if (err?.transient) throw err;
     return false;
@@ -62282,7 +62282,7 @@ async function adoptRepoCode(store2, resolve, userHome = os2.homedir()) {
   if (now?.room !== room.room || now.token !== room.token) return false;
   if (parts.ticket || parts.room !== room.room || parts.key !== room.key || !sameRelay(parts.relayUrl, room.relayUrl) || parts.token === room.token) return false;
   const { code: code2, myCode, ...rest } = now;
-  store2.saveRoom({ ...rest, token: parts.token, formerToken: room.token, code: published3.code });
+  store2.saveRoom({ ...rest, token: parts.token, formerToken: room.token, code: published4.code });
   return true;
 }
 function publishedCodeFor(room, folder) {
@@ -62314,8 +62314,8 @@ function publishedNear(dir, userHome) {
   const root = repoRoot(dir, userHome);
   let at = path8.resolve(dir);
   for (; ; ) {
-    const published3 = repoInvite(at);
-    if (published3) return { ...published3, folder: at, key: roomKey(published3.relayUrl, published3.room) };
+    const published4 = repoInvite(at);
+    if (published4) return { ...published4, folder: at, key: roomKey(published4.relayUrl, published4.room) };
     if (root === null || at === root) return null;
     const up = path8.dirname(at);
     if (up === at) return null;
@@ -63698,8 +63698,8 @@ function answerFor(s) {
 function whereOf(store2) {
   return { published: isPublished(store2), house: houseKey(store2.house().room()) };
 }
-function countsHere(p, { published: published3 = false, house = null } = {}) {
-  return Boolean(p.login) || !published3 && Boolean(house) && p.house === house;
+function countsHere(p, { published: published4 = false, house = null } = {}) {
+  return Boolean(p.login) || !published4 && Boolean(house) && p.house === house;
 }
 function entryFor(s, message, where) {
   if (!message || typeof message.from !== "string") return null;
@@ -64866,14 +64866,14 @@ async function registerRoom() {
   const commits = rootCommits(dir);
   if (!commits.length) return;
   const top = repoTop(dir);
-  const published3 = top && repoInvite(top) || repoInvite(dir);
-  const publishes2 = Boolean(published3 && published3.room === room.room && sameRelay(published3.relayUrl, room.relayUrl));
+  const published4 = top && repoInvite(top) || repoInvite(dir);
+  const publishes2 = Boolean(published4 && published4.room === room.room && sameRelay(published4.relayUrl, room.relayUrl));
   const creator = store.state().creator ?? room.creator === true;
   const listing = listingFor({ creator, room, repoFilePublishesThisRoom: publishes2 });
   if (!listing) return;
   const visibility = roomVisibility();
   const field = listedField(listing);
-  const label = listingLabel({ listing, room, publishedName: publishes2 ? published3.roomName : null, repoName: githubRemoteRepo(originUrl(dir)) ?? path13.basename(top ?? dir) });
+  const label = listingLabel({ listing, room, publishedName: publishes2 ? published4.roomName : null, repoName: githubRemoteRepo(originUrl(dir)) ?? path13.basename(top ?? dir) });
   const done = new Set(room[field] ?? []);
   const invite = { ...room };
   for (const commit of commits) {
@@ -66721,15 +66721,15 @@ function autoJoin() {
 }
 var AUTO_JOIN_RETRY_MS = Number(process.env.COFFEEHOUSE_AUTO_JOIN_RETRY_MS) || 5e3;
 var AUTO_JOIN_RETRY_MAX_MS = Math.max(AUTO_JOIN_RETRY_MS, 5 * 6e4);
-async function joinPublished(target, { published: published3, name, member }) {
-  const { invite, file: file2, roomName, code: code2, ...rest } = published3;
-  const note2 = (state, why) => noteAutoJoin(home, target.projectDir, { state, room: published3.room, roomName, name, file: file2, at: Date.now(), told: false, ...why && { why } });
+async function joinPublished(target, { published: published4, name, member }) {
+  const { invite, file: file2, roomName, code: code2, ...rest } = published4;
+  const note2 = (state, why) => noteAutoJoin(home, target.projectDir, { state, room: published4.room, roomName, name, file: file2, at: Date.now(), told: false, ...why && { why } });
   let credentials = rest;
   if (code2) {
     let parts;
     for (let wait = AUTO_JOIN_RETRY_MS; ; wait = Math.min(wait * 2, AUTO_JOIN_RETRY_MAX_MS)) {
       try {
-        parts = await resolvePublished(invite, published3.relayUrl);
+        parts = await resolvePublished(invite, published4.relayUrl);
         break;
       } catch (err) {
         if (!err.transient) return note2("failed", "the code the repo publishes didn't work");
@@ -66738,7 +66738,7 @@ async function joinPublished(target, { published: published3, name, member }) {
       await new Promise((r) => setTimeout(r, wait).unref?.());
       if (store !== target || target.room()) return;
     }
-    if (parts.room !== published3.room || parts.ticket) return note2("failed", "the code the repo publishes opens another room");
+    if (parts.room !== published4.room || parts.ticket) return note2("failed", "the code the repo publishes opens another room");
     credentials = { relayUrl: parts.relayUrl, room: parts.room, token: parts.token, key: parts.key, code: code2 };
     if (store !== target || target.room()) return;
   }
@@ -68202,6 +68202,10 @@ import { pathToFileURL } from "node:url";
 // src/session-story.mjs
 var REPLY = 400;
 var notice = (e) => e.kind === "user" ? /^\s*<task-notification>/.test(e.text) : e.kind === "assistant" && /^API Error\b/.test(e.text);
+function published3(e) {
+  const a = e.kind === "tool" ? e.artifact : null;
+  return a && /^a\d{1,4}$/.test(a.id) && Number.isInteger(a.v) && a.v > 0 && typeof a.title === "string" ? { id: a.id, v: a.v, title: a.title } : null;
+}
 function story(entries2) {
   const turns = [];
   for (const e of entries2) {
@@ -68224,7 +68228,11 @@ function story(entries2) {
     };
     const last = did.map((e) => e.kind).lastIndexOf("assistant");
     did.forEach((e, i) => {
-      if (e.kind === "wait") {
+      const made = published3(e);
+      if (made) {
+        fold();
+        parts.push({ kind: "artifact", ...made });
+      } else if (e.kind === "wait") {
         fold();
         parts.push({ kind: "wait", text: String(e.text ?? "") });
       } else if (e.kind === "assistant" && (i === last || e.text.length > REPLY)) {
@@ -68379,6 +68387,7 @@ var ask = (text2) => text2.length > ASK_SHOWN * 1.25 ? `<p>${esc2(text2.slice(0,
 function part(p) {
   if (p.kind === "reply") return `<div class="say">${prose(p.text)}</div>`;
   if (p.kind === "wait") return `<p class="wait">${esc2(p.text)}</p>`;
+  if (p.kind === "artifact") return `<p class="published">Published ${esc2(p.title)}</p>`;
   const step = (r) => r.command || r.result ? `<li class="step"><details><summary>${esc2(r.step)}</summary>${r.command ? `<pre class="cmd">${esc2(r.command)}</pre>` : ""}${r.result ? `<pre class="out${r.error ? " err" : ""}">${esc2(r.result)}</pre>` : ""}</details></li>` : `<li class="step">${esc2(r.step)}</li>`;
   const rows = p.rows.map((r) => r.step === void 0 ? `<li class="note">${prose(r.note)}</li>` : step(r)).join("");
   return `<details class="fold"><summary>Worked through ${p.steps} step${p.steps === 1 ? "" : "s"}</summary><ul class="work">${rows}</ul></details>`;
@@ -68933,18 +68942,18 @@ var pendingJoins = /* @__PURE__ */ new Map();
 function publishedRoomFor(code2, relayUrl) {
   if (!code2) return null;
   const top = repoTop(store.projectDir);
-  const published3 = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
-  if (published3?.code !== code2) return null;
+  const published4 = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
+  if (published4?.code !== code2) return null;
   try {
-    return sameRelay(published3.relayUrl, relayUrl) ? published3.room : null;
+    return sameRelay(published4.relayUrl, relayUrl) ? published4.room : null;
   } catch {
     return null;
   }
 }
 function joinedRoomName(parts, chosen) {
   const top = repoTop(store.projectDir);
-  const published3 = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
-  if (published3?.roomName && published3.room === parts.room && sameRelay(published3.relayUrl, parts.relayUrl)) return published3.roomName;
+  const published4 = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
+  if (published4?.roomName && published4.room === parts.room && sameRelay(published4.relayUrl, parts.relayUrl)) return published4.roomName;
   return chosen?.source === "directory" && chosen.label ? cleanLabel(chosen.label) : null;
 }
 var BRIEF_RECENT = 25;
