@@ -2558,21 +2558,28 @@ for (const surface of ['desktop', 'terminal'] as const) {
     // Activity is still where the pane opens.
     expect(await texts(ui)).toContain('For you')
     await pressKeyed(ui, 'tab-decisions')
-    const t = await texts(ui)
-    // At the top, the one waiting longest, with your Claude's draft whole
-    // and its answers numbered, the recommended one first, with why.
-    expect(t).toContain(QUESTION)
-    expect(t).toContain('waiting 2h')
+    let t = await texts(ui)
+    // One list, all closed: each what it is, who from and how long.
+    const order = [QUESTION, 'Review PR 37 · Rewrite the README', 'Claude needs your permission to use Bash'].map(x => t.indexOf(x))
+    expect(order.every(x => x >= 0)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(t.some(x => x.includes('waiting 2h'))).toBe(true)
+    expect(t).not.toContain(HELD)
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeFalsy()
+    // Pressed, it opens in its place, with your Claude's draft whole and its
+    // answers numbered, the recommended one first, with why.
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    t = await texts(ui)
     expect(t).toContain(HELD)
     expect(t).toContain('Send your Claude’s draft')
     expect(t).toContain('Your Claude drafted it from what it knows. These exact words go to Prats.')
     for (const k of ['dec-o1', 'dec-o2', 'dec-o3', 'dec-o4']) expect(await ui.find({ type: 'Button', key: k })).toBeTruthy()
     expect(await ui.find({ type: 'Input', key: 'dec-own' })).toBeTruthy()
-    // The others in front of you after it: a teammate, then your agent.
-    expect(t).toContain('Then')
+    // The others stay where they were, and pressed again it closes.
     expect(t).toContain('Review PR 37 · Rewrite the README')
     expect(t).toContain('Claude needs your permission to use Bash')
-    // Nothing went anywhere by opening it.
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    expect(await texts(ui)).not.toContain(HELD)
     await ui.unmount()
   })
 
@@ -2581,12 +2588,14 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const { calls, toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
     const ui = await $.ui.mount({ ...PANE, surface })
     await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
     await pressKeyed(ui, 'dec-o1')
-    // Waiting to go, with Undo; the next decision is at the top.
+    // Waiting to go, with Undo: off the list, and nothing opens in its place.
     expect(calls.filter(c => c.tool === 'send')).toEqual([])
     let t = await texts(ui)
     expect(t).toContain(`Sending to Prats: “${HELD}”`)
     expect(t).not.toContain(QUESTION)
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeFalsy()
     await pressKeyed(ui, 'dec-undo')
     expect(toasts).toContain('Undone: nothing was sent.')
     t = await texts(ui)
@@ -2608,13 +2617,15 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const { calls } = await house($, on, surface, true, DECIDING)
     const ui = await $.ui.mount({ ...PANE, surface })
     await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
     await ui.input({ key: 'dec-own', text: 'Billing first', kind: 'change' })
     // The send icon beside the box on desktop; Enter in the terminal.
     if (surface === 'desktop') await pressKeyed(ui, 'dec-own-send')
     else await ui.input({ key: 'dec-own', text: 'Billing first' })
     expect(calls.filter(c => c.tool === 'send').at(-1)).toMatchObject({ args: { kind: 'answer', reply_to: 150, body: 'Billing first' } })
-    // Next, Rushabh's review: start it with your Claude (only the pull
+    // Rushabh's review: start it with your Claude (only the pull
     // request's link and names go in the prompt), or say you're on it.
+    await pressKeyed(ui, 'dc-github_com_acme_app_37_Rushabh-q')
     expect(await texts(ui)).toContain('Review it with your Claude')
     await pressKeyed(ui, 'dec-o2')
     expect(calls.filter(c => c.tool === 'react').at(-1)).toMatchObject({ args: { seq: 194, what: 'seen' } })
@@ -2625,6 +2636,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const { calls, filled } = await house($, on, surface, true, { ...DECIDING, moves: { ...MOVES, yours: [MOVES.yours[0]!] } } as unknown as Status)
     const ui = await $.ui.mount({ ...PANE, surface })
     await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-github_com_acme_app_37_Rushabh-q')
     await pressKeyed(ui, 'dec-o1')
     expect(filled.at(-1)).toBe('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194)')
     expect(calls).toEqual([])
@@ -2660,6 +2672,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
       await Promise.all([ui.press({ key: String(first.key) }), ui.press({ key: String(first.key) })])
     }
     await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
     await twice()
     // Nothing has gone: it waits with Undo, as after one press.
     expect(sent()).toEqual([])
@@ -2699,6 +2712,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const { calls } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
     const ui = await $.ui.mount({ ...PANE, surface })
     await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
     await pressKeyed(ui, 'dec-o1')
     await clock.advance(1000)
     // Nothing went early, and Undo still holds it.
@@ -2718,6 +2732,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await pressKeyed(ui, 'tab-decisions')
     // Prats isn't always allowed: their decision offers it, and it says
     // what still comes here.
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
     await pressKeyed(ui, 'dec-always')
     expect(ran.at(-1)).toEqual(['answer-for', '["Prats"]'])
     expect(toasts.at(-1)).toBe('Prats is always allowed now. Anything that decides something still comes to Decisions.')
@@ -2967,13 +2982,13 @@ for (const surface of ['desktop', 'terminal'] as const) {
     // Who's here: faces in the app, names in the terminal.
     expect(keys.some(k => (surface === 'desktop' ? /^pc-Prats/ : /^pl-Prats/).test(k))).toBe(true)
     const t = await texts(ui)
-    // Decisions, home: the late todo that waits on your review at the top,
-    // the teammates after it, and the rest one line that says where from.
+    // Decisions, home: the late todo that waits on your review first, the
+    // teammates after it, then the rest, all in one list.
     expect(t).toContain('Look at the new board')
     expect(t).toContain(QUESTION)
-    expect(t).toContain('2 can wait')
-    expect(t.some(x => x.includes('from your agents and chat'))).toBe(true)
-    expect(t).not.toContain('Pick the launch date')
+    expect(t).toContain('Pick the launch date')
+    expect(t.indexOf('Look at the new board')).toBeLessThan(t.indexOf(QUESTION))
+    expect(t.indexOf(QUESTION)).toBeLessThan(t.indexOf('Pick the launch date'))
     expect(t).not.toContain('For you')
     // In a terminal the keyboard starts on its tab, where 1 to 4 answer and
     // Enter sends nothing.
@@ -2988,7 +3003,6 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const links: string[] = []
     const { filled, calls, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps: linkSteps(links) })
     const ui = await $.ui.mount({ ...PANE, surface })
-    await pressKeyed(ui, 'dec-rest')
     await pressKeyed(ui, 'dc-fd-board_ask-1-q')
     let t = await texts(ui)
     expect(t).toContain('“Thursday or Monday?”')
@@ -3007,15 +3021,16 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
-  test(`Todos lists the feed's todos by what they wait on, and one opens with what can be done from here (${surface})`, async ($, on) => {
+  test(`Todos lists the feed's todos by where the work stands, and one opens with what can be done from here (${surface})`, async ($, on) => {
     const links: string[] = []
     const { filled, calls, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps: linkSteps(links) })
     const ui = await $.ui.mount({ ...PANE, surface })
     await pressKeyed(ui, 'tab-todos')
     let t = await texts(ui)
     const at = (s: string) => t.findIndex(x => x.includes(s))
-    expect(at('Needs you')).toBeGreaterThan(-1)
-    expect(at('Needs you')).toBeLessThan(at('Ship the decisions pane'))
+    expect(t).not.toContain('Needs you')
+    expect(at('Doing')).toBeGreaterThan(-1)
+    expect(at('Doing')).toBeLessThan(at('Ship the decisions pane'))
     expect(at('Ship the decisions pane')).toBeLessThan(at('To do'))
     expect(at('To do')).toBeLessThan(at('Write the release notes'))
     expect(at('Waiting on others')).toBeLessThan(at('Legal signs the order form'))
@@ -3046,59 +3061,37 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
-  test(`three decisions at a time: a done one isn't replaced, Later puts one off, and the next three come when taken (${surface})`, async ($, on) => {
+  test(`Decisions is every one in one list: an answered one leaves it, and nothing opens in its place (${surface})`, async ($, on) => {
     await house($, on, surface, true, MANY, { ...FIRST_TIME })
     const ui = await $.ui.mount({ ...PANE, surface })
-    const keys = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, ''))
     const tab = async () => String((await ui.findAll({ type: 'Button' })).find(b => /^tab-decisions/.test(String(b.key)))?.props.label)
-    let t = await texts(ui)
-    expect(t).toContain('Thing 1')
-    expect(t).toContain('5 can wait')
-    expect(await tab()).toBe('Decisions, 3')
-    // Done: two left in front of you, and the next one doesn't come up.
+    const things = async () => (await texts(ui)).filter(x => /^Thing \d$/.test(x))
+    expect(await things()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(n => `Thing ${n}`))
+    expect(await tab()).toBe('Decisions, 8')
+    await pressKeyed(ui, 'dc-fd-x_3-q')
+    expect(await things()).toHaveLength(8)
     await pressKeyed(ui, 'dec-o2')
-    expect(await tab()).toBe('Decisions, 2')
-    await pressKeyed(ui, 'dec-later')
-    expect(await tab()).toBe('Decisions, 1')
-    expect(await texts(ui)).toContain('6 can wait')
-    await pressKeyed(ui, 'dec-o2')
-    t = await texts(ui)
-    expect(t).toContain('That’s everything for now.')
-    expect(await tab()).toBe('Decisions')
-    await pressKeyed(ui, 'dec-take')
-    t = await texts(ui)
-    expect(await tab()).toBe('Decisions, 3')
-    expect(t).toContain('Thing 4')
-    // The one put off comes round last, not next.
-    expect(t).not.toContain('Thing 2')
-    expect(await keys()).toContain('dec-later')
-    // Closed and opened again, the same three.
+    expect(await things()).toEqual([1, 2, 4, 5, 6, 7, 8].map(n => `Thing ${n}`))
+    expect(await tab()).toBe('Decisions, 7')
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeFalsy()
     await ui.unmount()
-    const again = await $.ui.mount({ ...PANE, surface })
-    expect(await texts(again)).toContain('Thing 4')
-    await again.unmount()
   })
 
-  test(`a decision opens its todo, and a todo its decisions and the rest that wait on it (${surface})`, async ($, on) => {
+  test(`a decision opens its todo, and a todo all of its decisions (${surface})`, async ($, on) => {
     await house($, on, surface, true, MANY, { ...FIRST_TIME })
     const ui = await $.ui.mount({ ...PANE, surface })
     // Thing 1 is on todo 62: a press opens it there.
+    await pressKeyed(ui, 'dc-fd-x_1-q')
     expect((await texts(ui)).some(x => x.includes('Todo #62 Write the release notes'))).toBe(true)
     await pressKeyed(ui, 'dec-todo')
     let t = await texts(ui)
     expect(t).toContain('To decide')
-    expect(t).toContain('Thing 4')
-    expect(t).not.toContain('Thing 5')
+    expect(t).toContain('Thing 6')
+    expect(t).not.toContain('Thing 7')
     await pressKeyed(ui, 'td-board_62-d2')
     t = await texts(ui)
     expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeTruthy()
     expect(t).toContain('Thing 2')
-    // More wait on it than fit: they open in what can wait, by todo.
-    await pressKeyed(ui, 'tab-todos')
-    await pressKeyed(ui, 'td-board_62-more')
-    t = await texts(ui)
-    expect(t.some(x => x.includes('#62 Write the release notes'))).toBe(true)
-    expect(t).toContain('Thing 6')
     await ui.unmount()
   })
 

@@ -1,5 +1,5 @@
 // Decisions, the room pane's first tab: what waits on the person's answer,
-// one at a time, apart from how it looks. One inbox, from everywhere:
+// apart from how it looks. One inbox, from everywhere:
 //
 //   Asked of you   a teammate's question, a review they asked for, or what
 //                  came back on a pull request of yours (Whose move's For
@@ -20,9 +20,9 @@
 //
 // Where each came from is said on its own line, never a section of its own.
 // What they share is the person's todos: a decision that belongs to one
-// says which, and opens it. Three are in front of the person at a time, the
-// one at the top open; the rest are one folded line, by todo, until those
-// three are done and the person takes the next three (nextBatch).
+// says which, and opens it. It is one plain list, all of it there, the most
+// pressing first and each a line until it is pressed: it opens in place, and
+// an answer takes it off the list and opens nothing else.
 //
 // Todos, the tab beside Decisions, is the same feed's todos: the person's
 // own list, read here, opened, handed to their Claude or hidden here, each
@@ -58,18 +58,13 @@ const DECIDED = new Set(['review', 'answer', 'fix', 'approved', 'changes', 'comm
 export const HOT_MINUTES = 60
 // The most numbered answers a decision has, keys 1 to 4.
 export const MAX_OPTIONS = 4
-// How many are in front of the person at once. The rest wait, folded.
-export const AT_A_TIME = 3
-// Rows drawn in one opened group of what can wait; what is past them comes
-// up as these go.
-const MAX_ROWS = 20
 
 export type DecOption = { n: number; recommended: boolean; reason: string | null; act: Action }
-// The one at the top has the same keys whichever it is (dec-o1 to dec-o4,
+// The one that is open has the same keys whichever it is (dec-o1 to dec-o4,
 // dec-open, dec-own, ...), so moving to the next leaves the terminal's ring
-// where it was; its row in the queue is keyed by the decision.
+// where it was; its row in the list is keyed by the decision.
 export type Decision = {
-  // Its queue row's key, and the key Undo, focus and hiding go by.
+  // Its row's key, and the key Undo, focus and hiding go by.
   k: string
   key: string
   // From one of your own sessions, not a teammate.
@@ -77,7 +72,6 @@ export type Decision = {
   // A teammate's face; null for your own Claude (✻).
   face: Faceable | null
   who: string
-  where: string
   wait: string
   hot: boolean
   minutes: number
@@ -95,10 +89,12 @@ export type Decision = {
   links: Action[]
   // Open the chat of a session of yours: only where links to it open.
   chat: Action | null
-  // Its row in the queue below, which puts it at the top.
+  // The press on its row, which opens it.
   select: Action
+  // Who asked or where it came from, and the todo it is about; how long it
+  // has waited is beside it (wait).
   sub: string
-  // The control the terminal's ring goes to when it comes to the top.
+  // The control the terminal's ring goes to when it opens.
   first: string
   // Where it stands in line (rankOf), and what kind it is: a teammate's
   // ask, a session of yours, an item of the feed's, or a todo to review.
@@ -110,31 +106,20 @@ export type Decision = {
   todoLine: { act: Action | null; text: string; tail: string } | null
   // Put it on the person's board, where it is on none.
   add: Action | null
-  // Later: out of the three in front of you, into what can wait.
-  later: Action | null
 }
 export type Shown = Omit<Decision, 'select'>
 // A decision's todo: its number, and the todo itself where the feed lists it.
 export type Tie = { num: string; todo: FeedTodo | null }
-// A row of the queue: who, what, how long, and the press that opens it at
-// the top. Only the one at the top has its answers: the rest are a press
-// away, so no answer is drawn twice.
-export type QueueRow = { k: string; mine: boolean; face: Faceable | null; who: string; title: string; sub: string; hot: boolean; select: Action }
-// What can wait, folded in one line until it is opened: by todo, what's on
-// none last, or as plain rows where nothing is on a todo.
-export type RestGroup = { k: string; title: string; count: number; open: boolean; toggle: Action; rows: QueueRow[]; more: string | null }
-export type Rest = { count: number; from: string; open: boolean; toggle: Action; groups: RestGroup[]; rows: QueueRow[]; more: string | null }
+// A row of the list: what, who from, how long, and the press that opens it
+// in place, or closes it again. Only the open one has its answers.
+export type DecRow = { k: string; face: Faceable | null; title: string; sub: string; wait: string; hot: boolean; open: boolean; select: Action }
 export type DecisionsModel = {
-  // The one at the top: open already, so it has no row to press.
+  // Every decision, in line.
+  rows: DecRow[]
+  // The one that is open, drawn under its row; none until one is pressed.
   focused: Shown | null
-  // The others in front of you, after the one at the top.
-  then: QueueRow[]
-  // How many are in front of you: the tab's count.
+  // The tab's count: all of them.
   count: number
-  rest: Rest | null
-  // Those in front of you are done and more can wait: what says so, and the
-  // press that takes the next ones.
-  done: { title: string; line: string; take: Action } | null
   // What j and k move through, in order, and the control each puts the
   // ring on.
   order: string[]
@@ -143,9 +128,9 @@ export type DecisionsModel = {
   rules: Action
   answered: Action
   keys: string
-  // Which are in front of you, for the next drawing (nextBatch).
-  batch: DecBatch | null
 }
+// The key of the Box a decision's row is drawn in, to bring it into view.
+export const decRowKey = (x: { k: string }) => `${x.k}-row`
 // The answer in its few seconds before it goes, with Undo. The pane's frame
 // draws it, on whichever screen the person went to meanwhile.
 export type Pending = { text: string; undo: Action }
@@ -157,7 +142,7 @@ export function minutesOf(ago: string): number {
   const n = Number(m[1])
   return m[2] === 'd' ? n * 1440 : m[2] === 'h' ? n * 60 : n
 }
-// How long it has waited, said as the queue says it.
+// How long it has waited, said as the list says it.
 const waited = (ago: string) => {
   const plain = ago.replace(/\s*ago$/, '').trim()
   return plain === 'just now' || plain === '0m' || !plain ? 'just now' : `waiting ${plain}`
@@ -189,7 +174,7 @@ export const hiddenAgent = (w: AgentWaiting) => `ag|${w.session}|${w.at}`
 
 // What every decision starts without: `collect` puts it in line and says its
 // todo, once it has them all.
-const LOOSE = { rank: 0, todo: null, todoLine: null, add: null, later: null } as const
+const LOOSE = { rank: 0, todo: null, todoLine: null, add: null } as const
 
 const pullOf = (url: string | undefined) => (url ? (/^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+/.exec(url)?.[0].toLowerCase() ?? null) : null)
 // The todo whose link is this pull request, if one of the person's is.
@@ -266,7 +251,6 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
     mine: false,
     face,
     who: from,
-    where: `in #${x.room ?? c.room}`,
     wait: waited(x.ago),
     hot: minutes >= HOT_MINUTES,
     minutes,
@@ -280,7 +264,7 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
     links: [action('dec-open', `Open the thread with ${from}`, 'Open the thread', undefined, () => act.openMove(x)), always].filter((a): a is Action => a !== null),
     chat: null,
     select: action(`${k}-q`, `${from}: ${title}`, 'Open', undefined, () => act.decFocus(hiddenAsked(x), 'dec-o1')),
-    sub: `${from} · ${x.room && x.room !== c.room ? `#${x.room} · ` : ''}${waited(x.ago)}`,
+    sub: `${from} · #${x.room ?? c.room}`,
     first: 'dec-o1',
     lane: 'team',
     ...LOOSE,
@@ -300,7 +284,6 @@ function agentDecision(c: Ctx, act: Actions, w: AgentWaiting): Decision {
     mine: true,
     face: null,
     who: here ? 'This chat' : 'Your Claude',
-    where: `in ${where}`,
     wait: waited(w.ago),
     hot: false,
     minutes: w.minutes,
@@ -314,7 +297,7 @@ function agentDecision(c: Ctx, act: Actions, w: AgentWaiting): Decision {
     links: [action('dec-hide', 'Hide this until that session asks again', 'Hide', undefined, () => act.decHide(w))],
     chat: w.chat && !here ? action('dec-chat', 'Open the session that asks', 'Open the session', undefined, () => act.openChat(w.chat!)) : null,
     select: action(`${k}-q`, `Your Claude: ${w.message}`, 'Open', undefined, () => act.decFocus(hiddenAgent(w), 'dec-hide')),
-    sub: `${here ? 'This chat' : 'Your Claude'} · ${w.folder ?? where} · ${waited(w.ago)}`,
+    sub: `${here ? 'This chat' : 'Your Claude'} · ${w.folder ?? where}`,
     first: 'dec-hide',
     lane: 'agent',
     ...LOOSE,
@@ -351,13 +334,12 @@ function feedDecision(c: Ctx, act: Actions, f: FeedDecision, now: number, last?:
   // Claude.
   const seat = f.from ? seatOf(c.d.people, f.from) : undefined
   const face: Faceable = { name: who, colour: seat?.colour, initials: seat?.initials ?? initialsOf(who), look: seat?.look }
-  const where = f.where ? `in ${f.where}` : `from ${f.source}`
   const choices: Choice[] = []
   if (f.link) choices.push({ label: 'Open it', reason: `Opens it ${f.where ? `in ${f.where}` : 'where it came from'}, to answer it there.`, run: () => act.openLink(f.link!) })
   choices.push({ label: 'Work on it with your Claude', reason: 'Starts in your prompt with its title and link: nothing goes until you press Enter.', run: () => act.fill(feedPrompt(f)) })
   choices.push({ label: 'Done', reason: null, run: () => (last ? act.feedHide(f.key, 'decision', last) : act.feedHide(f.key, 'decision')) })
   const due = dueOf(f.due, now)
-  const wait = due?.text ?? (f.ago ? waited(f.ago) : f.from ? `from ${f.source}` : '')
+  const wait = due?.text ?? (f.ago ? waited(f.ago) : '')
   const board = f.todo ? null : boardOf(c)
   return {
     k,
@@ -365,7 +347,6 @@ function feedDecision(c: Ctx, act: Actions, f: FeedDecision, now: number, last?:
     mine: false,
     face,
     who,
-    where,
     wait,
     hot: due !== null && due.days <= 0,
     minutes: f.minutes ?? 0,
@@ -379,7 +360,7 @@ function feedDecision(c: Ctx, act: Actions, f: FeedDecision, now: number, last?:
     links: [],
     chat: null,
     select: action(`${k}-q`, `${who}: ${f.title}`, 'Open', undefined, () => act.decFocus(hiddenFeed(f), 'dec-o1')),
-    sub: [who, f.where ?? (f.from ? f.source : null), due?.text ?? (f.ago ? waited(f.ago) : null)].filter(Boolean).join(' · '),
+    sub: [who, f.where ?? (f.from ? f.source : null)].filter(Boolean).join(' · '),
     first: 'dec-o1',
     lane: 'feed',
     ...LOOSE,
@@ -416,7 +397,6 @@ function reviewDecision(c: Ctx, act: Actions, t: FeedTodo, now: number): Decisio
     mine: false,
     face: { name: t.source, initials: initialsOf(t.source) },
     who: t.source,
-    where: t.num ? `#${t.num}` : 'your todo',
     wait: due?.text ?? 'in review',
     hot: due !== null && due.days <= 0,
     minutes: 0,
@@ -430,7 +410,7 @@ function reviewDecision(c: Ctx, act: Actions, t: FeedTodo, now: number): Decisio
     links: [],
     chat: null,
     select: action(`${k}-q`, `${t.source}: ${title}`, 'Open', undefined, () => act.decFocus(key, 'dec-o1')),
-    sub: [t.source, t.num ? `#${t.num}` : null, title === t.title ? null : cutTo(t.title, 40), due?.text ?? 'in review'].filter(Boolean).join(' · '),
+    sub: [t.source, t.num ? `#${t.num}` : null, title === t.title ? null : cutTo(t.title, 40)].filter(Boolean).join(' · '),
     first: 'dec-o1',
     lane: 'review',
     ...LOOSE,
@@ -508,119 +488,32 @@ function todoLine(act: Actions, x: Decision, n: number, now: number, hidden: Rea
   return { act: open, text, tail }
 }
 
-// Which decisions are in front of the person, kept between drawings, so
-// answering one doesn't put a new one in its place: they come three at a
-// time, and once those are done nothing more comes until the person takes
-// the next three. What still joins them, while there is room, is what can't
-// wait: a teammate's new question, a session that stops, something due. A
-// new day starts afresh.
-//   keys    the ones in front of you, as they came, done ones too (an Undo
-//           brings one back to its place)
-//   known   what was there when these three were taken: it waits its turn
-//   later   what you put off: after everything else when you take more
-export type DecBatch = { day: string; keys: string[]; known: string[]; later: string[] }
-type Waits = { key: string; rank: number }
-const URGENT = 2
-export function nextBatch(all: readonly Waits[], was: DecBatch | null, now: number): DecBatch | null {
-  if (!all.length) return null
-  const day = new Date(now).toDateString()
-  if (!was || was.day !== day) return takeBatch(all, null, now)
-  const here = new Set(all.map(x => x.key))
-  const keys = [...was.keys]
-  let room = AT_A_TIME - keys.filter(k => here.has(k)).length
-  for (const x of all) {
-    if (room <= 0) break
-    if (keys.includes(x.key) || was.known.includes(x.key)) continue
-    // Three have been in front of you: only what can't wait is added.
-    if (x.rank > URGENT && keys.length >= AT_A_TIME) continue
-    keys.push(x.key)
-    room--
-  }
-  return { ...was, keys }
-}
-// The next three, what was put off last.
-export function takeBatch(all: readonly Waits[], was: DecBatch | null, now: number): DecBatch {
-  const off = new Set(was?.later ?? [])
-  const line = [...all.filter(x => !off.has(x.key)), ...all.filter(x => off.has(x.key))].map(x => x.key)
-  const keys = line.slice(0, AT_A_TIME)
-  return { day: new Date(now).toDateString(), keys, known: line, later: [...off].filter(k => !keys.includes(k)) }
-}
-// Put off: out of the ones in front of you, and last in line.
-export function laterBatch(was: DecBatch, key: string): DecBatch {
-  return { ...was, keys: was.keys.filter(k => k !== key), known: [...was.known.filter(k => k !== key), key], later: [...was.later.filter(k => k !== key), key] }
-}
-
-// "your todos, your agents, Slack and email": where what can wait is from.
-// An item of the feed's says its place ("Slack #design"), whose first words
-// are the tool.
-function fromWords(xs: readonly Decision[], feed: ReadonlyMap<string, FeedDecision>): string {
-  const names = new Set<string>()
-  for (const x of xs) {
-    const f = feed.get(x.key)
-    names.add(x.lane === 'review' ? 'your todos' : x.lane === 'agent' ? 'your agents' : x.lane === 'team' ? 'teammates' : cutTo((f?.where ?? f?.source ?? '').split(/\s*[#@:,(]/)[0]!.trim() || (f?.source ?? ''), 24))
-  }
-  const list = [...names].filter(Boolean)
-  const said = list.length > 4 ? [...list.slice(0, 3), 'more'] : list
-  return said.length > 1 ? `from ${said.slice(0, -1).join(', ')} and ${said.at(-1)}` : said.length ? `from ${said[0]}` : ''
-}
-
 export function decisionsModel(c: Ctx, act: Actions, now = Date.now()): DecisionsModel {
   const { d } = c
   const all = collect(c, act, now)
-  const batch = nextBatch(all, d.decBatch ?? null, now)
-  const by = new Map(all.map(x => [x.key, x]))
-  const ahead = (batch?.keys ?? []).flatMap(k => by.get(k) ?? []).slice(0, AT_A_TIME)
-  const focused = by.get(d.decFocus ?? '') ?? ahead[0] ?? null
-  const shown = focused && !ahead.includes(focused) ? [focused, ...ahead] : ahead
-  for (const x of ahead) x.later = action('dec-later', `Later: ${x.title}`, 'Later', undefined, () => act.decTurn(laterBatch(batch!, x.key)))
-  const waiting = all.filter(x => !shown.includes(x))
+  const open = all.find(x => x.key === d.decFocus) ?? null
   const done = answeredRows(c, now).length
   const on = rulesOn(c)
-  const row = (x: Decision): QueueRow => ({ k: x.k, mine: x.mine, face: x.face, who: x.who, title: x.title, sub: x.sub, hot: x.hot, select: x.select })
-  const n = waiting.length
-  const { select: _row, ...top } = focused ?? ({} as Decision)
+  const { select: _row, ...shown } = open ?? ({} as Decision)
   return {
-    focused: focused && top,
-    then: shown.filter(x => x !== focused).map(row),
-    count: ahead.length,
-    rest: n ? restOf(c, act, waiting, row) : null,
-    done: focused || !n ? null : { title: 'That’s everything for now.', line: `${n} can wait.`, take: action('dec-take', n > 1 ? `Take the next ${Math.min(n, AT_A_TIME)}` : 'Take the last one', n >= AT_A_TIME ? 'Take the next three' : n > 1 ? 'Take the last two' : 'Take the last one', undefined, () => act.decTurn(takeBatch(all, batch, now))) },
-    order: shown.map(x => x.key),
-    firsts: shown.map(x => [x.key, x.first]),
+    rows: all.map(x => ({
+      k: x.k,
+      face: x.face,
+      title: x.title,
+      sub: x.sub,
+      wait: x.wait,
+      hot: x.hot,
+      open: x === open,
+      select: { ...x.select, label: [x.select.label, x.wait, x === open ? 'open' : null].filter(Boolean).join(', '), ...(x === open ? { name: 'Close', run: () => act.decFocus(null, x.select.id) } : {}) },
+    })),
+    focused: open && shown,
+    count: all.length,
+    order: all.map(x => x.key),
+    firsts: all.map(x => [x.key, x.first]),
     empty: all.length ? null : { title: 'Nothing is waiting on you.', line: d.view.feed ? 'Your agents are all working, no teammate is blocked, and nothing else waits on you.' : 'Your agents are all working, and no teammate is blocked.' },
     rules: action('dec-rules', `Rules, ${on} on`, `Rules · ${on} on`, undefined, () => act.go({ kind: 'rules' })),
     answered: action('dec-answered', `Answered today, ${done}`, `Answered today · ${done}`, undefined, () => act.go({ kind: 'answered' })),
-    keys: `Keys: ${focused?.options.length ? `1–${focused.options.length} answer · ` : ''}${focused?.later ? 'l later · ' : ''}j / k move · u undo`,
-    batch,
-  }
-}
-
-export const groupKey = (num: string) => `dec-g-${keyOf(num || 'none').slice(0, 40)}`
-function restOf(c: Ctx, act: Actions, waiting: readonly Decision[], row: (x: Decision) => QueueRow): Rest {
-  const { d } = c
-  const open = Boolean(d.decRest)
-  const some = (xs: readonly Decision[]) => ({ rows: xs.slice(0, MAX_ROWS).map(row), more: xs.length > MAX_ROWS ? `${xs.length - MAX_ROWS} more after these` : null })
-  const nums = [...new Set(waiting.map(x => x.todo?.num ?? ''))]
-  // By todo only where something is on one.
-  const groups: RestGroup[] = nums.some(Boolean)
-    ? [...nums.filter(Boolean), ...nums.filter(x => !x)].map(num => {
-        const xs = waiting.filter(x => (x.todo?.num ?? '') === num)
-        const title = num ? xs.find(x => x.todo?.todo)?.todo?.todo?.title : undefined
-        const k = groupKey(num)
-        const isOpen = open && d.decGroup === k
-        const name = num ? `#${num}${title ? ` ${title}` : ''}` : 'Not on a todo yet'
-        return { k, title: name, count: xs.length, open: isOpen, toggle: action(k, `${isOpen ? 'Close' : 'Open'} ${name}, ${xs.length} can wait`, name, undefined, () => act.decGroup(k)), ...(isOpen ? some(xs) : { rows: [], more: null }) }
-      })
-    : []
-  const n = waiting.length
-  const feed = new Map((d.view.feed?.decisions ?? []).map(f => [hiddenFeed(f), f]))
-  return {
-    count: n,
-    from: fromWords(waiting, feed),
-    open,
-    toggle: action('dec-rest', `${n} can wait, ${open ? 'close' : 'open'}`, `${n} can wait`, undefined, () => act.decRest()),
-    groups: open ? groups : [],
-    ...(open && !groups.length ? some(waiting) : { rows: [], more: null }),
+    keys: `Keys: ${open?.options.length ? `1–${open.options.length} answer · ` : ''}j / k open the next or the one before · u undo`,
   }
 }
 
@@ -631,38 +524,47 @@ export function pendingOf(c: Ctx, act: Actions): Pending | null {
 
 // ------------------------------------------------------------ keys
 
-// What a key does on Decisions, in a terminal: 1 to 4 answer the one at the
-// top as its numbered buttons do, l puts it off, j and k move through the
-// ones in front of you, and u is Undo while an answer waits to go. Only
-// while the ring is on one of Decisions' buttons or a tab: in the box for
-// your own words, or anywhere the pane can't tell, the key goes on as
-// typed. `order`: the keys of the decisions in front of you, in order; `firsts`: the control the ring goes to when
-// each comes to the top; `options`: how many answers the one at the top has;
-// `later`: whether it can be put off.
-export type DecKeys = { order: string[]; focused: string | null; firsts: ReadonlyMap<string, string>; options: number; later?: boolean }
-export type KeyDoes = { pass: true } | { undo: true } | { later: true } | { focus: string; first: string } | { answer: number } | { nothing: true }
-export const DECISION_KEYS = ['1', '2', '3', '4', 'j', 'k', 'l', 'u'] as const
+// What a key does on Decisions, in a terminal: 1 to 4 answer the open one as
+// its numbered buttons do, j and k open the next one or the one before, and u
+// is Undo while an answer waits to go. Only while the ring is on one of
+// Decisions' buttons or a tab: in the box for your own words, or anywhere the
+// pane can't tell, the key goes on as typed. `order`: every decision's key,
+// in line; `firsts`: the control the ring goes to when each opens; `rows`:
+// the press each one's row is, so that with none open j opens the row the
+// ring is on; `options`: how many answers the open one has.
+export type DecKeys = { order: string[]; focused: string | null; firsts: ReadonlyMap<string, string>; rows?: ReadonlyMap<string, string>; options: number }
+export type KeyDoes = { pass: true } | { undo: true } | { focus: string; first: string } | { answer: number } | { nothing: true }
+export const DECISION_KEYS = ['1', '2', '3', '4', 'j', 'k', 'u'] as const
 export function decisionKey(key: string, mods: { ctrl?: boolean; meta?: boolean }, ring: string | null, keys: DecKeys | null, waiting: boolean): KeyDoes {
   const onDecisions = ring !== null && ring !== 'dec-own' && (/^dec-/.test(ring) || /^dc-.+-q$/.test(ring) || /^tab-/.test(ring))
   if (!keys || !onDecisions || mods.ctrl || mods.meta) return { pass: true }
   if (key === 'u') return waiting ? { undo: true } : { pass: true }
-  if (key === 'l') return keys.later ? { later: true } : { nothing: true }
   if (key === 'j' || key === 'k') {
     const at = keys.order.indexOf(keys.focused ?? '')
-    const to = keys.order[Math.max(0, at) + (key === 'j' ? 1 : -1)]
+    const ringed = at < 0 ? keys.order.findIndex(x => keys.rows?.get(x) === ring) : -1
+    const to = keys.order[key === 'j' ? (at < 0 ? Math.max(0, ringed) : at + 1) : (at < 0 ? ringed : at) - 1]
     return to ? { focus: to, first: keys.firsts.get(to) ?? 'dec-o1' } : { nothing: true }
   }
   const n = Number(key)
   return Number.isInteger(n) && n >= 1 && n <= keys.options ? { answer: n } : { pass: true }
 }
 
+// Where the ring goes once this one is off the list: the row after it, or
+// else the one before, or else the tab.
+export function ringAfter(keys: DecKeys | null, key: string): string[] {
+  const at = keys?.order.indexOf(key) ?? -1
+  const near = at < 0 ? [] : [keys!.order[at + 1], keys!.order[at - 1]]
+  return [...near.flatMap(k => (k ? (keys!.rows?.get(k) ?? []) : [])), 'tab-decisions']
+}
+
 // ------------------------------------------------------------ todos
 
 // Todos, beside Decisions: the person's own list as their feed has it (a
-// board, a digest), grouped by what it waits on. Each says its whole title,
+// board, a digest), grouped by where the work stands. What waits on the
+// person is in Decisions, so no group here says it again. Each says its whole title,
 // what comes next on it and how many decisions it waits on. One opens in
 // place with those decisions, its steps left and what can be done from here:
-// open it where it lives, start it in the prompt, or hide it here. Nothing
+// open it where it lives, start it in the prompt, mark it done, or hide it here. Nothing
 // is sent, and the list where it came from stays as it is: marking one done
 // starts in the prompt too, for the person's Claude to carry there.
 export type TodoRow = {
@@ -676,12 +578,10 @@ export type TodoRow = {
   hot: boolean
   open: boolean
   select: Action
-  done: Action
   // To the first of the decisions it waits on.
   decide: Action | null
-  // Opened: those decisions, and its steps left.
+  // Opened: all of those decisions, and its steps left.
   decisions: { act: Action; wait: string }[]
-  more: Action | null
   left: string[]
   acts: Action[]
 }
@@ -715,12 +615,12 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
   const feed = d.view.feed
   const hidden = new Set(d.decHidden ?? [])
   const list = (feed?.todos ?? []).filter(t => !hidden.has(hiddenTodo(t)))
-  // What each waits on a decision about, a todo to review aside: that one is
-  // the todo itself.
-  const waits = collect(c, act, now).filter(x => x.lane !== 'review')
-  const tied = (t: FeedTodo) => (t.num ? waits.filter(({ todo }) => todo?.num === t.num && (!todo?.todo || todo.todo.key === t.key)) : [])
-  // One that waits on a decision of the person's isn't waiting on others.
-  const groupOf = (t: FeedTodo) => (tied(t).length ? 'review' : !t.mine || t.status === 'waiting' ? 'waiting' : t.status === 'review' ? 'review' : t.status === 'doing' ? 'doing' : 'todo')
+  // What each waits on a decision about.
+  const waits = collect(c, act, now)
+  const tied = (t: FeedTodo) => waits.filter(({ todo }) => (todo?.todo ? todo.todo.key === t.key : Boolean(t.num) && todo?.num === t.num))
+  // In review is work under way. One that waits on a decision of the
+  // person's isn't waiting on others, whatever its list says.
+  const groupOf = (t: FeedTodo) => ((!t.mine || t.status === 'waiting') && !tied(t).length ? 'waiting' : t.status === 'todo' ? 'todo' : 'doing')
   const row = (t: FeedTodo): TodoRow => {
     const k = todoKey(t)
     const due = dueOf(t.due, now)
@@ -728,6 +628,7 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     const acts: Action[] = []
     if (t.link) acts.push(action(`${k}-open`, `Open “${t.title}”`, 'Open it', undefined, () => act.openLink(t.link!)))
     acts.push(action(`${k}-work`, `Work on “${t.title}” with your Claude`, 'Work on it with your Claude', undefined, () => act.fill(feedPrompt(t, true))))
+    acts.push(action(`${k}-done`, `Mark “${t.title}” done: starts in your prompt`, 'Mark done', undefined, () => act.fill(`Mark my todo${t.num ? ` #${t.num}` : ''} “${t.title}” done in ${listOf(c, t.source, t.link)}`)))
     acts.push(action(`${k}-hide`, `Hide “${t.title}” here`, 'Hide here', undefined, () => act.feedHide(t.key, 'todo')))
     // Whoever else is on it: never the person, however the list writes them.
     const owners = t.owners ?? []
@@ -735,8 +636,8 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     const xs = tied(t)
     const sub = [
       t.priority !== undefined && t.priority < 3 ? `P${t.priority}` : null,
-      // Where it stands, unless the group it is under says that already.
-      t.status === groupOf(t) ? null : t.status === 'doing' ? 'doing' : t.status === 'review' ? 'in review' : t.status === 'waiting' ? 'waiting' : null,
+      // Where it stands, unless its group or what it waits on says that already.
+      t.status === groupOf(t) || (xs.length && t.status !== 'doing') ? null : t.status === 'doing' ? 'doing' : t.status === 'review' ? 'in review' : t.status === 'waiting' ? 'waiting' : null,
       t.steps ? `${t.steps.done} of ${t.steps.total} done` : null,
       others.length ? `with ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` +${others.length - 3}` : ''}` : null,
       open || nextOf(t) ? null : (t.note ?? null),
@@ -753,10 +654,8 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       hot: due !== null && due.days <= 0 && groupOf(t) !== 'waiting' && t.mine,
       open,
       select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}${xs.length ? `, ${xs.length} to decide` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
-      done: action(`${k}-done`, `Mark “${t.title}” done: starts in your prompt`, '[ ]', undefined, () => act.fill(`Mark my todo${t.num ? ` #${t.num}` : ''} “${t.title}” done in ${listOf(c, t.source, t.link)}`)),
-      decide: xs.length ? action(`${k}-decide`, `Decide on “${t.title}”: ${xs.length} to decide`, `${xs.length} to decide`, undefined, () => act.toDecision(xs[0]!.key, xs[0]!.first)) : null,
-      decisions: open ? xs.slice(0, 4).map((x, i) => ({ act: action(`${k}-d${i + 1}`, x.title, x.title, undefined, () => act.toDecision(x.key, x.first)), wait: x.wait })) : [],
-      more: open && xs.length > 4 ? action(`${k}-more`, `${xs.length - 4} more to decide on “${t.title}”`, `${xs.length - 4} more`, undefined, () => act.toRest(groupKey(t.num ?? ''))) : null,
+      decide: xs.length ? action(`${k}-decide`, `Decide on “${t.title}”: ${xs.length} to decide`, `${xs.length} to decide`, undefined, () => act.toDecision(xs[0]!.key, xs[0]!.first, decRowKey(xs[0]!))) : null,
+      decisions: open ? xs.map((x, i) => ({ act: action(`${k}-d${i + 1}`, x.title, x.title, undefined, () => act.toDecision(x.key, x.first, decRowKey(x))), wait: x.wait })) : [],
       left: open ? (t.left ?? []) : [],
       acts,
     }
@@ -770,7 +669,6 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     return (a.priority ?? 3) - (b.priority ?? 3)
   }
   const groups: TodoGroup[] = [
-    { k: 'review', title: 'Needs you' },
     { k: 'doing', title: 'Doing' },
     { k: 'todo', title: 'To do' },
     { k: 'waiting', title: 'Waiting on others' },

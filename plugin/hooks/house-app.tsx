@@ -12,7 +12,7 @@ import type { RenderNode } from 'claude-code'
 import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
-import type { DecisionsModel, QueueRow } from './house-decisions'
+import type { DecisionsModel } from './house-decisions'
 import { CARD, ROW_IN, RULE, TL_COL, toolSvg } from './house-pictures'
 import type { Abilities } from './surface'
 
@@ -325,94 +325,42 @@ export function appRoom(el: El, kit: Kit, m: RoomModel, facesRow: () => RenderNo
   )
 }
 
-// Decisions: the one at the top as a card (house-kit.tsx's decisionTop),
-// what else can be done with it under it, then the others in front of you,
-// each a press that brings it to the top, then what can wait, one line until
-// it is opened, by todo, and Rules and Answered today at the foot. The
-// terminal's, terminalDecisions, is the same without the card.
+// Decisions: one plain list of all that waits on you, a line between each.
+// One opens in place under its own row, with its answers and what else can
+// be done with it; Rules and Answered today are at the foot. The terminal's,
+// terminalDecisions, is the same without the lines.
 export function appDecisions(el: El, kit: Kit, can: Abilities, m: DecisionsModel): RenderNode {
   const { Box, Text, Button } = el
-  const { face, small, edge, round, toolWords, rowPress, pressedKey, pressing, claudeMark, decisionTop, decLinks } = kit
+  const { small, edge, hair, toolWords, pressedKey, pressing, decRow, decisionBody } = kit
   const x = m.focused
   // The session that asks, opened in the desktop app: only where its links open.
   const chat = x?.chat && can.linksOpen ? x.chat : null
-  const links = x ? decLinks(x) : []
-  const queueRow = (r: QueueRow) => (
-    <Box key={`${r.k}-row`} flexDirection="column">
-      {rowPress(r.select.id, r.select.label, r.select.run, (
-        <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0} {...edge}>
-          {r.face ? face(`${r.k}-face`, r.face, 20) : claudeMark(`${r.k}-face`, 20)}
-          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-            <Text wrap="wrap">{r.title}</Text>
-            <Text size="footnote" wrap="truncate-end" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.sub}</Text>
-          </Box>
+  const opened = x ? (
+    <Box key="dec-opened" flexDirection="column" gap="sm" minWidth={0}>
+      {decisionBody(x)}
+      {x.links.length || chat ? (
+        <Box key="dec-more" flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
+          {chat ? (
+            <Button key={pressedKey(chat.id)} label={chat.label} variant="secondary" onPress={pressing(chat.id, chat.run)}>
+              <Box flexDirection="row" gap="xs"><Text dimColor size="footnote">{'>_'}</Text><Text size="footnote">{chat.name}</Text></Box>
+            </Button>
+          ) : null}
+          {toolWords('dec-links', x.links)}
         </Box>
-      ))}
+      ) : null}
     </Box>
-  )
-  // One line that opens and closes: what it holds, how many, and which way.
-  const fold = (a: Action, open: boolean, title: string, tail: string | null, n: number | null, bold = false) =>
-    rowPress(a.id, a.label, a.run, (
-      <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0} {...edge}>
-        <Text dimColor>{open ? '▾' : '▸'}</Text>
-        <Box flexGrow={1} flexShrink={1} minWidth={0}>
-          <Text wrap="truncate-end">
-            <Text weight={bold ? 'semibold' : 'regular'}>{title}</Text>
-            {tail ? <Text size="footnote" dimColor>{`  ${tail}`}</Text> : null}
-          </Text>
-        </Box>
-        {n === null ? null : <Text size="footnote" dimColor>{String(n)}</Text>}
-      </Box>
-    ))
-  const more = (key: string, text: string | null) => (text ? <Box key={key} {...edge}>{small(`${key}-t`, text)}</Box> : null)
-  const rest = m.rest
+  ) : null
   return (
     <Box key="decisions" flexDirection="column" gap="md" flexGrow={1}>
-      {x ? (
-        <Box key="dec-card" flexDirection="column" gap="sm" paddingX="sm" paddingY="sm" backgroundColor={CARD} {...round}>
-          {decisionTop(x)}
-          {links.length || chat ? (
-            <Box key="dec-more" flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
-              {chat ? (
-                <Button key={pressedKey(chat.id)} label={chat.label} variant="secondary" onPress={pressing(chat.id, chat.run)}>
-                  <Box flexDirection="row" gap="xs"><Text dimColor size="footnote">{'>_'}</Text><Text size="footnote">{chat.name}</Text></Box>
-                </Button>
-              ) : null}
-              {toolWords('dec-links', links)}
-            </Box>
-          ) : null}
-        </Box>
-      ) : m.empty ? (
+      {m.empty ? (
         <Box key="dec-empty" flexDirection="column" gap="xs" paddingY="md" alignItems="center">
           <Text weight="semibold">{m.empty.title}</Text>
           {small('dec-empty-t', m.empty.line)}
         </Box>
-      ) : m.done ? (
-        <Box key="dec-done" flexDirection="column" gap="sm" paddingY="md" alignItems="center">
-          <Text weight="semibold">{m.done.title}</Text>
-          {small('dec-done-t', m.done.line)}
-          <Button key={pressedKey(m.done.take.id)} label={m.done.take.label} variant="secondary" onPress={pressing(m.done.take.id, m.done.take.run)}>
-            <Text size="footnote">{m.done.take.name}</Text>
-          </Button>
-        </Box>
       ) : null}
-      {m.then.length ? (
-        <Box key="dec-then" flexDirection="column" gap="sm">
-          <Box key="dec-then-h" {...edge}><Text size="footnote" dimColor weight="semibold">Then</Text></Box>
-          {m.then.map(queueRow)}
-        </Box>
-      ) : null}
-      {rest ? (
-        <Box key="dec-rest-at" flexDirection="column" gap="sm">
-          {fold(rest.toggle, rest.open, rest.toggle.name, rest.from, null, true)}
-          {rest.groups.map(g => (
-            <Box key={`${g.k}-at`} flexDirection="column" gap="sm" paddingLeft={1}>
-              {fold(g.toggle, g.open, g.title, null, g.count)}
-              {g.open ? <Box key={`${g.k}-rows`} flexDirection="column" gap="sm" paddingLeft={1}>{g.rows.map(queueRow)}{more(`${g.k}-more`, g.more)}</Box> : null}
-            </Box>
-          ))}
-          {rest.rows.map(queueRow)}
-          {more('dec-rest-more', rest.more)}
+      {m.rows.length ? (
+        <Box key="dec-list" flexDirection="column" gap="sm" {...edge}>
+          {m.rows.flatMap((r, i) => [i ? <Box key={`${r.k}-line`} flexDirection="row">{hair(`${r.k}-hair`)}</Box> : null, decRow(r, opened)])}
         </Box>
       ) : null}
       <Box key="dec-foot" flexDirection="row" alignItems="center" gap="md" {...edge}>

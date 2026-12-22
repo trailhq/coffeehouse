@@ -83,6 +83,7 @@ const STATUS = {
 // desktop app), one teammate always allowed and another who could be.
 const PR41 = { url: 'https://github.com/acme/app/pull/41', number: 41, repo: 'app', title: 'Fix the build', state: 'open' }
 const WAITS = [{ session: 'sess-1', kind: 'permission', message: 'Claude needs your permission to use Bash', folder: 'web', path: '~/code/web', chat: 'local_def-456', at: 5, ago: '5m ago', minutes: 5 }]
+const DRAFTED = 'dc-seq_207_Prats#207'
 const DECIDING = {
   ...STATUS,
   moves: { ...MOVES, yours: [...MOVES.yours, { key: 'github.com/acme/app#41|Prats', seq: 215, who: 'Prats', from: 'Prats', kind: 'review', line: 'Review PR 41 · Fix the build', ago: '30m', pr: PR41, body: 'Can you review PR 41?' }] },
@@ -207,10 +208,11 @@ const SCREENS: Screen_[] = [
     app: (d, m) => appRooms(APP_EL, kitOf(APP_EL, contextOf(d), ACT), m),
   },
   ...[
-    { name: 'decisions, a question with a draft at the top', over: deciding(DECIDING) },
-    { name: 'decisions, a review at the top', over: deciding(DECIDING, { decFocus: 'dc-github_com_acme_app_41_Prats#215' }) },
-    { name: 'decisions, your session at the top', over: deciding(DECIDING, { decFocus: hiddenAgent(WAITS[0] as never) }) },
-    { name: 'decisions, changing the draft', over: deciding(DECIDING, { decDrawn: 'Yes, it is up on staging.', decHas: true }) },
+    { name: 'decisions, none open', over: deciding(DECIDING) },
+    { name: 'decisions, a question with a draft open', over: deciding(DECIDING, { decFocus: DRAFTED }) },
+    { name: 'decisions, a review open', over: deciding(DECIDING, { decFocus: 'dc-github_com_acme_app_41_Prats#215' }) },
+    { name: 'decisions, your session open', over: deciding(DECIDING, { decFocus: hiddenAgent(WAITS[0] as never) }) },
+    { name: 'decisions, changing the draft', over: deciding(DECIDING, { decFocus: DRAFTED, decDrawn: 'Yes, it is up on staging.', decHas: true }) },
     { name: 'decisions, nothing waits', over: deciding(NOTHING) },
   ].map(x => ({
     ...x,

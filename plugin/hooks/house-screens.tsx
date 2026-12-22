@@ -650,9 +650,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const onTodos = screen.kind === 'todos'
     const toDecide = decisionsModel(c, act).count
     // Todos shows beside Decisions always, and beside all four when a feed
-    // has a list; its count is what is due now or needs you.
+    // has a list; its count is how many are on it.
     const showTodos = !all || Boolean(view.feed?.sources.length)
-    const todoNow = showTodos ? todosModel(c, act).groups.reduce((n, g) => n + g.rows.filter(r => r.hot || g.k === 'td-g-review').length, 0) : 0
+    const todoCount = showTodos ? todosModel(c, act).groups.reduce((n, g) => n + g.rows.length, 0) : 0
     const forYou = moves?.yours.length ?? 0
     const roomNews = view.list.reduce((n, r) => n + r.needsYou + r.unread, 0)
     // On Decisions and Todos the keyboard starts on their own tab: 1 to 4
@@ -668,7 +668,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...(inline ? {} : edge)}>
         {/* Room enough between tabs that one's highlight never meets the next. */}
         <Box key="tabs-list" flexDirection="row" alignItems="center" gap={2} {...(inline ? { flexShrink: 0 } : { flexGrow: 1, flexShrink: 1, minWidth: 0 })} {...PRESS.in} {...PRESS.out}>
-          {showTodos ? tab('tab-todos', 'Todos', todoNow, onTodos, () => act.tab('todos')) : null}
+          {showTodos ? tab('tab-todos', 'Todos', todoCount, onTodos, () => act.tab('todos')) : null}
           {tab('tab-decisions', 'Decisions', toDecide, onDecisions, () => act.tab('decisions'))}
           {all ? tab('tab-activity', 'Activity', forYou, onActivity, () => act.tab('activity')) : null}
           {all ? tab('tab-rooms', 'Rooms', roomNews, onRooms, () => act.tab('rooms')) : null}

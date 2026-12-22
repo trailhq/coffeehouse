@@ -13,8 +13,9 @@ import type { Route, Screen } from './house-scene'
 import { seatOf } from './house-scene'
 import type { Action, Actions, Ctx, El, Faceable, Held, HomeModel, MoveItem, Msg, Row, ToolIcon } from './house-model'
 import { action, backAction, backTo as backToOf, mark } from './house-model'
-import { CHIP, CLEAR, RULE, SEND, checkSvg, faceSvg, sendSvg, toolSvg } from './house-pictures'
-import type { AnsweredModel, Pending, RulesModel, Shown, TodoRow, TodosModel } from './house-decisions'
+import { CHIP, CLEAR, RULE, SEND, faceSvg, sendSvg, toolSvg } from './house-pictures'
+import type { AnsweredModel, DecRow, Pending, RulesModel, Shown, TodoRow, TodosModel } from './house-decisions'
+import { decRowKey } from './house-decisions'
 
 // An action on a message or an item, as a tool row draws it: on desktop an
 // icon and its name on the hover bar; in the terminal its name as a word.
@@ -379,9 +380,10 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
 
   // ------------------------------------------------------------ decisions
 
-  // The decision at the top of Decisions (house-decisions.ts), the same on
-  // every surface but for how it looks: who and where, how long it has
-  // waited (red past an hour), what it is, the todo it belongs to, its
+  // Decisions (house-decisions.ts): one plain list, the same on every
+  // surface but for how it looks. A row is its face, its title and one dim
+  // line under it, who asked and how long it has waited (red past an hour).
+  // The open one has, under that, what it is, the todo it belongs to, its
   // answers with the recommended one first and why, the box for your own
   // words, and what else can be done with it.
   // Your own Claude has no face of its own: ✻, in Claude's colour.
@@ -391,22 +393,8 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       <Text color="claude" weight="semibold">{cards ? '✻' : '[✻]'}</Text>
     </Box>
   )
-  const decisionHead = (x: Shown) => (
-    <Box key="dec-head" flexDirection="row" alignItems="center" gap={1} minWidth={0}>
-      {x.face ? face('dec-face', x.face, 28) : claudeMark('dec-face')}
-      <Box flexGrow={1} flexShrink={1} minWidth={0}>
-        <Text wrap="truncate-end">
-          <Text weight="semibold">{x.who}</Text>
-          <Text dimColor>{` ${x.where}`}</Text>
-        </Text>
-      </Box>
-      <Box flexShrink={0}>
-        <Text size="footnote" {...(x.hot ? { color: 'error', weight: 'semibold' as const } : { dimColor: true })}>{x.wait}</Text>
-      </Box>
-    </Box>
-  )
   // Its answers. On desktop one row of buttons that wraps, the recommended
-  // one filled, why under them, and Later at the end. In a terminal a line
+  // one filled, and why under them. In a terminal a line
   // each, numbered for the keys, of words the focus inverts, as a tab's are.
   const decOptions = (x: Shown) => {
     if (!x.options.length) return null
@@ -419,7 +407,6 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
                 <Text size="footnote" weight={o.recommended ? 'semibold' : 'regular'}>{o.act.name}</Text>
               </Button>
             ))}
-            {x.later ? <Box key="dec-later-at" paddingX="xs">{press(x.later.id, x.later.label, x.later.run, <Text dimColor size="footnote">{x.later.name}</Text>)}</Box> : null}
           </Box>
           {x.options[0]!.reason ? <Text key="dec-why" size="footnote" dimColor wrap="wrap">{x.options[0]!.reason}</Text> : null}
         </Box>
@@ -441,9 +428,6 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Box>
     )
   }
-  // What else can be done with it, after its answers: Later is among the
-  // answers where they are a row of buttons.
-  const decLinks = (x: Shown) => [...x.links, cards && x.options.length ? null : x.later].filter((a): a is Action => a !== null)
   // The todo it belongs to, a press that opens it, with how late it is and
   // how many more wait on it; or that it is on none, and Add it.
   const decTodo = (x: Shown) => {
@@ -478,10 +462,8 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Box>
     )
   }
-  const decisionTop = (x: Shown) => (
-    <Box key="dec-top" flexDirection="column" gap="sm" minWidth={0}>
-      {decisionHead(x)}
-      <Text key="dec-title" size="heading" weight="semibold" wrap="wrap">{x.title}</Text>
+  const decisionBody = (x: Shown) => (
+    <Box key="dec-open-at" flexDirection="column" gap={cards ? 'sm' : 0} minWidth={0} {...(cards ? { paddingY: 'xs' as const } : { paddingBottom: 1 })}>
       {x.context.map((line, i) => (
         <Text key={`dec-ctx-${i}`} size="footnote" dimColor wrap="wrap">{line}</Text>
       ))}
@@ -496,6 +478,26 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       {decOwn(x)}
       {x.goesTo ? small('dec-goes', x.goesTo) : null}
       {x.stub ? <Text key="dec-stub" wrap="wrap">{x.stub}</Text> : null}
+    </Box>
+  )
+  // `opened`: what is drawn under the row that is open.
+  const decRow = (r: DecRow, opened: RenderNode | null) => (
+    <Box key={decRowKey(r)} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0} flexShrink={0}>
+      {r.face ? face(`${r.k}-face`, r.face, cards ? 24 : 20) : claudeMark(`${r.k}-face`, 24)}
+      <Box key={`${r.k}-main`} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+        {rowPress(r.select.id, r.select.label, r.select.run, (
+          <Box flexDirection="column" minWidth={0}>
+            <Text weight="semibold" wrap={cards || r.open ? 'wrap' : 'truncate-end'} {...(r.open && !cards ? { color: 'claude' } : {})}>{r.title}</Text>
+            {can.short && !r.open ? null : (
+              <Box flexDirection="row" alignItems="center" minWidth={0}>
+                <Box flexShrink={1} minWidth={0}><Text size="footnote" dimColor wrap="truncate-end">{r.sub}</Text></Box>
+                {r.wait ? <Box flexShrink={0}><Text size="footnote" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{` · ${r.wait}`}</Text></Box> : null}
+              </Box>
+            )}
+          </Box>
+        ))}
+        {r.open ? opened : null}
+      </Box>
     </Box>
   )
 
@@ -564,48 +566,41 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
     )
   }
   const todoRow = (r: TodoRow) => {
-    const box = cards && Pic ? <Pic source={checkSvg(false)} alt="" width={17} height={17} /> : <Text dimColor>{r.done.name}</Text>
     const label = (key: string, text: string) => <Text key={key} size="footnote" dimColor weight="semibold">{text}</Text>
     return (
-      <Box key={`${r.k}-row`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0} flexShrink={0}>
-        <Box key={`${r.k}-box`} flexShrink={0} {...(cards ? { paddingTop: 0.15 } : {})}>
-          <Button key={pressedKey(r.done.id)} label={r.done.label} plain onPress={pressing(r.done.id, r.done.run)}>{box}</Button>
+      <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0} gap={cards ? 0.2 : 0}>
+        {rowPress(r.select.id, r.select.label, r.select.run, <Text weight="semibold" wrap={can.short ? 'truncate-end' : 'wrap'} {...(r.open && !cards ? { color: 'claude' } : {})}>{r.title}</Text>)}
+        {r.next && !can.short ? (
+          <Text key={`${r.k}-next`} size={cards ? 'footnote' : undefined} wrap="wrap">
+            <Text dimColor>{'Next  '}</Text>
+            <Text>{r.next}</Text>
+          </Text>
+        ) : null}
+        <Box key={`${r.k}-meta`} flexDirection="row" alignItems="center" columnGap={2} minWidth={0} flexWrap="wrap">
+          {r.num ? <Text size="footnote" dimColor>{`#${r.num}`}</Text> : null}
+          {r.due ? <Text size="footnote" {...(r.hot ? { color: 'error', weight: 'semibold' as const } : { dimColor: true })}>{r.due}</Text> : null}
+          {r.sub ? <Text size="footnote" dimColor>{r.sub}</Text> : null}
+          {r.decide ? press(r.decide.id, r.decide.label, r.decide.run, <Text size="footnote" weight="semibold">{`${r.decide.name} ›`}</Text>) : null}
         </Box>
-        <Box key={`${r.k}-main`} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap={cards ? 0.2 : 0}>
-          {rowPress(r.select.id, r.select.label, r.select.run, <Text weight="semibold" wrap={can.short ? 'truncate-end' : 'wrap'} {...(r.open && !cards ? { color: 'claude' } : {})}>{r.title}</Text>)}
-          {r.next && !can.short ? (
-            <Text key={`${r.k}-next`} size={cards ? 'footnote' : undefined} wrap="wrap">
-              <Text dimColor>{'Next  '}</Text>
-              <Text>{r.next}</Text>
-            </Text>
-          ) : null}
-          <Box key={`${r.k}-meta`} flexDirection="row" alignItems="center" columnGap={2} minWidth={0} flexWrap="wrap">
-            {r.num ? <Text size="footnote" dimColor>{`#${r.num}`}</Text> : null}
-            {r.due ? <Text size="footnote" {...(r.hot ? { color: 'error', weight: 'semibold' as const } : { dimColor: true })}>{r.due}</Text> : null}
-            {r.sub ? <Text size="footnote" dimColor>{r.sub}</Text> : null}
-            {r.decide ? press(r.decide.id, r.decide.label, r.decide.run, <Text size="footnote" weight="semibold">{`${r.decide.name} ›`}</Text>) : null}
+        {r.open ? (
+          <Box key={`${r.k}-opened`} flexDirection="column" gap={cards ? 'xs' : 0} {...(cards ? { paddingTop: 'xs' as const } : {})}>
+            {r.decisions.length ? label(`${r.k}-dh`, 'To decide') : null}
+            {r.decisions.map(x => (
+              <Box key={`${x.act.id}-row`} flexDirection="row" alignItems="flex-start" gap={2} minWidth={0}>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>{rowPress(x.act.id, x.act.label, x.act.run, <Text size={cards ? 'footnote' : undefined} wrap="wrap">{x.act.name}</Text>)}</Box>
+                <Box flexShrink={0}><Text size="footnote" dimColor>{x.wait}</Text></Box>
+              </Box>
+            ))}
+            {r.left.length ? label(`${r.k}-lh`, 'Steps left') : null}
+            {r.left.map((step, i) => (
+              <Box key={`${r.k}-step-${i}`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+                <Text size={cards ? 'footnote' : undefined} dimColor>•</Text>
+                <Box flexShrink={1} minWidth={0}><Text size={cards ? 'footnote' : undefined} wrap="wrap">{step}</Text></Box>
+              </Box>
+            ))}
+            {toolWords(`${r.k}-tools`, r.acts)}
           </Box>
-          {r.open ? (
-            <Box key={`${r.k}-opened`} flexDirection="column" gap={cards ? 'xs' : 0} {...(cards ? { paddingTop: 'xs' as const } : {})}>
-              {r.decisions.length ? label(`${r.k}-dh`, 'To decide') : null}
-              {r.decisions.map(x => (
-                <Box key={`${x.act.id}-row`} flexDirection="row" alignItems="flex-start" gap={2} minWidth={0}>
-                  <Box flexGrow={1} flexShrink={1} minWidth={0}>{rowPress(x.act.id, x.act.label, x.act.run, <Text size={cards ? 'footnote' : undefined} wrap="wrap">{x.act.name}</Text>)}</Box>
-                  <Box flexShrink={0}><Text size="footnote" dimColor>{x.wait}</Text></Box>
-                </Box>
-              ))}
-              {r.more ? toolWords(`${r.k}-mores`, [r.more]) : null}
-              {r.left.length ? label(`${r.k}-lh`, 'Steps left') : null}
-              {r.left.map((step, i) => (
-                <Box key={`${r.k}-step-${i}`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
-                  <Text size={cards ? 'footnote' : undefined} dimColor>•</Text>
-                  <Box flexShrink={1} minWidth={0}><Text size={cards ? 'footnote' : undefined} wrap="wrap">{step}</Text></Box>
-                </Box>
-              ))}
-              {toolWords(`${r.k}-tools`, r.acts)}
-            </Box>
-          ) : null}
-        </Box>
+        ) : null}
       </Box>
     )
   }
@@ -650,5 +645,5 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
       </Box>
     ) : null
 
-  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords, claudeMark, decisionTop, decLinks, rulesPage, answeredPage, todosPage, ruleSwitch, pendingBar }
+  return { me, Pic, keep, pressing, pressedKey, head, tool, toolBar, toolWords, small, face, round, edge, bleed, PRESS, ROOMY, press, count, backTo, backRow, sendIcon, replyBox, draftBlock, rowPress, sectionHead, moveHead, sentFor, closedFoot, forYouSection, waitingSection, reconnecting, mainActs, goneMessage, rowWords, decRow, decisionBody, hair, rulesPage, answeredPage, todosPage, ruleSwitch, pendingBar }
 }

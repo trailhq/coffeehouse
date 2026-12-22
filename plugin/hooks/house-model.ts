@@ -10,7 +10,6 @@
 import type { Elements, UiPressArgument } from 'claude-code'
 import type { AgentWaiting, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou, SharedHere } from '../types'
 import { letters, preview, shortAgo } from './room-scene'
-import type { DecBatch } from './house-decisions'
 import type { InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 import type { Abilities } from './surface'
@@ -124,9 +123,9 @@ export type Actions = {
   undoDone: () => void
   // Show original on a reply: the message it answers, whole, or folded.
   toggleOriginal: (seq: number) => void
-  // Decisions (house-decisions.ts). Put one at the top, by its key, and the
-  // keyboard on `first`, its first control.
-  decFocus: (key: string, first: string) => void
+  // Decisions (house-decisions.ts). Open one in the list, by its key, or
+  // close it (null), and the keyboard on `first`.
+  decFocus: (key: string | null, first: string) => void
   // An answer to whoever asked: Send the draft, your own words, On it or
   // Done. It goes after a few seconds, with Undo until then.
   decAnswer: (key: string, x: Move, how: 'draft' | 'words' | 'seen' | 'done', text: string) => void
@@ -143,17 +142,10 @@ export type Actions = {
   // off the pane on this computer; nothing is sent, and the source keeps it.
   // `last`: the number of its todo, when nothing is left to decide on it.
   feedHide: (key: string, what: 'decision' | 'todo', last?: string) => void
-  // Later, and Take the next three: which decisions are in front of the
-  // person from now (house-decisions.ts's DecBatch).
-  decTurn: (next: DecBatch) => void
-  // What can wait, folded in one line, and one of its groups, by todo.
-  decRest: () => void
-  decGroup: (k: string) => void
-  // From a decision to its todo, from a todo to a decision on it, and to all
-  // that wait on it.
+  // From a decision to its todo; from a todo to a decision on it, opened
+  // and brought into view by its row's key.
   toTodo: (key: string) => void
-  toDecision: (key: string, first: string) => void
-  toRest: (group: string) => void
+  toDecision: (key: string, first: string, row: string) => void
   // A todo opened in Todos, or closed again (pressed twice).
   openTodo: (key: string) => void
   // An https link a feed gave, in the person's browser.
@@ -215,7 +207,7 @@ export type HouseData = {
   undo?: { seq: number; from: string } | null
   // Replies whose original is opened whole.
   originals?: number[]
-  // Decisions (house-decisions.ts): the one at the top, by key; what was
+  // Decisions (house-decisions.ts): the one that is open, by key; what was
   // answered or hidden here; the answer in its few seconds before it goes;
   // the box for your own words as it is drawn, and whether it holds words;
   // what was answered today; the people turned off or added in Rules since
@@ -234,11 +226,6 @@ export type HouseData = {
   // turned on), and the todo opened in Todos.
   allTabs?: boolean
   todoOpen?: string | null
-  // Which decisions are in front of the person, and what can wait: opened,
-  // and the group opened in it.
-  decBatch?: DecBatch | null
-  decRest?: boolean
-  decGroup?: string | null
 }
 
 // look: the character a teammate picked, as the relay last showed it.

@@ -2,8 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Actions, HouseData } from '../hooks/house-model'
 import { contextOf } from '../hooks/house-model'
-import { answeredRows, collect, decisionKey, decisionsHome, decisionsModel, dueOf, feedPrompt, groupKey, hiddenAgent, laterBatch, minutesOf, nextBatch, rulesModel, rulesOn, takeBatch, todosModel } from '../hooks/house-decisions'
-import type { DecBatch, DecKeys, DecisionsModel } from '../hooks/house-decisions'
+import { answeredRows, collect, decisionKey, decisionsHome, decisionsModel, dueOf, feedPrompt, hiddenAgent, minutesOf, ringAfter, rulesModel, rulesOn, todosModel } from '../hooks/house-decisions'
+import type { DecKeys, DecisionsModel } from '../hooks/house-decisions'
 import { peopleOf } from '../hooks/house-scene'
 import type { InRoom, Screen } from '../hooks/house-scene'
 import { agentsWaitingOf, feedOf, roomView, rulesOf } from '../hooks/room-scene'
@@ -84,8 +84,8 @@ function data(status: Status = STATUS, over: Partial<HouseData> = {}): HouseData
     ...over,
   }
 }
-// Every decision in front of the person, the one at the top first.
-const infront = (m: DecisionsModel) => [...(m.focused ? [m.focused.title] : []), ...m.then.map(r => r.title)]
+const PRATS = 'dc-seq_150_Prats#150'
+const listed = (m: DecisionsModel) => m.rows.map(r => r.title)
 // What each press would do, written down.
 function recorder() {
   const did: unknown[][] = []
@@ -99,19 +99,31 @@ test('Decisions holds what waits on an answer: teammates the longest waiting fir
   expect(all.map(x => x.title).slice(2)).toEqual(['Claude is waiting for your input', 'Claude needs your permission to use Bash'])
   // Two hours is past the hour: drawn in red. Twelve minutes isn't.
   expect(all.map(x => x.hot).slice(0, 2)).toEqual([true, false])
-  const m = decisionsModel(contextOf(data()), recorder().act)
-  expect(m.focused?.who).toBe('Prats')
-  // Three in front of you; the last can wait.
-  expect(m.count).toBe(3)
-  expect(m.order).toHaveLength(3)
-  expect(m.rest?.toggle.name).toBe('1 can wait')
+  // All of them are in the list, and none is open until it is pressed.
+  const { did, act } = recorder()
+  const m = decisionsModel(contextOf(data()), act)
+  expect(listed(m)).toEqual(all.map(x => x.title))
+  expect(m.focused).toBe(null)
+  expect(m.rows.map(r => r.open)).toEqual([false, false, false, false])
+  expect(m.count).toBe(4)
+  expect(m.order).toEqual(all.map(x => x.key))
+  expect([m.rows[0]!.sub, m.rows[0]!.wait]).toEqual(['Prats · #general', 'waiting 2h'])
+  m.rows[0]!.select.run()
+  expect(did.at(-1)).toEqual(['decFocus', PRATS, 'dec-o1'])
+  // Open, it keeps its place in the list, and its row closes it.
+  const open = decisionsModel(contextOf(data(STATUS, { decFocus: PRATS })), act)
+  expect(listed(open)).toEqual(listed(m))
+  expect(open.focused?.who).toBe('Prats')
+  expect(open.rows.map(r => r.open)).toEqual([true, false, false, false])
+  open.rows[0]!.select.run()
+  expect(did.at(-1)).toEqual(['decFocus', null, 'dc-seq_150_Prats-q'])
   expect(m.rules.name).toBe('Rules · 1 on')
   expect(m.answered.name).toBe('Answered today · 1')
 })
 
 test("a question with your Claude's draft: Send it is recommended, with why, and the words are shown whole", () => {
   const { did, act } = recorder()
-  const m = decisionsModel(contextOf(data()), act)
+  const m = decisionsModel(contextOf(data(STATUS, { decFocus: PRATS })), act)
   const x = m.focused!
   expect(x.title).toBe('Which relay do we deploy first?')
   expect(x.draft).toBe('Staging first, then production.')
@@ -163,15 +175,14 @@ test('your own session says where it is and that it is answered there, offers it
   expect(here.chat).toBe(null)
   // Hidden: gone, until that session asks again (a new time).
   const hidden = decisionsModel(contextOf(data(STATUS, { decHidden: [hiddenAgent(w)] })), act)
-  expect(infront(hidden).slice(2)).toEqual(['Claude is waiting for your input'])
-  expect(hidden.rest).toBe(null)
+  expect(listed(hidden).slice(2)).toEqual(['Claude is waiting for your input'])
 })
 
 test('a review of your own pull request: Done takes it off For you and sends nothing, with no On it and no box for words to a teammate', () => {
   const own = { key: 'github.com/acme/app#37|Prats', seq: 190, who: 'prats-gh', from: 'Shrish', kind: 'changes', line: 'Asked for changes on your PR 37', ago: '1d', pr: PR37, body: 'Could you review PR 37?', clear: 'pr37|prats-gh@1' }
   const status = { ...STATUS, moves: { yours: [own], waiting: [], closed: [], github: 'on' }, agentsWaiting: [] } as unknown as Status
   const { did, act } = recorder()
-  const f = decisionsModel(contextOf(data(status)), act).focused!
+  const f = decisionsModel(contextOf(data(status, { decFocus: 'dc-github_com_acme_app_37_Prats#190' })), act).focused!
   const labels = f.options.map(o => o.act.name)
   expect(labels).toContain('Done')
   expect(labels).not.toContain('On it')
@@ -181,26 +192,28 @@ test('a review of your own pull request: Done takes it off For you and sends not
   // Cleared on this computer, as Activity's Done does: no reaction goes to the room.
   expect(did).toEqual([['clearMove', own, 'tab-decisions']])
   // A teammate's review keeps On it, Done and the box.
-  const theirs = decisionsModel(contextOf(data()), act).focused!
+  const theirs = decisionsModel(contextOf(data(STATUS, { decFocus: PRATS })), act).focused!
   expect(theirs.options.map(o => o.act.name)).toContain('On it')
   expect(theirs.own).not.toBe(null)
   expect(theirs.goesTo).toBe(`Your answer goes straight back to ${theirs.who}.`)
 })
 
-test('what was answered or is waiting to go is out of the queue; with nothing left it says so', () => {
+test('what was answered or is waiting to go is off the list, and opens nothing else; with nothing left it says so', () => {
   const act = recorder().act
-  const m = decisionsModel(contextOf(data(STATUS, { decHidden: ['dc-seq_150_Prats#150'] })), act)
-  expect(m.focused?.who).toBe('Rushabh')
+  const m = decisionsModel(contextOf(data(STATUS, { decHidden: [PRATS] })), act)
+  expect(m.focused).toBe(null)
+  expect(m.count).toBe(3)
+  expect(m.rows[0]!.sub).toContain('Rushabh')
   const none = decisionsModel(contextOf(data({ ...STATUS, moves: { yours: [], waiting: [], closed: [], github: 'on' }, agentsWaiting: [] } as unknown as Status)), act)
-  expect(none.focused).toBe(null)
+  expect(none.rows).toEqual([])
   expect(none.empty?.title).toBe('Nothing is waiting on you.')
 })
 
 test('Always allow is not offered where everyone is answered already, or in another coffeehouse', () => {
   const act = recorder().act
-  const auto = decisionsModel(contextOf(data({ ...STATUS, autoAnswer: true } as unknown as Status)), act).focused!
+  const auto = decisionsModel(contextOf(data({ ...STATUS, autoAnswer: true } as unknown as Status, { decFocus: PRATS })), act).focused!
   expect(auto.links.map(l => l.id)).toEqual(['dec-open'])
-  const there = decisionsModel(contextOf(data({ ...STATUS, lookingAt: 'pricing' } as unknown as Status)), act).focused!
+  const there = decisionsModel(contextOf(data({ ...STATUS, lookingAt: 'pricing' } as unknown as Status, { decFocus: PRATS })), act).focused!
   expect(there.links.map(l => l.id)).toEqual(['dec-open'])
 })
 
@@ -237,7 +250,7 @@ test("Answered today lists your answers from here and what went without asking, 
   ])
 })
 
-test('the keys: 1 to 4 answer, l puts off, j and k move, u undoes; never in the box for your own words, with a modifier, or off Decisions', () => {
+test('the keys: 1 to 4 answer, j and k open the next and the one before, u undoes; never in the box for your own words, with a modifier, or off Decisions', () => {
   const keys: DecKeys = { order: ['a', 'b', 'c'], focused: 'b', firsts: new Map([['a', 'dec-o1'], ['b', 'dec-o1'], ['c', 'dec-hide']]), options: 3 }
   expect(decisionKey('1', {}, 'dec-o1', keys, false)).toEqual({ answer: 1 })
   expect(decisionKey('3', {}, 'tab-decisions', keys, false)).toEqual({ answer: 3 })
@@ -245,10 +258,17 @@ test('the keys: 1 to 4 answer, l puts off, j and k move, u undoes; never in the 
   expect(decisionKey('j', {}, 'dc-x-q', keys, false)).toEqual({ focus: 'c', first: 'dec-hide' })
   expect(decisionKey('k', {}, 'dec-o2', keys, false)).toEqual({ focus: 'a', first: 'dec-o1' })
   expect(decisionKey('k', {}, 'dec-o2', { ...keys, focused: 'a' }, false)).toEqual({ nothing: true })
-  expect(decisionKey('l', {}, 'dec-o1', { ...keys, later: true }, false)).toEqual({ later: true })
-  // One opened from what can wait can't be put off: it waits already.
-  expect(decisionKey('l', {}, 'dec-o1', keys, false)).toEqual({ nothing: true })
-  expect(decisionKey('l', {}, 'dec-own', { ...keys, later: true }, false)).toEqual({ pass: true })
+  // With none open: the row the ring is on, or else the first; and nothing to answer.
+  const closed: DecKeys = { ...keys, focused: null, options: 0, rows: new Map([['a', 'dc-a-q'], ['b', 'dc-b-q'], ['c', 'dc-c-q']]) }
+  expect(decisionKey('j', {}, 'tab-decisions', closed, false)).toEqual({ focus: 'a', first: 'dec-o1' })
+  expect(decisionKey('j', {}, 'dc-b-q', closed, false)).toEqual({ focus: 'b', first: 'dec-o1' })
+  expect(decisionKey('k', {}, 'dc-b-q', closed, false)).toEqual({ focus: 'a', first: 'dec-o1' })
+  expect(decisionKey('k', {}, 'tab-decisions', closed, false)).toEqual({ nothing: true })
+  expect(decisionKey('1', {}, 'dc-b-q', closed, false)).toEqual({ pass: true })
+  // Once one is answered the ring goes to the row after it, or the one before.
+  expect(ringAfter(closed, 'b')).toEqual(['dc-c-q', 'dc-a-q', 'tab-decisions'])
+  expect(ringAfter(closed, 'c')).toEqual(['dc-b-q', 'tab-decisions'])
+  expect(ringAfter(null, 'c')).toEqual(['tab-decisions'])
   expect(decisionKey('u', {}, 'dec-o1', keys, true)).toEqual({ undo: true })
   expect(decisionKey('u', {}, 'dec-o1', keys, false)).toEqual({ pass: true })
   // Typing in the box, a chord, a control that isn't Decisions', or another screen.
@@ -358,9 +378,9 @@ test('a pull request that is a todo of yours says so', () => {
 
 test('a todo of yours in review is a decision, answered in your prompt; not when what it waits on is here already', () => {
   const { did, act } = recorder()
-  const x = decisionsModel(contextOf(data(FED)), act, NOW).focused!
+  const x = decisionsModel(contextOf(data(FED, { decFocus: 'fd|td:board:4' })), act, NOW).focused!
   expect(x.title).toBe('Review the plan')
-  expect(x.where).toBe('#4')
+  expect(x.sub).toBe('Todo board · #4')
   expect(x.options.map(o => o.act.name)).toEqual(['Looks good', 'Needs changes', 'Hide'])
   for (const o of x.options) o.act.run()
   expect(did).toEqual([
@@ -371,53 +391,6 @@ test('a todo of yours in review is a decision, answered in your prompt; not when
   const asked = { key: 'b:1', source: 'Todo board', title: 'Which plan?', todo: '4', at: 1, ago: '1h ago', minutes: 60 }
   const both = { ...FED, feed: { ...FEED, decisions: [asked] } } as unknown as Status
   expect(collect(contextOf(data(both)), act, NOW).map(d => d.title)).not.toContain('Review the plan')
-})
-
-// ---------------------------------------------------------------- three at a time
-
-const line = (n: number, rank = 4) => Array.from({ length: n }, (_, i) => ({ key: `k${i + 1}`, rank }))
-
-test('three at a time: an answer leaves a gap, not the next one, until you take the next three', () => {
-  const all = line(8)
-  const b = nextBatch(all, null, NOW)!
-  expect(b.keys).toEqual(['k1', 'k2', 'k3'])
-  // One answered: nothing takes its place, however often it is drawn.
-  const left = all.filter(x => x.key !== 'k1')
-  const again = nextBatch(left, b, NOW)!
-  expect(again.keys).toEqual(['k1', 'k2', 'k3'])
-  expect(nextBatch(left, again, NOW)).toEqual(again)
-  // Undone: back in its place.
-  expect(nextBatch(all, again, NOW)!.keys[0]).toBe('k1')
-  // All three done: still nothing, until they are taken.
-  const rest = all.slice(3)
-  expect(nextBatch(rest, again, NOW)!.keys).toEqual(['k1', 'k2', 'k3'])
-  expect(takeBatch(rest, again, NOW).keys).toEqual(['k4', 'k5', 'k6'])
-})
-
-test("what can't wait joins while there is room; the rest waits its turn", () => {
-  const b = nextBatch(line(4), null, NOW)!
-  const left = line(4).slice(1)
-  // A teammate asks: into the gap. A new item of the feed's: not.
-  expect(nextBatch([{ key: 'ask', rank: 1 }, ...left], b, NOW)!.keys).toEqual(['k1', 'k2', 'k3', 'ask'])
-  expect(nextBatch([...left, { key: 'mail', rank: 4 }], b, NOW)!.keys).toEqual(['k1', 'k2', 'k3'])
-  // No room: it waits, whoever asks.
-  expect(nextBatch([{ key: 'ask', rank: 1 }, ...line(4)], b, NOW)!.keys).toEqual(['k1', 'k2', 'k3'])
-  // Fewer than three had come: anything new fills them.
-  const one = nextBatch(line(1), null, NOW)!
-  expect(nextBatch(line(5), one, NOW)!.keys).toEqual(['k1', 'k2', 'k3'])
-  // A new day starts afresh.
-  expect(nextBatch(left, b, NOW + 86_400_000)!.keys).toEqual(['k2', 'k3', 'k4'])
-  expect(nextBatch([], b, NOW)).toBe(null)
-})
-
-test('Later takes one out of the three and puts it last in line', () => {
-  const all = line(5)
-  const b = laterBatch(nextBatch(all, null, NOW)!, 'k1')
-  expect(nextBatch(all, b, NOW)!.keys).toEqual(['k2', 'k3'])
-  const next = takeBatch(all.filter(x => x.key !== 'k2' && x.key !== 'k3'), b, NOW)
-  expect(next.keys).toEqual(['k4', 'k5', 'k1'])
-  // Put off by everyone in line: it comes round again.
-  expect(next.later).toEqual([])
 })
 
 // Fifty things from a board, mail and chat, a third of them on two todos.
@@ -432,47 +405,18 @@ const FIFTY = {
   },
 } as unknown as Status
 
-test('fifty at once: three in front of you, the rest one line, opened by todo, what is on none last', () => {
-  const { did, act } = recorder()
-  const see = (over: Partial<HouseData> = {}) => decisionsModel(contextOf(data(FIFTY, over)), act, NOW)
+test('fifty at once are fifty rows in one list, and answering one leaves the other forty-nine', () => {
+  const see = (over: Partial<HouseData> = {}) => decisionsModel(contextOf(data(FIFTY, over)), recorder().act, NOW)
   const m = see()
-  expect(infront(m)).toEqual(['Thing 0', 'Thing 1', 'Thing 2'])
-  expect(m.count).toBe(3)
-  expect(m.rest).toMatchObject({ count: 47, from: 'from Slack and Email', open: false, groups: [], rows: [] })
-  m.rest!.toggle.run()
-  expect(did.at(-1)).toEqual(['decRest'])
-  const open = see({ decRest: true }).rest!
-  expect(open.groups.map(g => [g.title, g.count, g.rows.length])).toEqual([['#1 Later, low', 7, 0], ['#6 Started', 6, 0], ['Not on a todo yet', 34, 0]])
-  open.groups[2]!.toggle.run()
-  expect(did.at(-1)).toEqual(['decGroup', groupKey('')])
-  const loose = see({ decRest: true, decGroup: groupKey('') }).rest!.groups[2]!
-  expect(loose.rows).toHaveLength(20)
-  expect(loose.more).toBe('14 more after these')
-  // One opened from there is at the top, beside the three; it can't be put
-  // off, as it waits already.
-  const picked = see({ decFocus: 'fd|x:40' })
-  expect(infront(picked)).toEqual(['Thing 40', 'Thing 0', 'Thing 1', 'Thing 2'])
-  expect(picked.focused!.later).toBe(null)
-  expect(picked.count).toBe(3)
-})
-
-test('with the three done it says so and offers the next three; Later and that press give what is in front of you next', () => {
-  const { did, act } = recorder()
-  const see = (over: Partial<HouseData> = {}) => decisionsModel(contextOf(data(FIFTY, over)), act, NOW)
-  const first = see()
-  first.focused!.later!.run()
-  const [name, off] = did.at(-1) as [string, DecBatch]
-  expect(name).toBe('decTurn')
-  expect(infront(see({ decBatch: off }))).toEqual(['Thing 1', 'Thing 2'])
-  const done = see({ decBatch: first.batch, decHidden: ['fd|x:0', 'fd|x:1', 'fd|x:2'] })
-  expect(done.focused).toBe(null)
-  expect(done.count).toBe(0)
-  expect(done.empty).toBe(null)
-  expect(done.done).toMatchObject({ title: 'That’s everything for now.', line: '47 can wait.' })
-  expect(done.done!.take.name).toBe('Take the next three')
-  done.done!.take.run()
-  const next = (did.at(-1) as [string, DecBatch])[1]
-  expect(infront(see({ decBatch: next, decHidden: ['fd|x:0', 'fd|x:1', 'fd|x:2'] }))).toEqual(['Thing 3', 'Thing 4', 'Thing 5'])
+  expect(m.rows).toHaveLength(50)
+  expect(m.count).toBe(50)
+  expect(listed(m).slice(0, 3)).toEqual(['Thing 0', 'Thing 1', 'Thing 2'])
+  const open = see({ decFocus: 'fd|x:40' })
+  expect(open.focused?.title).toBe('Thing 40')
+  expect(listed(open)).toEqual(listed(m))
+  const left = see({ decHidden: ['fd|x:0'] })
+  expect(left.count).toBe(49)
+  expect(left.focused).toBe(null)
 })
 
 test("one from the feed opens its link, starts in the prompt with only its title, source and link, and Done sends nothing", () => {
@@ -497,17 +441,20 @@ test("one from the feed opens its link, starts in the prompt with only its title
   expect(feedPrompt({ title: 'Pick a date', source: 'Mail', where: 'chat #launch' })).toBe('Help me with “Pick a date”, from Mail (chat #launch)')
 })
 
-test('Todos groups the feed by what each waits on, due first, then by priority, and red only for yours due now', () => {
+test('Todos groups the feed by where the work stands, due first, then by priority, and red only for yours due now', () => {
   const { did, act } = recorder()
   const m = todosModel(contextOf(data(FED)), act, NOW)
   expect(m.groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([
-    ['Needs you', ['Review the plan']],
-    ['Doing', ['Started']],
+    // One in review is work under way; that it waits on you is in Decisions.
+    ['Doing', ['Review the plan', 'Started']],
     ['To do', ['Late', 'Due tomorrow', 'Later, low']],
     ['Waiting on others', ['Theirs, late']],
   ])
   const rows = m.groups.flatMap(g => g.rows)
   const by = (t: string) => rows.find(r => r.title === t)!
+  expect(by('Review the plan').decide?.name).toBe('1 to decide')
+  by('Review the plan').decide!.run()
+  expect(did.at(-1)).toEqual(['toDecision', 'fd|td:board:4', 'dec-o1', 'dc-td-board_4-row'])
   expect(by('Late').due).toBe('2 days late')
   expect(by('Late').hot).toBe(true)
   expect(by('Review the plan').due).toBe('due today')
@@ -522,43 +469,41 @@ test('Todos groups the feed by what each waits on, due first, then by priority, 
   expect(did.at(-1)).toEqual(['openTodo', 'board:3'])
   const open = todosModel(contextOf(data(FED, { todoOpen: 'board:3' })), act, NOW).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!
   expect(open.open).toBe(true)
-  expect(open.acts.map(a => a.name)).toEqual(['Work on it with your Claude', 'Hide here'])
+  expect(open.acts.map(a => a.name)).toEqual(['Work on it with your Claude', 'Mark done', 'Hide here'])
   open.acts[0]!.run()
   expect(did.at(-1)).toEqual(['fill', 'Help me with my todo #3 “Late”, from Todo board'])
-  open.acts[1]!.run()
+  open.acts[2]!.run()
   expect(did.at(-1)).toEqual(['feedHide', 'board:3', 'todo'])
   // Hidden here, it is gone; with nothing at all, what fills it.
   expect(todosModel(contextOf(data(FED, { decHidden: ['td|board:3'] })), act, NOW).groups.flatMap(g => g.rows).map(r => r.title)).not.toContain('Late')
   expect(todosModel(contextOf(data()), act, NOW).empty?.title).toBe('No list here yet.')
 })
 
-test('a todo says what comes next and how many it waits on; opened, those decisions and its steps left; its box starts in your prompt', () => {
+test('a todo says what comes next and how many it waits on; opened, all of those decisions and its steps left; marking it done starts in your prompt', () => {
   const { did, act } = recorder()
   const plan = { key: 'board:7', source: 'Todo board', num: '7', title: 'Launch', status: 'waiting', due: day(-1), next: 'Merge the page', left: ['Write the post', 'Tell sales'], steps: { done: 3, total: 5 }, link: 'https://example.com/7', mine: true }
   const bare = { key: 'board:8', source: 'Todo board', num: '8', title: 'Steps only', status: 'todo', left: ['First'], mine: true }
   const five = Array.from({ length: 5 }, (_, i) => ({ key: `b:${i}`, source: 'Todo board', title: `Pick ${i}`, todo: '7', at: 1, ago: `${9 - i}h ago`, minutes: (9 - i) * 60 }))
   const status = { ...STATUS, feed: { ...FEED, todos: [plan, bare], decisions: five } } as unknown as Status
   const see = (over: Partial<HouseData> = {}) => todosModel(contextOf(data(status, over)), act, NOW)
-  // It waits on you, whatever its list says of it.
-  expect(see().groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([['Needs you', ['Launch']], ['To do', ['Steps only']]])
+  // It waits on you, not on others, whatever its list says of it.
+  expect(see().groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([['Doing', ['Launch']], ['To do', ['Steps only']]])
   const r = see().groups[0]!.rows[0]!
-  expect([r.next, r.sub, r.decide?.name]).toEqual(['Merge the page', 'waiting · 3 of 5 done', '5 to decide'])
+  expect([r.next, r.sub, r.decide?.name]).toEqual(['Merge the page', '3 of 5 done', '5 to decide'])
   // So it is late for you, not for whoever it waited on.
   expect([r.due, r.hot]).toEqual(['due yesterday', true])
-  expect([r.decisions, r.left, r.more]).toEqual([[], [], null])
+  expect([r.decisions, r.left]).toEqual([[], []])
   r.decide!.run()
-  expect(did.at(-1)).toEqual(['toDecision', 'fd|b:0', 'dec-o1'])
-  r.done.run()
+  expect(did.at(-1)).toEqual(['toDecision', 'fd|b:0', 'dec-o1', 'dc-fd-b_0-row'])
+  expect(r.acts.map(a => a.name)).toEqual(['Open it', 'Work on it with your Claude', 'Mark done', 'Hide here'])
+  r.acts[2]!.run()
   expect(did.at(-1)).toEqual(['fill', 'Mark my todo #7 “Launch” done in Todo board (https://example.com/7)'])
   // Without words of its own for it, the first step left is next.
   expect(see().groups[1]!.rows[0]!.next).toBe('First')
   const o = see({ todoOpen: 'board:7' }).groups[0]!.rows[0]!
-  expect(o.decisions.map(x => [x.act.name, x.wait])).toEqual([['Pick 0', 'waiting 9h'], ['Pick 1', 'waiting 8h'], ['Pick 2', 'waiting 7h'], ['Pick 3', 'waiting 6h']])
+  expect(o.decisions.map(x => [x.act.name, x.wait])).toEqual([['Pick 0', 'waiting 9h'], ['Pick 1', 'waiting 8h'], ['Pick 2', 'waiting 7h'], ['Pick 3', 'waiting 6h'], ['Pick 4', 'waiting 5h']])
   o.decisions[1]!.act.run()
-  expect(did.at(-1)).toEqual(['toDecision', 'fd|b:1', 'dec-o1'])
-  expect(o.more?.name).toBe('1 more')
-  o.more!.run()
-  expect(did.at(-1)).toEqual(['toRest', groupKey('7')])
+  expect(did.at(-1)).toEqual(['toDecision', 'fd|b:1', 'dec-o1', 'dc-fd-b_1-row'])
   expect(o.left).toEqual(['Write the post', 'Tell sales'])
 })
 
@@ -583,7 +528,7 @@ test('a new todo starts in the prompt, for the list the feed comes from, by its 
   see(linked).create!.run()
   expect(did.at(-1)).toEqual(['fill', 'Add a todo to Todo board (https://example.com/board): '])
   // Marking one done says where the list is too, not where the work is.
-  see(linked).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!.done.run()
+  see(linked).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!.acts.find(a => a.name === 'Mark done')!.run()
   expect(String((did.at(-1) as unknown[])[1])).toMatch(/ done in Todo board \(https:\/\/example\.com\/board\)$/)
   // An empty list can still take one; a digest alone, or no feed, can't.
   expect(see({ ...FEED, sources: [mail, { ...FEED.sources[0]!, todos: 0, list: true }], todos: [] }).create?.label).toBe('New todo in Todo board: starts in your prompt')

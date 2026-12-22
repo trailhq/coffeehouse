@@ -27,8 +27,8 @@ import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
 import type { Actions, HouseData, SendBox, Target } from './house-model'
 import { INVITE_HOURS, contextOf } from './house-model'
-import type { DecBatch, DecKeys } from './house-decisions'
-import { DECISION_KEYS, decisionKey, decisionsHome, decisionsModel, hiddenAgent, todoKey } from './house-decisions'
+import type { DecKeys } from './house-decisions'
+import { DECISION_KEYS, decisionKey, decisionsHome, decisionsModel, hiddenAgent, ringAfter, todoKey } from './house-decisions'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
 import { HOUSE_NAME_MAX, drawSetup, firstField } from './house-setup'
@@ -133,7 +133,7 @@ const handedOverSaid = atom({ plugin: 'coffeehouse', key: 'handedOverSaid' } as 
 // you can find it again and add to what you said.
 type Kept = { move: Move; at: number }
 const kept = atom({ plugin: 'coffeehouse', key: 'houseKept' } as const, [] as Kept[], { shape: 'house-kept-1' })
-// Decisions (house-decisions.ts): the one at the top, by key; what was
+// Decisions (house-decisions.ts): the one that is open, by key; what was
 // answered or hidden here; the answer in its few seconds before it goes; the
 // box for your own words, kept as the reply box is; what was answered today
 // (kept in the plugin's store too); and the people turned off or added in
@@ -159,12 +159,6 @@ const allTabs = atom({ plugin: 'coffeehouse', key: 'houseAllTabs' } as const, fa
 const ALL_TABS_KEY = 'houseAllTabs'
 // The todo opened in Todos, by its key: its actions show under it.
 const todoOpen = atom({ plugin: 'coffeehouse', key: 'houseTodoOpen' } as const, null as string | null)
-// What can wait in Decisions, opened, and the group opened in it; and a
-// number that goes up when the person puts one off or takes the next three,
-// so the pane draws again (decBatches, below).
-const decRest = atom({ plugin: 'coffeehouse', key: 'houseDecRest' } as const, false)
-const decGroup = atom({ plugin: 'coffeehouse', key: 'houseDecGroup' } as const, null as string | null)
-const decTurns = atom({ plugin: 'coffeehouse', key: 'houseDecTurn' } as const, 0)
 const sameMove = (a: Move, b: Move) => a.key === b.key && (a.room ?? '') === (b.room ?? '')
 async function keepReplied($: EngineInterface, v: RoomView | null, seq: number, me: string | null): Promise<void> {
   if (v?.kind !== 'room' || !v.moves) return
@@ -923,19 +917,10 @@ let answerToken = 0
 // The item a press is being taken for, until it is the one waiting to go.
 let answerStarting: string | null = null
 // What Decisions shows while it is the screen on top, for its keys: every
-// decision's key in the queue's order, the one at the top, the first control
-// of each, and the answers of the one at the top. Read by the ui.key hook,
+// decision's key in the list's order, the open one, the first control and
+// the row of each, and the answers of the open one. Read by the ui.key hook,
 // which has 50 ms and so can't read anything else.
-let decKeys: (DecKeys & { runs: (() => void)[]; putOff: (() => void) | null }) | null = null
-// Which decisions are in front of the person (house-decisions.ts's
-// nextBatch), for each coffeehouse shown here, so answering one never puts
-// another in its place. Noted as each drawing works it out, once what was
-// hidden here is loaded: before that, one hidden already would count as one
-// of the three. Kept while the session runs, the pane closed or not; a new
-// day starts afresh.
-const decBatches = new Map<string, DecBatch>()
-let decLoaded = false
-const DEC_FIRSTS = ['dec-o1', 'dec-hide', 'dec-take', 'tab-decisions']
+let decKeys: (DecKeys & { runs: (() => void)[] }) | null = null
 
 const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).replace(/\s\S*$/, '')}…`)
 
@@ -966,41 +951,23 @@ async function focusFirst($: EngineInterface, keys: string[]): Promise<void> {
   }
 }
 
-async function decFocus($: EngineInterface, key: string, first: string): Promise<void> {
+// One opens in place, or closes: the page stays where it is.
+async function decFocus($: EngineInterface, key: string | null, first: string): Promise<void> {
   await update($, decFocusAt, () => key)
   await setDec($, '')
-  // It comes up at the top, which a page scrolled down to the row pressed
-  // doesn't show; in a terminal the ring takes the page there.
-  if (!drawnOn?.ring) scrollSoon($, 'start')
   void focusFirst($, [first, 'tab-decisions'])
 }
 
-// Later, and Take the next three: what is in front of the person from now.
-async function decTurn($: EngineInterface, next: DecBatch): Promise<void> {
-  decBatches.set((await read($, viewing))?.house ?? '', next)
-  await update($, decFocusAt, () => null)
-  await setDec($, '')
-  await update($, decTurns, n => n + 1)
-  if (!drawnOn?.ring) scrollSoon($, 'start')
-  void focusFirst($, DEC_FIRSTS)
-}
-
-// From a decision to its todo, opened; from a todo to a decision on it, at
-// the top; and to all that wait on it, opened in what can wait.
+// From a decision to its todo, opened; and from a todo to a decision on it,
+// opened in the list and brought into view.
 async function toTodo($: EngineInterface, key: string): Promise<void> {
   await update($, todoOpen, () => key)
   await showTab($, 'todos')
   void focusFirst($, [`${todoKey({ key })}-q`, 'tab-todos'])
 }
-async function toDecision($: EngineInterface, key: string, first: string): Promise<void> {
-  await showTab($, 'decisions')
+async function toDecision($: EngineInterface, key: string, first: string, row: string): Promise<void> {
+  await showTab($, 'decisions', { key: row })
   await decFocus($, key, first)
-}
-async function toRest($: EngineInterface, group: string): Promise<void> {
-  await update($, decRest, () => true)
-  await update($, decGroup, () => group)
-  await showTab($, 'decisions')
-  void focusFirst($, [group, 'dec-rest', 'tab-decisions'])
 }
 
 async function logAnswer($: EngineInterface, text: string): Promise<void> {
@@ -1038,11 +1005,12 @@ async function holdAnswer($: EngineInterface, key: string, x: Move, how: 'draft'
   const line = words ? `Sending to ${from}: “${cut(text.replace(/\s+/g, ' ').trim(), 60)}”` : how === 'seen' ? `Telling ${from} you’re on it` : `Marking ${from}’s message done`
   answering = { token, key, typed: how === 'words' ? text : null, run: () => sendAnswer($, key, x, how, text, room, house) }
   await update($, decPending, () => ({ token, key, text: line }))
-  // It leaves the queue while it waits to go; the next comes up.
+  // It leaves the list while it waits to go, and nothing opens in its place.
+  const near = ringAfter(decKeys, key)
   await update($, decHidden, h => [...h.filter(k => k !== key), key])
   await update($, decFocusAt, () => null)
   if (how === 'words') await setDec($, '')
-  void focusFirst($, DEC_FIRSTS)
+  void focusFirst($, near)
   void (async () => {
     await $.clock.sleep(UNDO_MS).catch(() => undefined)
     if (answering?.token === token) await flushAnswer($)
@@ -1058,7 +1026,8 @@ async function flushAnswer($: EngineInterface): Promise<void> {
   await w.run()
 }
 
-// Undo: the answer doesn't go, and it is back at the top with what you typed.
+// Undo: the answer doesn't go, and it is back in its place, open, with what
+// you typed.
 async function decUndo($: EngineInterface): Promise<void> {
   const w = answering
   answering = null
@@ -1078,7 +1047,7 @@ async function sendAnswer($: EngineInterface, key: string, x: Move, how: 'draft'
     $.ui.log(line)
     $.ui.toast(toast, { timeoutMs })
   }
-  // Not sent: it comes back to the queue, and the box gets the words back.
+  // Not sent: it comes back to the list, and the box gets the words back.
   const back = async (why: string) => {
     await update($, decHidden, h => h.filter(k => k !== key))
     if (how === 'words' && !(await read($, decText)).trim()) await setDec($, text)
@@ -1131,13 +1100,14 @@ async function decEditDraft($: EngineInterface, text: string): Promise<void> {
 // Kept across sessions, a hundred at most.
 async function decHide($: EngineInterface, w: AgentWaiting): Promise<void> {
   const id = hiddenAgent(w)
+  const near = ringAfter(decKeys, id)
   await update($, decHidden, h => [...h.filter(k => k !== id), id])
   const stored = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
   const next = [...(Array.isArray(stored) ? stored : []).filter((k): k is string => typeof k === 'string' && k !== id), id].slice(-300)
   await $.store.set(DEC_HIDDEN_KEY, next).catch(() => undefined)
   await update($, decFocusAt, () => null)
   $.ui.toast('Hidden until that session asks again.', { timeoutMs: 4000 })
-  void focusFirst($, DEC_FIRSTS)
+  void focusFirst($, near)
 }
 
 // Done on a feed's decision, or Hide on its todo: off the pane on this
@@ -1146,6 +1116,7 @@ async function decHide($: EngineInterface, w: AgentWaiting): Promise<void> {
 // there.
 async function feedHide($: EngineInterface, key: string, what: 'decision' | 'todo', last?: string): Promise<void> {
   const id = `${what === 'todo' ? 'td' : 'fd'}|${key}`
+  const near = what === 'todo' ? ['tab-todos'] : ringAfter(decKeys, id)
   await update($, decHidden, h => [...h.filter(k => k !== id), id])
   const stored = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
   const next = [...(Array.isArray(stored) ? stored : []).filter((k): k is string => typeof k === 'string' && k !== id), id].slice(-300)
@@ -1153,7 +1124,7 @@ async function feedHide($: EngineInterface, key: string, what: 'decision' | 'tod
   if (what === 'todo') await update($, todoOpen, o => (o === key ? null : o))
   else await update($, decFocusAt, () => null)
   $.ui.toast(what === 'todo' ? 'Hidden here. It stays on your list where it came from.' : `Done here. Nothing was sent.${last ? ` Nothing left to decide on #${last}.` : ''}`, { timeoutMs: 4000 })
-  void focusFirst($, what === 'todo' ? ['tab-todos'] : DEC_FIRSTS)
+  void focusFirst($, near)
 }
 
 // A feed's link, in the person's browser: https only, as the feed was read.
@@ -1220,7 +1191,6 @@ async function loadDecisions($: EngineInterface): Promise<void> {
   const stillHidden = Array.isArray(hidden) ? hidden.filter((k): k is string => typeof k === 'string') : []
   const now = await read($, decHidden)
   await update($, decHidden, () => [...new Set([...now, ...stillHidden])])
-  decLoaded = true
   const stale = await read($, decPending)
   if (stale && answering?.token !== stale.token) {
     await update($, decPending, () => null)
@@ -1257,25 +1227,26 @@ async function makeAgent($: EngineInterface): Promise<void> {
 // Todos (the person's own list), Decisions (what waits on your answer),
 // Activity (what needs you), Rooms (the list), or the room you're in,
 // opened from Rooms: Back there goes to Rooms.
-async function showTab($: EngineInterface, to: 'decisions' | 'todos' | 'activity' | 'rooms' | 'room'): Promise<void> {
+async function showTab($: EngineInterface, to: 'decisions' | 'todos' | 'activity' | 'rooms' | 'room', at?: { key: string }): Promise<void> {
   await closeReply($)
   await forgetDone($)
   await update($, roomOpen, () => to === 'room')
   // With Activity and Rooms off, Decisions is home itself.
   const home = !(await read($, allTabs)) && to === 'decisions'
   await update($, nav, () => (to === 'rooms' ? [HOME, { kind: 'rooms' }] : to === 'todos' ? [HOME, { kind: 'todos' }] : to === 'decisions' && !home ? [HOME, { kind: 'decisions' }] : [HOME]))
-  // A room opens at its newest message, as a chat does; a tab at its top.
-  scrollSoon($, to === 'room' ? 'end' : 'start')
+  // A room opens at its newest message, as a chat does; a tab at its top,
+  // or at the row it was opened for.
+  scrollSoon($, at ?? (to === 'room' ? 'end' : 'start'))
 }
 
 // After a switch of screen, once the new one is drawn: scrolling as the
 // press lands moves the screen being left, and the next keeps its place.
 // Twice, as a long room may still be laying out at the first.
-function scrollSoon($: EngineInterface, to: 'start' | 'end'): void {
+function scrollSoon($: EngineInterface, to: 'start' | 'end' | { key: string }): void {
   void (async () => {
     for (const ms of [120, 400]) {
       await $.clock.sleep(ms).catch(() => undefined)
-      await $.ui.scroll({ in: PANE, to }).catch(() => undefined)
+      await $.ui.scroll({ in: PANE, to, ...(typeof to === 'string' ? {} : { block: 'start' as const }) }).catch(() => undefined)
     }
   })()
 }
@@ -2019,7 +1990,6 @@ export const houseHooks: Hooks = on => {
     const does = decisionKey(e.key, e, ringAt, keys, answering !== null)
     if ('pass' in does) return next(e)
     if ('undo' in does) void decUndo($)
-    else if ('later' in does) keys?.putOff?.()
     else if ('focus' in does) void decFocus($, does.focus, does.first)
     else if ('answer' in does) keys?.runs[does.answer - 1]?.()
     return {}
@@ -2222,11 +2192,7 @@ export const houseHooks: Hooks = on => {
         mySession: await sessionIdOf($),
         allTabs: await read($, allTabs),
         todoOpen: await read($, todoOpen),
-        decBatch: decBatches.get(showing?.house ?? '') ?? null,
-        decRest: await read($, decRest),
-        decGroup: await read($, decGroup),
       }
-    await read($, decTurns)
     const actions: Actions = {
         go: s => void goTo($, s),
         // The guide, opened from the ? in the top row; a Try it in it. Each
@@ -2369,30 +2335,20 @@ export const houseHooks: Hooks = on => {
         decUndo: () => void decUndo($),
         decHide: w => void decHide($, w),
         feedHide: (key, what, last) => void feedHide($, key, what, last),
-        decTurn: next => void decTurn($, next),
-        decRest: () => void update($, decRest, o => !o),
-        decGroup: k => void update($, decGroup, o => (o === k ? null : k)),
         toTodo: key => void toTodo($, key),
-        toDecision: (key, first) => void toDecision($, key, first),
-        toRest: group => void toRest($, group),
+        toDecision: (key, first, row) => void toDecision($, key, first, row),
         openTodo: key => void update($, todoOpen, o => (o === key ? null : key)),
         openLink: url => void openLink($, url),
         setAllTabs: turnOn => void setAllTabs($, turnOn),
         alwaysAllow: name => void alwaysAllow($, name),
         setRule: (name, turnOn) => void setRule($, name, turnOn),
       }
-    // Which decisions are in front of the person, worked out once for all
-    // that this drawing shows of them (the tab's count, the page), and kept.
-    const m = decisionsModel(contextOf(data), actions)
-    data.decBatch = m.batch
-    if (decLoaded && m.batch) decBatches.set(showing?.house ?? '', m.batch)
     // Decisions' keys act on what it shows now (the ui.key hook below).
     const top = data.nav[data.nav.length - 1]
     if (top?.kind === 'decisions' || (top?.kind === 'room' && decisionsHome(data))) {
-      const firsts = new Map(m.firsts)
+      const m = decisionsModel(contextOf(data), actions)
       const runs = m.focused?.options.map(o => o.act.run) ?? []
-      const putOff = m.focused?.later?.run ?? null
-      decKeys = { order: m.order, focused: m.focused?.key ?? null, firsts, options: runs.length, runs, later: putOff !== null, putOff }
+      decKeys = { order: m.order, focused: m.focused?.key ?? null, firsts: new Map(m.firsts), rows: new Map(m.order.map((key, i) => [key, m.rows[i]!.select.id])), options: runs.length, runs }
     } else decKeys = null
     return drawHouse({ Box, Text, Button, Markdown, Input, ...pics }, data, actions)
   })
