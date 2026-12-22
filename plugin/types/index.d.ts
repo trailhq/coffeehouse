@@ -323,7 +323,9 @@ export type SentInvite = { n: number; madeAt: number; install: string; join: str
 // n and madeAt as above, for the invite on show; sent: the earlier ones,
 // newest first. shown: false for the one made as a private coffeehouse
 // opens, which waits out of sight until Generate an invite is pressed.
-export type MadeInvite = { install: string; join: string; oneTime: boolean; n?: number; madeAt?: number; sent?: SentInvite[]; shown?: boolean }
+// `members`: how many were in the coffeehouse as it was made. A one-time
+// invite is used once there are more (someone joined with it, or another).
+export type MadeInvite = { install: string; join: string; oneTime: boolean; n?: number; madeAt?: number; sent?: SentInvite[]; shown?: boolean; members?: number }
 // The message a reply in the new pane's message box answers.
 export type HouseReply = { seq: number; from: string; kind: string }
 // A screen of the new room pane (house.tsx), with what it shows: the room,

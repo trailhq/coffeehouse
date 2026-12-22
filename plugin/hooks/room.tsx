@@ -372,7 +372,7 @@ const nothingChanged = async (_said: string, _entered?: boolean, _joined?: boole
 // on it; `visitJoined` opens it unasked where a pane docks (an app), as
 // house.tsx's start does for one heard of before it.
 type Visit = { house: string; host: string }
-export const roomActions = { open: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe, houseChanged: nothingChanged, visitJoined: nothingToFollow, visit: null as Visit | null }
+export const roomActions = { open: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe, houseChanged: nothingChanged, inviteMade: nothingChanged as (said: string) => Promise<void>, visitJoined: nothingToFollow, visit: null as Visit | null }
 
 // The room's part of the session's start: /house, which opens house.tsx's
 // pane, and the café. Nothing is read here and no timer starts: the line
@@ -393,6 +393,7 @@ const ROOM_CHANGERS = coffeehouseTool('start', 'join', 'leave')
 // Of those, the ones that put it in a coffeehouse.
 const ENTERING = coffeehouseTool('start', 'join')
 const JOINING = coffeehouseTool('join')
+const INVITING = coffeehouseTool('invite')
 
 export const roomHooks: Hooks = on => {
   command = null
@@ -403,6 +404,7 @@ export const roomHooks: Hooks = on => {
   roomActions.cafe = nothingToFollow
   roomActions.cafeHere = noCafe
   roomActions.houseChanged = nothingChanged
+  roomActions.inviteMade = nothingChanged
   roomActions.visitJoined = nothingToFollow
   roomActions.visit = null
 
@@ -467,6 +469,15 @@ export const roomHooks: Hooks = on => {
     // not get the pane opening by itself, or "You're in", for it.
     const refused = (done as { isError?: unknown })?.isError === true || /^No (coffeehouse|room) was started/.test(said.trim())
     await roomActions.houseChanged(said, !refused && ENTERING.test(e.tool) && e.agentId === undefined, !refused && JOINING.test(e.tool)).catch(() => undefined)
+    return done
+  })
+
+  // An invite made from the chat: the pane's Add people shows it, in place
+  // of one that may have been used already (house.tsx). Only watching.
+  on('tool.call', { tool: INVITING }, async ($, e, next) => {
+    const done = await next(e)
+    const said = typeof (done as { text?: unknown })?.text === 'string' ? ((done as { text: string }).text) : ''
+    if ((done as { isError?: unknown })?.isError !== true && e.agentId === undefined) await roomActions.inviteMade(said).catch(() => undefined)
     return done
   })
 

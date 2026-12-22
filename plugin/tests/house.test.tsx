@@ -4,7 +4,8 @@ import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peo
 import type { Screen } from '../hooks/house-scene'
 import { arrivalOf, joinedOf } from '../hooks/house-model'
 import { cafeSeatsAlt, cafeSvg } from '../hooks/cafe-scene'
-import { PLAN_COLUMNS, planRows, planText } from '../hooks/plan-scene'
+import { PLAN_COLUMNS, planNames, planRows, planText } from '../hooks/plan-scene'
+import { START_SUGGESTION, inviteSuggestion } from '../hooks/house'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
 import type { Heard } from '../types'
@@ -865,6 +866,25 @@ test('a new room is made from its sheet; a bad name is refused before the server
   await ui.unmount()
 })
 
+// + Invite is one press: Add people opens with an invite made and copied.
+for (const surface of ['desktop', 'terminal'] as const)
+test(`+ Invite makes an invite and copies it in one press (${surface})`, async ($, on) => {
+  on('ui.copy', () => ({ value: { isCopied: true as const } }))
+  // A private coffeehouse, whose invites work once.
+  const { calls } = await house($, on, surface, true, { ...STATUS, visibility: 'private' } as unknown as Status, {}, HISTORY, {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await pressKeyed(ui, 'invite-top')
+  expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
+  const t = await texts(ui)
+  expect(t).toContain('Add people to #general')
+  expect(String((await ui.find({ type: 'Button', key: 'copy' }))?.props.label)).toBe('✓ Copied')
+  // A one-time invite is for one person: the next is a press away, made and
+  // copied without closing the sheet.
+  await ui.press({ key: 'another-invite' })
+  expect(calls.filter(c => c.tool === 'invite')).toHaveLength(2)
+  expect(String((await ui.find({ type: 'Button', key: 'copy' }))?.props.label)).toBe('✓ Copied')
+  await ui.unmount()
+})
 test('Add people adds a teammate by name, and main only invites', async ($, on) => {
   const { calls } = await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -1583,6 +1603,48 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(known.auto).toEqual([])
   })
 }
+// Someone new finds the first step in the prompt box too, as its dim
+// suggestion, whatever the terminal's width; anyone else gets none from us.
+const suggested = (on: Parameters<Parameters<typeof test>[1]>[1]): string[] => {
+  const seen: string[] = []
+  on('prompt.suggest', (_$, e) => {
+    if (e.origin.kind === 'plugin') seen.push(e.text)
+    return { isShown: true }
+  })
+  return seen
+}
+test('someone new gets Start a coffeehouse as the prompt suggestion, in a narrow terminal too', async ($, on) => {
+  const seen = suggested(on)
+  await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: NOBODY, measure: { ...WIDE, columns: 100 } })
+  expect(seen).toEqual([START_SUGGESTION])
+})
+// Once they are in, the suggestion is the next step: a plugin can't take
+// one back, so Start a coffeehouse would stay in the box otherwise.
+for (const surface of ['desktop', 'terminal'] as const)
+test(`starting a coffeehouse from the pane swaps the suggestion for Invite a teammate (${surface})`, async ($, on) => {
+  const seen = suggested(on)
+  let status: object = { inRoom: false }
+  await house($, on, surface, true, { inRoom: false } as unknown as Status, {}, [], {}, {
+    server: c => {
+      if (c.tool !== 'start') return { text: 'Sent.' }
+      status = { ...ONE, visibility: 'private' }
+      return { text: `Coffeehouse started, with its first room, main. ${INVITE_SAID}` }
+    },
+    steps: argv => (argv.includes('rooms') ? { ...REPO({ github: true }), name: null } : argv.includes('status') ? status : undefined),
+  })
+  expect(seen).toEqual([START_SUGGESTION])
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await ui.press({ key: 'start' })
+  await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
+  await ui.press({ key: 'setup-open' })
+  expect(seen).toEqual([START_SUGGESTION, inviteSuggestion])
+  await ui.unmount()
+})
+test('someone who has used Coffeehouse before gets no prompt suggestion from it', async ($, on) => {
+  const seen = suggested(on)
+  await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: SOMEBODY, measure: WIDE })
+  expect(seen).toEqual([])
+})
 test('someone new who closed the pane is not shown it again', async ($, on) => {
   const shut = await house($, on, 'desktop', false, { inRoom: false } as unknown as Status, { roomClosed: true }, [], {}, { steps: NOBODY })
   expect(shut.auto).toEqual([])
@@ -1597,7 +1659,7 @@ test('the floor plan lines up: every row inside the walls is the same width, and
   for (const r of walled) expect([...r].length).toBe(PLAN_COLUMNS - 1)
   for (const r of rows) expect([...r].length).toBeLessThanOrEqual(PLAN_COLUMNS - 1)
   // The room says where it stands, top right and on its floor.
-  expect(rows[0]).toContain('empty · doors open')
+  expect(rows[0]).toContain('not open yet')
   expect(rows.join('\n')).toContain('nobody here yet')
   // Everything on the floor carries the floor's colour, so the room is one block.
   for (const r of planRows('empty').filter(r => r[1]?.text === '▌')) expect(r.slice(2, -1).every(x => x.backgroundColor !== undefined)).toBe(true)
@@ -1633,7 +1695,7 @@ test('a terminal wide enough draws you in the room once your coffeehouse is open
   // The invite's code is still there to read, and Copy invite to press.
   expect(said.join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
   expect(String((await wide.find({ type: 'Button', key: 'alone-copy' }))?.props.label)).toBe('Copy invite')
-  expect(said).toContain('▸'.padStart(2).padEnd(3))
+  expect(said).toContain('▸ ')
   await wide.unmount()
   const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await texts(narrow)).some(t => t.includes('table 2 is free'))).toBe(false)
@@ -1666,6 +1728,26 @@ test('every room scene lines up, a long name is cut, and a saved seat is marked'
   }
   expect(scenes[0]!.join('\n')).toContain('your seat')
   expect(scenes[2]!.join('\n')).toContain('A very long…')
+})
+// Three to six people sit at the tables' stools; anyone after stands at
+// the counter, four drawn and the rest on a tag; the room is never taller.
+test('a group room seats six, stands the rest at the counter, and lines up', () => {
+  const many = ['Hal', 'pop', 'Ann', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hu', 'Ivy']
+  for (const n of [2, 5, 11]) {
+    const rows = planText('group', { people: many.slice(0, n), floor: 'you just came in' })
+    for (const r of rows.filter(r => r.startsWith(' ▌'))) expect([...r].length).toBe(PLAN_COLUMNS - 1)
+    expect(rows).toHaveLength(planText('empty').length)
+    expect(rows[0]).toContain(`${n + 1} people`)
+    // A face for each seated person: two at the lower stools, the rest at the ends.
+    expect(rows.join('\n').split('• •').length - 1).toBe(Math.min(n + 1, 6) + Math.min(Math.max(0, n - 5), 4))
+  }
+  expect(planText('group', { people: many }).join('\n')).toContain('+2')
+  expect(planText('group', { people: many.slice(0, 5) }).join('\n')).not.toContain('+')
+  // The names under the room, you first, the rest counted when they don't fit.
+  expect(planNames(many.slice(0, 2)).map(r => r.text).join('')).toBe('  you  Hal  pop')
+  const all = planNames(many).map(r => r.text).join('')
+  expect([...all].length).toBeLessThanOrEqual(PLAN_COLUMNS - 2)
+  expect(all).toMatch(/\+\d+$/)
 })
 test('the room with you in it lines up as the empty one does', () => {
   const rows = planText('alone')
@@ -2228,7 +2310,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
 // "You're in" is a hello, not a place: once the person types in their
 // chat, they have moved on, and home is there the next time they look.
 for (const surface of ['desktop', 'terminal'] as const) {
-test(`typing in the chat ends You're in, as it ends the arrival; a command doesn't (${surface})`, async ($, on) => {
+test(`typing in the chat leaves You're in up, as /house does: only a message in the coffeehouse ends it (${surface})`, async ($, on) => {
   ;(on as any)('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
   let status: object = { inRoom: false }
   const IN = {
@@ -2261,11 +2343,12 @@ test(`typing in the chat ends You're in, as it ends the arrival; a command doesn
   ui = await $.ui.mount({ ...PANE, surface })
   expect(await ui.find({ type: 'Button', key: 'joined-invite' })).toBeTruthy()
   await ui.unmount()
-  // Anything typed to the agent does.
+  // Nor does anything typed to the agent: it isn't a message in the
+  // coffeehouse, which is what ends it (house-model.ts's joinedOf).
   await $.prompt.submit({ text: 'fix the failing test', wait: false, origin: { kind: 'composer' } })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   ui = await $.ui.mount({ ...PANE, surface })
-  expect(await ui.find({ type: 'Button', key: 'joined-invite' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'joined-invite' })).toBeTruthy()
   await ui.unmount()
 })
 }

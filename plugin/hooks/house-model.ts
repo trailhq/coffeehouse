@@ -70,6 +70,9 @@ export type Actions = {
   // Generate an invite, and Generate another: shows the next invite and
   // copies it, in one press.
   generateInvite: (press: UiPressArgument) => void
+  // + Invite and Invite another teammate: Add people opens with an invite
+  // already made and copied, one press in all.
+  inviteNow: (press: UiPressArgument) => void
   // Done on a message to the whole room: it leaves the person's For you,
   // and nothing is sent (no reaction, so nobody else's list changes).
   clearRoom: (x: Move) => void

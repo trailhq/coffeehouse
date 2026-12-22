@@ -26,6 +26,11 @@ export default {
   "desktopOnlyTests": [
     {
       "file": "house.test.tsx",
+      "test": "someone new to Coffeehouse gets the Start screen by itself: the app",
+      "reason": "The app opens the pane by itself; the terminal's side, a wide terminal, is its own test, which checks the pane opened without mounting it."
+    },
+    {
+      "file": "house.test.tsx",
       "test": "/house opens this pane, the only command that does, and the app opens it by itself in a room",
       "reason": "The app opens the pane by itself; the terminal's side, opened with /house, is its own test."
     },

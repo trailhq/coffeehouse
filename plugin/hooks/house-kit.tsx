@@ -155,7 +155,7 @@ export function kitOf(el: El, c: Ctx, act: Actions) {
   const bleed = (x: number, y: number) => (cards ? { out: { marginX: -x, marginY: -y }, in: { paddingX: x, paddingY: y } } : { out: {}, in: {} })
   const PRESS = bleed(0.8, 0.5)
   const ROOMY = bleed(1.3, 0.8)
-  const press = (key: string, label: string, onPress: () => void, child: RenderNode, on?: boolean) => (
+  const press = (key: string, label: string, onPress: (e: never) => void, child: RenderNode, on?: boolean) => (
     <Box key={`${key}-at`} flexDirection="row" {...PRESS.out}>
       <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }}>
         {cards ? (

@@ -34,7 +34,7 @@
 // split it there rather than add another `graphic`.
 
 import type { RenderElement, RenderNode } from 'claude-code'
-import type { CharacterLook, FaceStyle } from '../types'
+import type { CharacterLook, FaceStyle, MadeInvite } from '../types'
 import { LOOK_CHOICES, lookOf } from './face-art'
 import { agentWord } from './room-scene'
 import { pressing } from './pressed'
@@ -48,8 +48,8 @@ import { INVITE_HOURS, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedM
 import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
 import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
-import { PLAN_COLUMNS, PLAN_MATE, planRows } from './plan-scene'
-import { planPress, planView } from './plan-view'
+import { PLAN_COLUMNS, PLAN_MATE, planNames, planRows } from './plan-scene'
+import { planEdge, planPress, planView } from './plan-view'
 import { drawSessions, drawVisit, leaveSession, sessionsLine, visitModel } from './house-sessions'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, SURFACE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
 
@@ -92,7 +92,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // in others from other folders; on the right, Visit your coffeehouse (the
   // café, in the browser) and Invite, always in reach.
   // Pressed again, a sheet's own button closes it, as Esc does.
-  const invite = () => (screen.kind === 'invite' ? act.back() : act.go({ kind: 'invite' }))
+  const invite = (press: Parameters<Actions['inviteNow']>[0]) => (screen.kind === 'invite' ? act.back() : act.inviteNow(press))
   // The person's other coffeehouses, and what is for them there in all.
   // While another one is on screen (`looking`), this folder's own is among
   // them (`home`), and what acts on this folder's coffeehouse alone is
@@ -321,14 +321,27 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
   // A terminal with the room for it draws the floor plan (plan-scene.ts)
   // where the app draws the café: `under` is the rows the screen needs
-  // below the plan. Two people are drawn; with more, the words alone.
+  // below the plan. Two people are drawn as twoPlan does; more, as a group.
   const fitsPlan = (under: number) => !graphic && !short && !looking && (can.columns ?? 0) >= PLAN_COLUMNS && (can.rows === undefined || planRows('two').length + under <= can.rows)
   // The room with you and one teammate, and under it who did what, in the
   // teammate's colour or yours.
+  // Three or more in: the same room with everyone seated (plan-scene.ts's
+  // group), and a line of names under it, each in their colour.
+  const groupPlan = (key: string, names: readonly string[], floor: string, who: string, did: string, mine: boolean) => (
+    <Box key={key} flexDirection="column">
+      {planView(el, `${key}-room`, [...planRows('group', { people: names, floor }), planNames(names)])}
+      <Text key={`${key}-log`} wrap="clip">
+        <Text>{' '}</Text>
+        <Text color={mine ? 'claude' : PLAN_MATE}>{` ${who} `}</Text>
+        <Text>{`   ${did}`}</Text>
+      </Text>
+    </Box>
+  )
   const twoPlan = (key: string, mate: string, floor: string, who: string, did: string, mine: boolean) => (
     <Box key={key} flexDirection="column">
       {planView(el, `${key}-room`, planRows('two', { mate, floor }))}
       <Text key={`${key}-log`} wrap="clip">
+        <Text>{' '}</Text>
         <Text color={mine ? 'claude' : PLAN_MATE}>{` ${who} `}</Text>
         <Text>{`   ${did}`}</Text>
       </Text>
@@ -345,8 +358,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return (
       <Box key="arrival" flexDirection="column" gap={short ? 'sm' : 'md'}>
         {one && fitsPlan(PLAN_ROWS_UNDER_TWO) ? twoPlan('arrival-plan', first, `${first} just came in`, first, 'joined', false) : null}
+        {!one && fitsPlan(PLAN_ROWS_UNDER_TWO + 1) ? groupPlan('arrival-plan', names, `${names.length} people just came in`, said, 'joined', false) : null}
         {fullCafe('arrival-cafe', names, cols) ?? (Pic && !short ? <Box key="arrival-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'arriving', right: first })} alt={cafeAlt('arriving', first)} /></Box> : null)}
-        <Box key="arrival-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+        <Box key="arrival-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge} {...planEdge(fitsPlan(PLAN_ROWS_UNDER_TWO + (one ? 0 : 1)))}>
           {/* That they sat down is the screen's first word, as "You're in" is the joiner's. */}
           <Box key="arrival-words" flexDirection="column" gap="xs">
             {bigTitle('arrival-title', `${said} sat down`, `${said}\nsat down`)}
@@ -392,8 +406,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return (
       <Box key="joined" flexDirection="column" gap={short ? 'sm' : 'md'}>
         {one && fitsPlan(PLAN_ROWS_UNDER_TWO) ? twoPlan('joined-plan', first, 'you just came in', 'you', `joined ${(view.title ?? '').trim() || 'the coffeehouse'}`, true) : null}
+        {!one && fitsPlan(PLAN_ROWS_UNDER_TWO + 1) ? groupPlan('joined-plan', names, 'you just came in', 'you', `joined ${(view.title ?? '').trim() || 'the coffeehouse'}`, true) : null}
         {fullCafe('joined-cafe', names, cols) ?? (Pic && !short ? <Box key="joined-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'joined', seatLabel: first })} alt={`A pixel café. ${first} sits at their table and you sit at yours.`} /></Box> : null)}
-        <Box key="joined-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+        <Box key="joined-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge} {...planEdge(fitsPlan(PLAN_ROWS_UNDER_TWO + (one ? 0 : 1)))}>
           {/* That they are in is the screen's first word, as "is open" is the owner's. */}
           <Box key="joined-words" flexDirection="column" gap="xs">
             {openTitle()}
@@ -513,11 +528,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {/* What happened here, newest last. Not said to someone who joined: it wasn't theirs to open. */}
         {planned && !joined ? (
           <Text key="alone-log" wrap="clip">
+            <Text>{' '}</Text>
             <Text color="claude">{' you '}</Text>
             <Text>{'   opened the coffeehouse'}</Text>
           </Text>
         ) : null}
-        <Box key="alone-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+        <Box key="alone-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge} {...planEdge(planned)}>
           {short ? null : (
             <Box key="alone-words" flexDirection="column" gap="xs">
               {openTitle()}
@@ -1311,6 +1327,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Someone already in the coffeehouse is added by name; someone new gets
   // an invite. Main has everyone, so it only invites.
   const byName = room !== 'main' && Input
+  // A one-time invite someone has used (more are in than when it was made)
+  // is no use to the next person: Add people makes a new one instead.
+  const spent = (i: MadeInvite | null): boolean => i !== null && i.oneTime && i.members !== undefined && view.memberCount !== null && view.memberCount > i.members
   const addSheet = () =>
     sheet('add', `Add people to #${room}`, [
       byName ? (
@@ -1325,7 +1344,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         </Box>
       ) : null,
       byName ? small('new-h', 'New to it') : null,
-      d.invite ? (
+      d.invite && !spent(d.invite) ? (
         <Box key="code" flexDirection="column" gap="xs">
           <Box key="code-box" {...(graphic ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
             <Text mono wrap="wrap">{d.invite.join}</Text>
@@ -1334,13 +1353,20 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Button key="copy" label={d.copied ? '✓ Copied' : 'Copy invite'} variant="primary" onPress={act.copyInvite} />
             {small('once', d.invite.oneTime ? 'Works once, for one person' : 'Works for anyone you send it to')}
           </Box>
+          {/* A one-time invite goes to one person: the next one is a press
+              away, without closing the sheet first. */}
+          {d.invite.oneTime ? (
+            <Box key="another-row" flexDirection="row">
+              <Button key="another-invite" label="Make a new invite" variant="secondary" onPress={act.generateInvite} />
+            </Box>
+          ) : null}
         </Box>
       ) : (
         <Box key="make" flexDirection="column" gap="xs">
           <Box flexDirection="row">
-            <Button key="make-invite" label="Make an invite link" variant={byName ? 'secondary' : 'primary'} onPress={act.makeInvite} />
+            <Button key="make-invite" label={d.invite ? 'Make a new invite' : 'Make an invite link'} variant={byName ? 'secondary' : 'primary'} onPress={act.generateInvite} />
           </Box>
-          {small('how', 'Send it by DM. They paste it into their Claude.')}
+          {small('how', d.invite ? `The last one was used. Send the new one by DM.` : 'Send it by DM. They paste it into their Claude.')}
         </Box>
       ),
       unlistLine(),

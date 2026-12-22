@@ -24,7 +24,7 @@ import { SURFACE } from './house-pictures'
 import type { SessionActions } from './house-sessions'
 import { drawSessions } from './house-sessions'
 import { PLAN_COLUMNS, planRows } from './plan-scene'
-import { planPress, planView } from './plan-view'
+import { planEdge, planEdgeLeft, planPress, planView } from './plan-view'
 import { listedRoomNote, startNote } from './room'
 import type { Abilities } from './surface'
 
@@ -474,7 +474,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
       <Box key={`${key}-plan`} flexDirection="column" flexShrink={0}>
         {planView(el, `${key}-room`, rows)}
         {scene === 'empty' ? (
-          <Box key={`${key}-note`} paddingLeft={2} width={PLAN_COLUMNS}>
+          <Box key={`${key}-note`} {...planEdge(true)}>
             <Text dimColor wrap="wrap">{PLAN_EMPTY_NOTE}</Text>
           </Box>
         ) : null}
@@ -494,6 +494,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
   // the invite message's own, when it gave one.
   if (d.seat) {
     const enter = () => act.enterSeat?.(d.typed ?? found.name ?? '')
+    const seatPlan = plan('seat-plan', 'seat')
     return (
       <Box flexDirection="column" {...(app ? {} : { gap: 'sm' as const })}>
         {keep([
@@ -502,8 +503,8 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
               {pic('seat-pic', cafeSvg({ scene: 'waiting', seatLabel: 'Your teammate' }), 'A pixel café. Your teammate sits at a table; the seat across from them is saved for you.')}
             </Box>
           ) : null,
-          plan('seat-plan', 'seat'),
-          <Box key="seat-words" flexDirection="column" gap="md" {...(app ? { marginTop: 'md' as const } : {})}>
+          seatPlan,
+          <Box key="seat-words" flexDirection="column" gap="md" {...(app ? { marginTop: 'md' as const } : {})} {...planEdge(seatPlan !== null)}>
             <Box key="seat-back-at" flexDirection="row">
               <Button key="seat-back" label="Back" plain onPress={() => act.closeSeat?.()} hover={{ color: 'text' }}>
                 <Text dimColor size="footnote">‹ Back</Text>
@@ -523,7 +524,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
               {d.seat.house ? note('seat-which', d.seat.house, app) : null}
             </Box>
           </Box>,
-          keysHint,
+          seatPlan && keysHint ? <Box key="seat-keys-at" {...planEdgeLeft(true)}>{keysHint}</Box> : keysHint,
         ])}
       </Box>
     )
@@ -616,6 +617,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
     ...once(found.open.filter(r => !r.here)).map(r => row(`published-${r.path}`, r, 'from its repo', quiet(`join-${r.path}`, 'Join', () => act.startJoin(r)))),
     ...(houses.length ? [] : once(found.joined)).map(p => row(`joined-${p.path}`, p, `from ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`, quiet(`open-${p.path}`, 'Open', () => act.openElsewhere(p)))),
   ]
+  const startPlan = plan('start-plan')
   const movesNote = houses.length ? <Text key="start-others-how" dimColor size="footnote" wrap="wrap">Claude talks in the coffeehouse you open.</Text> : null
   // See more, pressed: the whole list as a layer of its own, and nothing
   // else, with Close at its top (Esc closes it too). The start screen keeps
@@ -655,8 +657,8 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
         // are listed here too, first, as on every other setup screen.
         d.sessions ? <Box key="start-sessions" flexDirection="column" {...(app ? { marginBottom: 'lg' as const } : {})}>{drawSessions(el, app, d.sessions, act)}</Box> : null,
         cafe('start-pic'),
-        plan('start-plan'),
-        <Box key="start-top" flexDirection="column" gap={app ? 'lg' : 'md'} {...(app ? { marginTop: 'lg' as const } : {})}>
+        startPlan,
+        <Box key="start-top" flexDirection="column" gap={app ? 'lg' : 'md'} {...(app ? { marginTop: 'lg' as const } : {})} {...planEdge(startPlan !== null)}>
           <Box key="start-words" flexDirection="column" gap="sm">
             {Pic ? <Box key="start-mark" flexDirection="row">{pic('start-mark-pic', wordmarkSvg().source, 'coffeehouse', { width: wordmarkSvg().width, height: wordmarkSvg().height })}</Box> : null}
             {title('start-title', 'Let your agents talk')}
@@ -668,7 +670,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
                 {field({ key: 'invite', label: 'Paste the invite, or just the code', placeholder: 'K7QM-4XPA-9RTW-HD3F', autoFocus: true, onSubmit: v => (act.seatInvite ?? act.joinInvite)(v) })}
                 <Text dimColor size="footnote" wrap="wrap">Pasting it into Claude Code or Codex works too.</Text>
               </Box>
-              {link('start-own', 'Start your own coffeehouse instead', () => act.closeCode?.())}
+              {link('start-own', 'Start your own coffeehouse instead', () => act.closeCode?.(), app, 'esc')}
             </Box>
           ) : (
             <Box key="start-act" flexDirection="column" gap="sm">
@@ -680,8 +682,8 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
           )}
         </Box>,
         app ? <Box key="start-gap" flexGrow={1} minHeight={2} /> : null,
-        others,
-        keysHint,
+        startPlan && others ? <Box key="start-others-at" {...planEdge(true)}>{others}</Box> : others,
+        startPlan && keysHint ? <Box key="start-keys-at" {...planEdgeLeft(true)}>{keysHint}</Box> : keysHint,
       ])}
     </Box>
   )

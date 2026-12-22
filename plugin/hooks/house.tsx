@@ -475,7 +475,12 @@ async function poll($: EngineInterface): Promise<void> {
     await update($, lastDone, () => null)
     await forgetKept($)
     await refreshSetup($)
+    if (was.kind === 'outside' && next.kind === 'room' && suggestedStart) {
+      suggestedStart = false
+      nextStepDue = true
+    }
   }
+  if (next.kind === 'room') await suggestNextStep($, next)
   if (JSON.stringify(await read($, view)) !== JSON.stringify(next)) {
     await update($, view, () => next)
     moved = true
@@ -1025,7 +1030,8 @@ async function makeInvite($: EngineInterface, quiet = false, keep = false): Prom
     const open = (prev?.sent ?? []).filter(s => now - s.madeAt < INVITE_HOURS * 60 * 60 * 1000)
     const sent = out && prev.oneTime ? [{ n: prev.n ?? 1, madeAt: prev.madeAt ?? now, install: prev.install, join: prev.join, oneTime: true }, ...open].slice(0, 20) : open
     const n = out ? (prev.n ?? 1) + 1 : (prev?.n ?? 1)
-    await update($, invite, () => ({ ...made, oneTime, n, madeAt: now, ...(sent.length ? { sent } : {}) }))
+    const members = v?.kind === 'room' && v.memberCount !== null ? { members: v.memberCount } : {}
+    await update($, invite, () => ({ ...made, oneTime, n, madeAt: now, ...members, ...(sent.length ? { sent } : {}) }))
     await update($, copied, () => false)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
@@ -1087,6 +1093,22 @@ async function generateInvite($: EngineInterface, press: UiPressArgument): Promi
     // Said below.
   }
   $.ui.toast("Couldn't copy it: press Copy on the invite", { timeoutMs: 5000 })
+}
+
+// + Invite and Invite another teammate: one press opens Add people with an
+// invite on it, already copied. One on hand that nobody has had yet (not
+// copied, or the standing invite anyone can use) is copied as it is; a
+// one-time invite that was copied, used or is past its hours makes the
+// next. Only the person's press copies, as Copy does.
+async function inviteNow($: EngineInterface, press: UiPressArgument): Promise<void> {
+  await goTo($, { kind: 'invite' })
+  const made = await read($, invite)
+  const v = await read($, view)
+  const used = made !== null && made.oneTime && made.members !== undefined && v?.kind === 'room' && v.memberCount !== null && v.memberCount > made.members
+  const old = made !== null && made.oneTime && made.madeAt !== undefined && Date.now() - made.madeAt >= INVITE_HOURS * 60 * 60 * 1000
+  if (made && !used && !old && !(made.oneTime && (await read($, copied)))) return void (await copyInvite($, press))
+  if (made && (used || old)) await update($, invite, () => null)
+  await generateInvite($, press)
 }
 
 // Copy on a row of Sent, still open: that earlier invite's whole message.
@@ -1482,6 +1504,23 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   if (v?.kind === 'room' && !joined && v.memberCount !== null && v.memberCount <= 1 && v.visibility !== 'private' && !(await read($, invite))) await makeInvite($, true)
 }
 
+// Claude made an invite in the chat (room.tsx hears the tool call): the
+// pane shows it as the one on hand, as if Generate another had made it, so
+// Add people never offers one that was already used.
+async function inviteMadeInChat($: EngineInterface, said: string): Promise<void> {
+  const made = inviteMessages(said)
+  if (!made) return
+  const v = await read($, view)
+  const prev = await read($, invite)
+  const now = Date.now()
+  const oneTime = /works once/i.test(said) || (v?.kind === 'room' && v.visibility === 'private')
+  const open = (prev?.sent ?? []).filter(s => now - s.madeAt < INVITE_HOURS * 60 * 60 * 1000)
+  const sent = prev?.oneTime ? [{ n: prev.n ?? 1, madeAt: prev.madeAt ?? now, install: prev.install, join: prev.join, oneTime: true }, ...open].slice(0, 20) : open
+  const members = v?.kind === 'room' && v.memberCount !== null ? { members: v.memberCount } : {}
+  await update($, invite, () => ({ ...made, oneTime, n: prev ? (prev.n ?? 1) + 1 : 1, madeAt: now, ...members, ...(sent.length ? { sent } : {}) }))
+  await update($, copied, () => false)
+}
+
 // Claude started, joined or left a coffeehouse here (room.tsx hears the
 // tool call): the pane shows where things stand now, and one just started
 // leads with its invite.
@@ -1491,7 +1530,7 @@ async function changed($: EngineInterface, said: string, entered = false, joined
   if (joined && entered && (await read($, view))?.kind !== 'room' && (await readView($)).kind === 'room') await update($, joinedAt, () => Date.now())
   // With its number and when it was made, as the pane's own start gives it:
   // a one-time invite is put away once its hours are up.
-  await update($, invite, () => (made ? { ...made, oneTime: /works once/.test(said), n: 1, madeAt: Date.now() } : null))
+  await update($, invite, () => (made ? { ...made, oneTime: /works once/.test(said), n: 1, madeAt: Date.now(), members: 1 } : null))
   await update($, copied, () => false)
   // Started or joined from the chat: where the pane docks beside the chat
   // (an app, a wide terminal) it opens by itself, as it does when a session
@@ -1559,9 +1598,45 @@ async function startHouse($: EngineInterface): Promise<void> {
   }
   roomActions.follow = () => followFolder($)
   roomActions.houseChanged = (said: string, entered?: boolean, joined?: boolean) => changed($, said, entered, joined)
+  roomActions.inviteMade = (said: string) => inviteMadeInChat($, said)
   await update($, viewing, () => null)
   await closeReply($)
   await openAtStart($)
+  await suggestAtStart($)
+}
+
+// Someone new to Coffeehouse finds its first step in the prompt box too, as
+// its dim suggestion (Tab takes it): in a terminal of any width and in the
+// app, pane open or not. The engine shows it only while the box is empty.
+export const START_SUGGESTION = 'Start a coffeehouse'
+// Whether this session was shown it: a plugin can't take a suggestion back,
+// so once they are in a coffeehouse the next step takes its place.
+let suggestedStart = false
+// The next step, once they are in: invite someone to a coffeehouse of
+// their own, or ask the teammate who is there, as the pane's first "Try
+// asking" does. Shown only where Start a coffeehouse was.
+export const inviteSuggestion = 'Invite a teammate'
+export const askSuggestion = (name: string) => `Ask ${name} what they're working on`
+// Decided on the first read that says enough: alone (one in), or joined
+// with a teammate's name to ask. A read before the relay says who else is
+// in waits for the next poll, so a joiner isn't told to invite.
+let nextStepDue = false
+async function suggestNextStep($: EngineInterface, v: RoomView): Promise<void> {
+  if (!nextStepDue || v.kind !== 'room') return
+  const me = v.me?.name
+  const mate = [v.invitedBy, ...v.onlineSeats.map(s => s.name), ...v.offline.map(s => s.name)].find(n => n && n !== me)
+  const text = mate ? askSuggestion(mate) : v.memberCount === 1 ? inviteSuggestion : null
+  if (!text) return
+  nextStepDue = false
+  await $.prompt.suggest({ text }).catch(() => undefined)
+}
+async function suggestAtStart($: EngineInterface): Promise<void> {
+  if ((await read($, view)) === null) await poll($)
+  const v = await read($, view)
+  if (v?.kind !== 'outside') return
+  if ((await read($, setup)) === null) await refreshSetup($)
+  if (!isNewHere(v, await read($, setup))) return
+  suggestedStart = (await $.prompt.suggest({ text: START_SUGGESTION }).catch(() => null))?.isShown === true
 }
 
 // What opens unasked as a session starts, only where the pane sits beside
@@ -1586,6 +1661,8 @@ async function openAtStart($: EngineInterface, late = false): Promise<void> {
 
 export const houseHooks: Hooks = on => {
   ticking = false
+  suggestedStart = false
+  nextStepDue = false
   open = false
   askedRows = 0
   forgetWindow()
@@ -1618,12 +1695,10 @@ export const houseHooks: Hooks = on => {
   on('prompt.submit', { origin: { kind: 'composer' } }, async ($, e, next) => {
     if (e.command || e.isMeta) return next(e)
     const found = invitePrompt(e.text)
-    if (!found) {
-      // Anything else the person types in the chat ends "You're in", as it
-      // ends the arrival: they have moved on to their work.
-      if ((await read($, joinedAt)) !== null) await update($, joinedAt, () => null).catch(() => undefined)
-      return next(e)
-    }
+    // Anything else typed in the chat leaves "You're in" up: it goes with
+    // the first message in the coffeehouse (house-model.ts's joinedOf),
+    // whoever sends it, the pane's box or the chat.
+    if (!found) return next(e)
     pasted = found
     try {
       if ((await besideChat($)) !== true || (await readView($)).kind !== 'outside') return next(e)
@@ -1973,6 +2048,7 @@ export const houseHooks: Hooks = on => {
         copyLink: (share, press) => void copyLink($, share, press),
         copyInvite: press => void copyInvite($, press),
         generateInvite: press => void generateInvite($, press),
+        inviteNow: press => void inviteNow($, press),
         copySent: (n, press) => void copySent($, n, press),
         more: () => void update($, shown, n => n + PAGE),
         toggleOffline: () => void update($, offlineOpen, o => !o),
