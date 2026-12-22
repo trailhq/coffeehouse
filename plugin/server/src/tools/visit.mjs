@@ -2,13 +2,14 @@
 // it, in a folder of its own under <home>/visits, whatever folder the person
 // is in. The project's own coffeehouse isn't looked at or changed, and the
 // page's key isn't kept: the visitor talks to the session, and holds no copy
-// of its work.
+// of its work. Its link is, in visits.json alone, for the person's own press
+// on Open the page: it holds the share's code, so nothing says or logs it.
 
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { isPlaceholderName, placeholderNameAnswer } from "../agent.mjs";
-import { resolveShare } from "../codes.mjs";
+import { parseCode, resolveShare } from "../codes.mjs";
 import { FEATURES, HOST_PID, MAX_BODY_CHARS, PEER_FRAME, fail, home, log, newMemberSecret, server, store, text } from "../context.mjs";
 import { dropHouse, houseReady, useHouse } from "../houses.mjs";
 import { REPO_ROOM_FILES, newRoomRelay } from "../invite.mjs";
@@ -21,7 +22,7 @@ import { BUILT_IN_RELAY } from "../relays.mjs";
 import { cleanLabel } from "../repo.mjs";
 import { usualName } from "../rooms.mjs";
 import { leaveWaiting, visitsFrom } from "../session-links.mjs";
-import { shareFolderName } from "../share.mjs";
+import { shareFolderName, shareLink } from "../share.mjs";
 import { nameSources } from "../signin.mjs";
 import { Store, claimMemberWake, houseKey, isPlainName, otherHouses, wakeClaimRoom } from "../store.mjs";
 import { pickVisit, removeOwnFolder, saveVisit, visits } from "../visits.mjs";
@@ -31,13 +32,14 @@ import { pickVisit, removeOwnFolder, saveVisit, visits } from "../visits.mjs";
 const nameFor = (room) => visits(home).find((v) => v.room === room)?.name ?? usualName(home);
 
 // What an invite opens, before join does anything with it:
-// { parts, share }, or { error } when it can't be opened. Joins and redeems
+// { parts, share, link }, or { error } when it can't be opened. Joins and redeems
 // nothing.
 export async function openInviteFor(invite) {
   try {
     const relay = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
     const parts = await resolveShare(invite, { fetchCode, relay: relay.url, builtIn: BUILT_IN_RELAY, repoRelay: REPO_ROOM_FILES.includes(relay.source) });
-    return { parts, share: typeof parts.snapshotKey === "string" };
+    const code = parseCode(String(invite).trim())?.code;
+    return { parts, share: typeof parts.snapshotKey === "string", link: code ? shareLink({ code, relayUrl: parts.relayUrl, builtIn: BUILT_IN_RELAY }) : null };
   } catch (error) {
     return { error, over: isOverLine(error.message) };
   }
@@ -50,7 +52,7 @@ export function peekAnswer({ parts, share, error }) {
   return text(JSON.stringify({ share: true, by: parts.by ?? null, topic: parts.house ?? null, name: nameFor(parts.room) }));
 }
 
-export async function joinShare(parts, given) {
+export async function joinShare(parts, given, link = null) {
   // snapshotKey opens the page and is dropped here, before anything is saved.
   const { snapshotKey, ticket, by, house, github, expiresAt = null, ...credentials } = parts;
   if (liveShare(home, parts.room)) return fail("This is a session your user shared from this computer: there's nothing to join. Visitors use the code from anywhere else.");
@@ -105,7 +107,7 @@ export async function joinShare(parts, given) {
   }
   // What was said before a first visit is context, not news.
   if (!kept) view.markRead(view.state().lastSeq);
-  saveVisit(home, { room: parts.room, relayUrl: parts.relayUrl, folder, host, topic, name, expiresAt: expiresAt ?? before?.expiresAt ?? null, allow: before?.allow === true });
+  saveVisit(home, { room: parts.room, relayUrl: parts.relayUrl, folder, host, topic, name, expiresAt: expiresAt ?? before?.expiresAt ?? null, allow: before?.allow === true, link: link ?? before?.link ?? null });
   // The session that shows the replies: this one, or, when the installer
   // joined, the next one that opens.
   leaveWaiting(home, { room: parts.room, pid: server.server.getClientVersion()?.name === "coffeehouse-cli" ? null : HOST_PID });

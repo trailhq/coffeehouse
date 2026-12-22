@@ -13,7 +13,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderSurface, UiPressArgument } from 'claude-code'
 
-import type { CharacterLook, FaceStyle, Heard, HouseReply, ListedRoom, Move, OpenRoom, Place, RoomView, RoomsHere, SharedHere } from '../types'
+import type { CharacterLook, FaceStyle, Heard, HouseReply, ListedRoom, Move, OpenRoom, Place, RoomView, RoomsHere, SharedHere, VisitHere } from '../types'
 import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
@@ -1059,6 +1059,11 @@ async function copyLink($: EngineInterface, share: SharedHere, press: UiPressArg
   $.ui.toast(done?.isCopied ? `Copied the link to "${share.topic}".` : `Couldn't copy the link: ${share.link}`, { timeoutMs: done?.isCopied ? 4000 : 12000 })
 }
 
+async function openPage($: EngineInterface, visit: VisitHere): Promise<void> {
+  if (!visit.link || (await openInBrowser($, visit.link))) return
+  $.ui.toast(`Couldn't open a browser here. ${visit.host}'s page is at the link you joined with.`, { timeoutMs: 8000 })
+}
+
 async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<void> {
   const made = await read($, invite)
   if (!made) return
@@ -1908,6 +1913,7 @@ export const houseHooks: Hooks = on => {
         makeInvite: () => void makeInvite($),
         closeShare: house => void closeShare($, house),
         copyLink: (share, press) => void copyLink($, share, press),
+        openPage: visit => void openPage($, visit),
         allowVisitor: (house, name, how) => void allowVisitor($, house, name, how),
         copyInvite: press => void copyInvite($, press),
         generateInvite: press => void generateInvite($, press),

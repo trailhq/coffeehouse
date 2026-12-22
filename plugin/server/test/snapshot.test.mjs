@@ -344,6 +344,63 @@ test("the first entries carry what was removed up to them, so the page counts wh
   assert.deepEqual(Object.keys(first).sort(), ["entries", "outside", "removed", "title", "version"]);
 });
 
+// ---- What the session published (artifact-publish.mjs) ----
+
+const PUB = "mcp__claude-artifacts__publish_files";
+const published = (id, key, version, title) => result(id, JSON.stringify({ slug: `slug-${key}`, title, url: `https://claude.ai/artifact/${key}`, version }));
+const pub = (id, as = "index.html") => call(id, PUB, { title: `Page ${id}`, files: [{ as, path: `/x/repo/${id}.html` }] });
+
+test("a publish's step says which artifact it was, the same on every read", () => {
+  const rows = [pub("a"), published("a", "KEYone", "1-a", "One"), pub("b"), published("b", "KEYtwo", "1-b", "Two"), pub("c"), published("c", "KEYone", "2-a", "One")];
+  const s = buildSnapshot(lines(...rows), { repoDir: "/x/repo" });
+  assert.deepEqual(s.entries.map((e) => e.artifact), [
+    { id: "a1", v: 1, title: "Page a" },
+    { id: "a2", v: 1, title: "Page b" },
+    { id: "a1", v: 2, title: "Page c" },
+  ]);
+  const longer = buildSnapshot(lines(...rows, pub("d"), published("d", "KEYthree", "1-c")), { repoDir: "/x/repo" });
+  assert.deepEqual(longer.entries.slice(0, 3), s.entries);
+  assert.equal(longer.entries[3].artifact.id, "a3");
+  assert.deepEqual(s.publishes.map((p) => [p.id, p.v, p.entry, p.version, p.call.files[0].path]), [["a1", 1, 0, "1-a", "/x/repo/a.html"], ["a2", 1, 1, "1-b", "/x/repo/b.html"], ["a1", 2, 2, "2-a", "/x/repo/c.html"]]);
+});
+
+test("nothing on the page names the claude.ai artifact", () => {
+  const s = buildSnapshot(lines(pub("a"), published("a", "KEYone", "1-a", "One")), { repoDir: "/x/repo" });
+  assert.ok(!/KEYone|slug-|claude\.ai|1-a/.test(JSON.stringify(s)), JSON.stringify(s));
+});
+
+test("a failed publish and a subagent's have no artifact, and take no number", () => {
+  const s = buildSnapshot(
+    lines(
+      pub("a"),
+      result("a", "The files could not be attached. publish_files was not called. Try again."),
+      { ...pub("s"), isSidechain: true },
+      { ...published("s", "KEYsub", "1-s"), isSidechain: true },
+      pub("b"),
+      published("b", "KEYtwo", "1-b"),
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.deepEqual(s.entries.map((e) => e.artifact?.id), [undefined, "a1"]);
+});
+
+test("one published in a turn Coffeehouse woke isn't on the page", async () => {
+  const { WAKE_MARK } = await import("../src/wake.mjs");
+  const s = buildSnapshot(lines({ type: "user", message: { content: `${WAKE_MARK} go` } }, pub("a"), published("a", "KEYone", "1-a")), { repoDir: "/x/repo" });
+  assert.deepEqual(s.entries, []);
+  assert.deepEqual(s.publishes.map((p) => [p.id, p.entry]), [["a1", null]]);
+});
+
+test("a title is cleaned as the page's text is, and never missing", () => {
+  const named = (title, answered) => buildSnapshot(lines(call("a", PUB, { ...(title && { title }), files: [{ as: "shots/one.png", path: "/x/repo/one.png" }] }), published("a", "KEYone", "1", answered)), { repoDir: "/x/repo" }).entries[0].artifact.title;
+  assert.equal(named("Join K7QM-4XPA-9RTW-HD3F"), "Join [removed]");
+  assert.equal(named(null, "From the answer"), "From the answer");
+  assert.equal(named(null, undefined), "one.png");
+  assert.equal(named("x".repeat(300)).length, 120);
+  const page = buildSnapshot(lines(call("a", "mcp__x__publish_version", { content: "<!DOCTYPE html><title>The &amp; page</title>" }), published("a", "K", "1")), {});
+  assert.equal(page.entries[0].artifact.title, "The & page");
+});
+
 test("the turn that asked to share is left out, unless it also did work", () => {
   const user = (text) => ({ type: "user", message: { content: [{ type: "text", text }] } });
   const said = (text) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });

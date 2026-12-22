@@ -19,6 +19,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { keepPublishes } from "./artifact-keep.mjs";
 import { PAGE_FILE, noteAnswered, withoutEmails } from "./live-share.mjs";
 import { looksSecret } from "./mode.mjs";
 import { sealSnapshot } from "./share.mjs";
@@ -119,10 +120,11 @@ export function nextWork({ entries, stream, now, turns, turnEnds = [], roomSeq }
   if (roomSeq >= WORK_STOP_AT) return { bodies: [JSON.stringify({ entries: [], stop: "full" })], stream: { ...s, stopped: true, turns }, upload: false };
   const ended = turns > s.turns;
   let ready = entries.slice(s.sent);
-  // A step whose output hasn't come yet waits for it, unless the turn is over.
+  // A step whose output hasn't come yet waits for it, unless the turn is
+  // over. One that published something has had its answer.
   if (!ended) {
     let k = ready.length;
-    while (k > 0 && ready[k - 1].kind === "tool" && ready[k - 1].result === undefined && ready[k - 1].error !== true) k--;
+    while (k > 0 && ready[k - 1].kind === "tool" && ready[k - 1].result === undefined && ready[k - 1].error !== true && !ready[k - 1].artifact) k--;
     ready = ready.slice(0, k);
   }
   if (!ended && (!ready.length || now - s.sentAt < WORK_EVERY_MS)) return none;
@@ -171,7 +173,7 @@ async function freshPage({ share, entries, upload }) {
 // One look at a live share: what the session did since the last is sent, and
 // the page brought up to date at a turn's end. `send` sends one message to
 // the share's room; `upload` puts the sealed page and says how it went.
-export async function streamShare({ home, share, store, send, upload, now = Date.now() }) {
+export async function streamShare({ home, share, store, send, upload, log = () => {}, now = Date.now() }) {
   const stream = share.stream;
   if (!stream?.transcript || !share.pageKey) return;
   // A visitor's turn waiting for the host's yes (live-share.mjs, noteWait).
@@ -190,6 +192,24 @@ export async function streamShare({ home, share, store, send, upload, now = Date
   // A last line still being written waits for the next look.
   const whole = text.slice(0, text.lastIndexOf("\n") + 1);
   const snapshot = buildSnapshot(whole, { repoDir: stream.repoDir ?? null, home: os.homedir(), host: share.name });
+  if (stream.withheld) {
+    // What was published in the rest of the turn that shared is left out with
+    // it (skipTurn). Noted before any is kept: each is looked at once.
+    let from = share;
+    if (stream.skipTurn) {
+      const end = snapshot.turnEnds[stream.turns] ?? Infinity;
+      const skipped = snapshot.publishes.filter((p) => p.entry !== null && p.entry >= (stream.start ?? 0) && p.entry < end).map((p) => `${p.id}.${p.v}`);
+      const withheld = [...new Set([...stream.withheld, ...skipped])];
+      from = { ...share, stream: { ...stream, withheld } };
+      updateShare(home, share.room, (s) => ({ ...s, stream: { ...s.stream, withheld } }));
+    }
+    // A copy that couldn't be made never holds up the work itself.
+    try {
+      keepPublishes(from, snapshot.publishes, now);
+    } catch (err) {
+      log(`coffeehouse: couldn't keep what the shared session "${share.topic}" published: ${err.message}`);
+    }
+  } else for (const e of snapshot.entries) delete e.artifact; // shared before artifacts were: its yes didn't cover them
   const out = nextWork({ entries: snapshot.entries, stream, now, turns: countTurns(whole), turnEnds: snapshot.turnEnds, roomSeq: store.state().lastSeq ?? 0 });
   for (const body of out.bodies) await send({ kind: WORK, body, sentBy: "automatic" });
   const caughtUp = out.stream.sent >= snapshot.entries.length && whole.length === text.length;

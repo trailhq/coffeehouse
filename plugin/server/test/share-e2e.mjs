@@ -12,6 +12,9 @@
 //    new enough): their next message is a turn of Anay's session, word for
 //    word. What the turn does streams to the maintainer as it happens, the
 //    page is sealed again with it, and the turn's last words are their reply.
+// 3d. What Anay's session publishes is on the page: what it published before
+//    the share and during it, each version, opened with the link's key; not
+//    what it published between the preview and the yes, nor one with a key.
 // 3b. A share made before shares were live is still answered by a fresh
 //    session given only the page.
 // 4. A relay older than shared sessions is asked first, and nothing is left
@@ -34,7 +37,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { codeLookup, openInvite } from "../src/codes.mjs";
 import { DRIVE_SINCE } from "../src/live-share.mjs";
 import { driveLine } from "../src/wake.mjs";
-import { openSnapshot } from "../src/share.mjs";
+import { openList, openPiece, openSnapshot } from "../src/share.mjs";
 import { buildSnapshot } from "../src/snapshot.mjs";
 import { Store, shares } from "../src/store.mjs";
 
@@ -96,11 +99,32 @@ const share = { topic: "the parser crash on empty input", summary: "It indexes a
 // transcript and id under the call's topic and summary (the call itself is
 // left as the agent wrote it).
 const hookRun = (home, event, ...args) =>
-  JSON.parse(execFileSync(process.execPath, [hookJs, event, ...args], { input: "{}", env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: repo, CLAUDE_PID: "", CLAUDE_CONFIG_DIR: config } }).toString());
+  JSON.parse(execFileSync(process.execPath, [hookJs, event, ...args], { input: event === "tool" ? '{"session_id":"s-anay","tool_name":"Read"}' : "{}", env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: repo, CLAUDE_PID: "", CLAUDE_CONFIG_DIR: config } }).toString());
 const note = (home = anayHome, call = share) => assert.equal(hookRun(home, "share-context", JSON.stringify({ topic: call.topic, summary: call.summary }), transcript, "s-anay").ok, true);
+
+// The session publishes an artifact, as Claude Code writes it: the call, its
+// hook, and the answer.
+let calls = 0;
+const versions = {};
+function publish(key, title, files) {
+  const id = `t-pub-${++calls}`;
+  const input = { title, files: Object.entries(files).map(([as, data]) => {
+    const file = path.join(root, "work", `${id}-${path.basename(as)}`);
+    fs.writeFileSync(file, data);
+    return { as, path: file };
+  }) };
+  const tool = "mcp__claude-artifacts__publish_files";
+  const line = (type, block) => fs.appendFileSync(transcript, JSON.stringify({ type, message: { role: type, content: [block] }, timestamp: new Date().toISOString() }) + "\n");
+  line("assistant", { type: "tool_use", id, name: tool, input });
+  hookRun(anayHome, "share-artifact", "s-anay", tool, JSON.stringify({ files: input.files }));
+  versions[key] = (versions[key] ?? 0) + 1;
+  line("user", { type: "tool_result", tool_use_id: id, content: JSON.stringify({ url: `https://claude.ai/artifact/${key}`, version: `${versions[key]}`, title }) });
+  return () => input.files.forEach((f) => fs.rmSync(f.path));
+}
 
 // 1. A preview, when asked for, makes nothing; the yes to it shares what it showed.
 const anay = await session(anayHome, repo, relay);
+publish("K1", "The plan", { "index.html": "<h1>one</h1>" });
 const unnoted = await anay.call("share_session", { ...share, transcript_path: transcript });
 assert.equal(unnoted.isError, true, "a path the agent names is never read");
 assert.match(unnoted.text, /Claude Code/);
@@ -111,6 +135,7 @@ assert.deepEqual(shares(anayHome), [], "a preview asked for makes nothing");
 const previewed = buildSnapshot(fs.readFileSync(transcript, "utf8"), { repoDir: repo, host: "Anay" }).entries;
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const previewedText = () => previewed.filter((e) => e.kind !== "tool").map((e) => esc(e.text));
+publish("K2", "Between the two", { "index.html": "<h1>not theirs to see</h1>" });
 fs.appendFileSync(transcript, JSON.stringify({ type: "user", message: { role: "user", content: "after the preview: the deploy key is in ~/notes" } }) + "\n");
 note();
 const changed = await anay.call("share_session", { ...share, drop_outside: true, confirm: true });
@@ -171,6 +196,9 @@ assert.equal(saved.session, "s-anay");
 assert.ok(fs.existsSync(saved.folder) && saved.folder.startsWith(path.join(anayHome, "shares")), "its folder is Coffeehouse's, not the repo's");
 assert.deepEqual(fs.readdirSync(repo), [], "nothing was written to the repo");
 assert.match(await anay.ok("status"), /Shared session open: "the parser crash on empty input"/);
+// The turn that shared ends, as Claude Code writes it: its reply isn't sent,
+// and the stream starts with the turn after it.
+fs.appendFileSync(transcript, [{ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Shared. Here is the link." }] } }, { type: "system", subtype: "turn_duration", durationMs: 1000 }].map((l) => JSON.stringify(l)).join("\n") + "\n");
 console.log("2 ok: shared; the link opens the snapshot");
 
 // 3. A maintainer whose folder has its own coffeehouse joins with the code.
@@ -205,7 +233,7 @@ assert.equal(fs.existsSync(fakeLog), false, "no fresh session was started for a 
 // Their side: the folder's coffeehouse as it was, and no copy of the session.
 assert.equal(JSON.stringify(ownStore.room()), own);
 assert.doesNotMatch((await them.ok("history")), /three fixes|guard clause/, "nothing of it in the folder's own coffeehouse");
-const filesIn = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.endsWith(".tmp")).map((f) => path.join(f.parentPath ?? f.path, f.name));
+const filesIn = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !/\.(tmp|lock)$/.test(f.name)).map((f) => path.join(f.parentPath ?? f.path, f.name));
 const theirs = [...filesIn(theirHome), ...filesIn(theirDir)].map((f) => fs.readFileSync(f, "utf8")).join("\n");
 const lines = previewed.filter((e) => e.kind !== "tool" && !share.summary.includes(e.text)).map((e) => e.text);
 assert.ok(lines.length > 1);
@@ -265,6 +293,7 @@ assert.deepEqual([ran2.input.command, ran2.result], ["npm test", "pass 12\nfail 
 assert.equal(work.find((e) => e.kind === "user")?.by, "Maintainer", "their words, under their name");
 assert.ok(!JSON.stringify(work).includes("coffeehouse__"), "no Coffeehouse steps");
 assert.ok(!JSON.stringify(work).includes("after the preview"), "nor what the session did between the preview and the yes");
+assert.ok(!JSON.stringify(work).includes("Here is the link"), "nor the reply with the link");
 
 // The page, sealed again with the same key, now has the turn.
 await until("the page to be sealed again with the turn", async () => {
@@ -273,6 +302,38 @@ await until("the page to be sealed again with the turn", async () => {
   return page.entries.some((e) => e.kind === "user" && e.by === "Maintainer");
 });
 console.log("3c ok: an allowed visitor drove the session, and what it did streamed to them and to the page");
+
+// 3d. The artifacts.
+const art = (p = "") => fetch(new URL(`/rooms/${room}/artifacts${p}`, relayUrl));
+const list = async () => {
+  const r = await art();
+  return r.ok ? await openList((await r.json()).data, seat.snapshotKey, room) : { items: [] };
+};
+const fileOf = async (item, name = item.shown.entry) => {
+  const f = item.shown.files.find((x) => x.path === name);
+  const parts = [];
+  for (let n = 0; n < f.pieces; n++) parts.push(await openPiece(new Uint8Array(await (await art(`/pieces/${f.file}/${n}`)).arrayBuffer()), seat.snapshotKey, { room, file: f.file, n, of: f.pieces }));
+  return Buffer.concat(parts);
+};
+const itemIs = (what, title, check) => until(what, async () => {
+  const item = (await list()).items.find((i) => i.title === title);
+  return item && check(item);
+});
+await itemIs("the artifact from before the share", "The plan", (i) => i.state === "ok");
+assert.equal((await fileOf((await list()).items[0])).toString(), "<h1>one</h1>");
+const video = Buffer.alloc(4_000_000, 7);
+publish("K1", "The plan", { "index.html": "<h1>two</h1>", "v.mp4": video })(); // its files are deleted at once
+await itemIs("its second version, in the middle of a turn", "The plan", (i) => i.state === "ok" && i.shown.v === 2);
+const [plan] = (await list()).items;
+assert.equal((await fileOf(plan)).toString(), "<h1>two</h1>");
+assert.ok((await fileOf(plan, "v.mp4")).equals(video), "a video in several pieces");
+publish("K3", "With a key", { "index.html": `<p>hf_${"a1".repeat(15)}</p>` });
+await itemIs("one with a key to be held back", "With a key", (i) => i.state === "held" && !i.shown);
+const titles = (await list()).items.map((i) => i.title);
+assert.deepEqual(titles, ["The plan", "With a key"], "nothing published between the preview and the yes");
+assert.match(hookRun(anayHome, "tool").hookSpecificOutput?.additionalContext ?? "", /"With a key" isn't shown/);
+const piece = `/pieces/${plan.shown.files[0].file}/0`;
+console.log("3d ok: what the session published is on the page, whole and opened with the link's key");
 
 // 3b. A share as an earlier version left it: no `live`, its page under the
 // older name, and no session linked to it.
@@ -334,6 +395,8 @@ fs.rmSync(path.join(new Store(anayHome, saved.folder).dir, "room.json"), { force
 const closed = await anay.ok("close_share", {});
 assert.match(closed, /^Closed\./);
 assert.equal((await fetch(new URL(`/rooms/${room}/snapshot`, relayUrl))).status, 410);
+assert.equal((await art()).status, 410, "the artifacts too");
+assert.equal((await art(piece)).status, 410);
 assert.deepEqual(shares(anayHome), []);
 assert.equal(fs.existsSync(saved.folder), false);
 console.log("5 ok: closed; the page's snapshot is gone");

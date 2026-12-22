@@ -2580,6 +2580,35 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
+  test(`a visit's page opens in the browser, where there is one to open (${surface})`, async ($, on) => {
+    const opened: string[] = []
+    const link = 'https://coffee.example/s#K7QM-4XPA-9RTW-HD3F'
+    const steps = sessionSteps({ ...VISITED, link })
+    await withSessions($, on, {
+      steps: argv => {
+        if (!/^(open|xdg-open|wslview)$/.test(String(argv[0]))) return steps(argv)
+        opened.push(String(argv[1]))
+        return {}
+      },
+    })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    await pressKeyed(ui, 'visit-open-exports-def456')
+    await pressKeyed(ui, 'visit-page')
+    expect(opened).toEqual([link])
+    expect((await texts(ui)).join('\n')).not.toContain('K7QM')
+    await ui.unmount()
+  })
+
+  test(`a visit made before its link was kept, or with a strange one, has no page to open (${surface})`, async ($, on) => {
+    await withSessions($, on, { steps: sessionSteps({ ...VISITED, link: 'file:///etc/passwd' }) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'to-sessions')
+    await pressKeyed(ui, 'visit-open-exports-def456')
+    expect(await keysOf(ui)).not.toContain('visit-page')
+    await ui.unmount()
+  })
+
   test(`a closed session says so, and the box still takes a question (${surface})`, async ($, on) => {
     await withSessions($, on, { steps: sessionSteps({ ...VISITED, hostOpen: false }) })
     const ui = await $.ui.mount({ ...PANE, surface })

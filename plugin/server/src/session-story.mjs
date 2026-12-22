@@ -11,8 +11,14 @@ const REPLY = 400;
 // these out (snapshot.mjs); ones already shared have them.
 const notice = (e) => (e.kind === "user" ? /^\s*<task-notification>/.test(e.text) : e.kind === "assistant" && /^API Error\b/.test(e.text));
 
+// What a step published, as the snapshot names it, or null.
+export function published(e) {
+  const a = e.kind === "tool" ? e.artifact : null;
+  return a && /^a\d{1,4}$/.test(a.id) && Number.isInteger(a.v) && a.v > 0 && typeof a.title === "string" ? { id: a.id, v: a.v, title: a.title } : null;
+}
+
 // [{ ask, by?, gap?, parts: [{ kind: "reply", text } | { kind: "wait", text } |
-//   { kind: "work", steps, rows: [{ note } | { step, command?, result?, error? }] }] }]
+//   { kind: "artifact", id, v, title } | { kind: "work", steps, rows: [{ note } | { step, command?, result?, error? }] }] }]
 // `by`: whose ask it is, when the snapshot says (the host's or a visitor's);
 // `gap`: how many earlier turns a long page left out.
 export function story(entries) {
@@ -37,7 +43,11 @@ export function story(entries) {
     };
     const last = did.map((e) => e.kind).lastIndexOf("assistant");
     did.forEach((e, i) => {
-      if (e.kind === "wait") {
+      const made = published(e);
+      if (made) {
+        fold();
+        parts.push({ kind: "artifact", ...made });
+      } else if (e.kind === "wait") {
         fold();
         parts.push({ kind: "wait", text: String(e.text ?? "") });
       } else if (e.kind === "assistant" && (i === last || e.text.length > REPLY)) {

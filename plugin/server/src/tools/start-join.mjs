@@ -334,7 +334,7 @@ export function registerStartJoin(tool) {
       // folder. One redeemed already in this session is an ordinary one.
       const opened = invite !== undefined && repo_room === undefined && !pendingJoins.has(parseCode(invite)?.code) ? await openInviteFor(invite) : null;
       if (peek) return opened ? peekAnswer(opened) : fail("Give the invite to look at.");
-      if (opened?.share) return joinShare(opened.parts, given);
+      if (opened?.share) return joinShare(opened.parts, given, opened.link);
       if (opened?.over) return fail(`Couldn't join: ${opened.error.message}.`);
       if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
       // Before anything is redeemed: a private invite works once.

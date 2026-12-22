@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { newKey } from "../src/crypto.mjs";
 import { savePage } from "../src/live-share.mjs";
 import { openSnapshot } from "../src/share.mjs";
+import { keptState } from "../src/artifact-keep.mjs";
 import { MAX_PIECES, WORK_EVERY_MS, WORK_MAX_CHARS, WORK_STOP_AT, nextWork, splitText, streamShare } from "../src/share-stream.mjs";
 import { Store, saveShare, shares } from "../src/store.mjs";
 import { talkLine } from "../src/wake.mjs";
@@ -207,6 +208,32 @@ test("a key in a talk turn's words never reaches the visitor", async () => {
   assert.ok(sent.every((m) => !String(m.body).includes("aaaaaaaaaa")), "removed, as on the page");
 });
 
+test("a finished publish is sent without waiting for the next step", () => {
+  const entries = [{ kind: "tool", tool: "Artifact", input: {}, artifact: { id: "a1", v: 1, title: "Page" } }];
+  const out = nextWork({ entries, stream: { sent: 0, sentAt: 0, turns: 0 }, now: T, turns: 0, roomSeq: 1 });
+  assert.deepEqual(bodies(out), [{ entries }]);
+});
+
+const pageCall = call("p", "mcp__claude-artifacts__publish_version", { title: "Page", content: "<p>hi</p>" }) + result("p", JSON.stringify({ url: "https://claude.ai/artifact/KEY", version: "1" }));
+
+test("what the session publishes is kept for its page, and its step says so", async () => {
+  const s = sharing(said("user", "before") + said("user", "go") + pageCall);
+  const { updateShare } = await import("../src/store.mjs");
+  updateShare(s.home, ROOM, (x) => ({ ...x, stream: { ...x.stream, withheld: [] } }));
+  const sent = [];
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
+  assert.deepEqual(JSON.parse(sent[0].body).entries[1].artifact, { id: "a1", v: 1, title: "Page" });
+  assert.deepEqual(keptState(s.share()).items.map((i) => [i.id, i.state]), [["a1", "ok"]]);
+});
+
+test("a share made before artifacts were shown keeps to what its yes covered", async () => {
+  const s = sharing(said("user", "before") + said("user", "go") + pageCall + turnEnd);
+  const sent = [];
+  await streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now: T });
+  assert.ok(!sent[0].body.includes("a1"), sent[0].body);
+  assert.deepEqual(keptState(s.share()).items, []);
+});
+
 test("the share's own turn reaches neither the room nor the page, and the page never gets the summary", async () => {
   const s = sharing(said("user", "before") + turnEnd + said("user", "share this") + said("assistant", "Shared. The link: https://x/s#CODE"));
   const { updateShare } = await import("../src/store.mjs");
@@ -223,4 +250,19 @@ test("the share's own turn reaches neither the room nor the page, and the page n
   assert.deepEqual(opened.entries.map((e) => e.text), ["before", "what next?", "this"]);
   assert.equal(opened.streamed, 2);
   assert.equal(opened.summary, undefined);
+});
+
+test("what is published in the rest of the turn that shared is kept off the page, and what comes after isn't", async () => {
+  const publish = (id, key) => call(id, "mcp__claude-artifacts__publish_version", { title: key, content: `<p>${key}</p>` }) + result(id, JSON.stringify({ url: `https://claude.ai/artifact/${key}`, version: "1" }));
+  const s = sharing(said("user", "before") + turnEnd + said("user", "share this, then make a page") + publish("p", "Skipped"));
+  const { updateShare } = await import("../src/store.mjs");
+  updateShare(s.home, ROOM, (x) => ({ ...x, stream: { ...x.stream, start: 2, sent: 2, turns: 1, skipTurn: true, withheld: [] } }));
+  const sent = [];
+  const look = (now) => streamShare({ home: s.home, share: s.share(), store: s.store, send: async (m) => sent.push(m), upload: async () => "ok", now });
+  await look(T);
+  assert.deepEqual(keptState(s.share()).items, [], "while that turn is still going");
+  fs.appendFileSync(s.file, publish("q", "Skipped too") + turnEnd + said("user", "go on") + publish("r", "Shown") + turnEnd);
+  await look(T + 60_000);
+  assert.deepEqual(keptState(s.share()).items.map((i) => i.title), ["Shown"]);
+  assert.ok(!sent.some((m) => m.body.includes("Skipped")), "nor in the room");
 });

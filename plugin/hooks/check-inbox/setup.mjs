@@ -153,7 +153,22 @@ async function linkTo(named) {
 
 export function emit(obj) {
   emitted = true;
+  const said = obj.hookSpecificOutput;
+  if (also && said) {
+    said.additionalContext = [also, said.additionalContext].filter(Boolean).join(" ");
+    also = null;
+  }
   process.stdout.write(JSON.stringify(obj));
+}
+
+// Something to tell the agent whatever else this event says: with it, or, if
+// that is nothing, by itself (sayAlso, once the event is done).
+let also = null;
+export function alsoSay(text) {
+  also = text;
+}
+export function sayAlso(hookEventName) {
+  if (also) emit({ hookSpecificOutput: { hookEventName } });
 }
 
 async function readStdin() {
