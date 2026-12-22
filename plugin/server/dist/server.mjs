@@ -23935,7 +23935,7 @@ var require_util8 = __commonJS({
     var { kReadyState, kController, kResponse, kBinaryType, kWebSocketURL } = require_symbols5();
     var { states, opcodes } = require_constants5();
     var { ErrorEvent, CloseEvent, createFastMessageEvent } = require_events();
-    var { isUtf8 } = __require("node:buffer");
+    var { isUtf8: isUtf82 } = __require("node:buffer");
     var { collectASequenceOfCodePointsFast, removeHTTPWhitespace } = require_data_url();
     function isConnecting(ws) {
       return ws[kReadyState] === states.CONNECTING;
@@ -24085,7 +24085,7 @@ var require_util8 = __commonJS({
     var hasIntl = typeof process.versions.icu === "string";
     var fatalDecoder = hasIntl ? new TextDecoder("utf-8", { fatal: true }) : void 0;
     var utf8Decode = hasIntl ? fatalDecoder.decode.bind(fatalDecoder) : function(buffer) {
-      if (isUtf8(buffer)) {
+      if (isUtf82(buffer)) {
         return buffer.toString("utf-8");
       }
       throw new TypeError("Invalid utf-8 received.");
@@ -26732,7 +26732,7 @@ var require_permessage_deflate2 = __commonJS({
 var require_validation2 = __commonJS({
   "node_modules/ws/lib/validation.js"(exports, module) {
     "use strict";
-    var { isUtf8 } = __require("buffer");
+    var { isUtf8: isUtf82 } = __require("buffer");
     var { hasBlob } = require_constants6();
     var tokenChars = [
       0,
@@ -26913,9 +26913,9 @@ var require_validation2 = __commonJS({
       isValidUTF8: _isValidUTF8,
       tokenChars
     };
-    if (isUtf8) {
+    if (isUtf82) {
       module.exports.isValidUTF8 = function(buf) {
-        return buf.length < 24 ? _isValidUTF8(buf) : isUtf8(buf);
+        return buf.length < 24 ? _isValidUTF8(buf) : isUtf82(buf);
       };
     } else if (!process.env.WS_NO_UTF_8_VALIDATE) {
       try {
@@ -64915,6 +64915,7 @@ import fs13 from "node:fs";
 import path18 from "node:path";
 
 // src/artifact-keep.mjs
+import { isUtf8 } from "node:buffer";
 import { createHash as createHash7 } from "node:crypto";
 import fs12 from "node:fs";
 import path16 from "node:path";
@@ -65428,7 +65429,7 @@ var TYPES = {
   wasm: "application/wasm"
 };
 var typeOf = (name) => TYPES[path16.extname(name).slice(1).toLowerCase()] ?? "application/octet-stream";
-var isText = (type) => /^text\/|json|xml|javascript/.test(type);
+var hasText = (type, data) => !/^(?:image\/(?!svg)|video|audio|font|application\/wasm)/.test(type) || isUtf8(data);
 var EMBEDDED = /data:(?:image|video|audio|font|application)\/[\w.+-]+;base64,[A-Za-z0-9+/=]*/g;
 var dirOf = (share) => path16.join(share.folder, "artifacts");
 var blobFile = (share, sha) => path16.join(dirOf(share), "blobs", sha);
@@ -65474,7 +65475,7 @@ function keepBytes(share, name, data) {
   makeDir(path16.dirname(file2));
   if (!fs12.existsSync(file2)) writeWhole(file2, data);
   const type = typeOf(name);
-  const holds2 = heldFor(isText(type) ? `${name}
+  const holds2 = heldFor(hasText(type, data) ? `${name}
 ${data.toString("utf8").replace(/\0/g, "").replace(EMBEDDED, "")}` : name);
   return { path: name, type, size: data.length, sha, ...holds2 && { holds: holds2 } };
 }

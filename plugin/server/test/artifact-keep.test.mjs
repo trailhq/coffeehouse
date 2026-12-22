@@ -167,6 +167,19 @@ test("text that looks like it holds a key or an invite holds the version back wh
   }
 });
 
+test("a key is found whatever the file is called, unless it is a picture, a video or the like", () => {
+  const key = `sk-ant-${"a1".repeat(20)}`;
+  for (const as of ["config.yaml", "app.ts", ".env", "run.log", "a.toml", "x.py", "data.jsonl", "app.js.map", "LICENSE", "PAGE.HTML", "really-text.png"]) {
+    const s = setup();
+    s.publish("a1", { files: [...page(s.write("p.html", "<p>new</p>")), { as, path: s.write("f", `KEY=${key}\n`) }] });
+    assert.equal(item(s.keep()).state, "held", as);
+  }
+  const s = setup();
+  const picture = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]), Buffer.from(key)]);
+  s.publish("a1", { files: [...page(s.write("p.html", "<p>new</p>")), { as: "a.png", path: s.write("a.png", picture) }] });
+  assert.equal(item(s.keep()).state, "ok", "its bytes aren't text");
+});
+
 test("an ordinary page isn't held back", () => {
   const s = setup();
   const said = `<input type="password" name="password"> <script>const token = getToken(); const apiKey = config.apiKey</script> anay@example.com /Users/x/y <img src="data:image/png;base64,AAAA/${"AK"}IA${"A1B2".repeat(4)}/AA">`;

@@ -15,6 +15,7 @@
 //   state.json                            { done, items, rest, notices }
 //   told.json                             how many notices the session was told
 
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -57,7 +58,9 @@ const TYPES = {
   wasm: "application/wasm",
 };
 const typeOf = (name) => TYPES[path.extname(name).slice(1).toLowerCase()] ?? "application/octet-stream";
-const isText = (type) => /^text\/|json|xml|javascript/.test(type);
+// Whether to look in it for keys: all but what is really a picture, a sound
+// or the like. A type we don't know is looked in, whatever its name says.
+const hasText = (type, data) => !/^(?:image\/(?!svg)|video|audio|font|application\/wasm)/.test(type) || isUtf8(data);
 // Pictures, sounds and fonts written into a page: no text anyone put there.
 const EMBEDDED = /data:(?:image|video|audio|font|application)\/[\w.+-]+;base64,[A-Za-z0-9+/=]*/g;
 
@@ -142,7 +145,7 @@ function keepBytes(share, name, data) {
   makeDir(path.dirname(file));
   if (!fs.existsSync(file)) writeWhole(file, data);
   const type = typeOf(name);
-  const holds = heldFor(isText(type) ? `${name}\n${data.toString("utf8").replace(/\0/g, "").replace(EMBEDDED, "")}` : name);
+  const holds = heldFor(hasText(type, data) ? `${name}\n${data.toString("utf8").replace(/\0/g, "").replace(EMBEDDED, "")}` : name);
   return { path: name, type, size: data.length, sha, ...(holds && { holds }) };
 }
 
