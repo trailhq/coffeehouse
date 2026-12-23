@@ -204,7 +204,41 @@ The reviewer needs a session open in a room with you, and the commit has to be p
 
 Anyone with the link can read the page, see what the session publishes, join the room, see what other visitors asked, and message your session, so share it like the session itself. A share needs a relay that keeps public rooms and is new enough to keep snapshots; on an older one, nothing is made and the command says so. One that keeps snapshots but not artifacts shows a card for each, which says so. On a relay that can't end a share by itself, it stays open until you close it, and the preview says so.
 
+On a relay set up for it, a share can be made to need a pass instead (next section). The plugin doesn't make such shares itself.
+
 A share made with Coffeehouse 0.1.75 or earlier keeps the answers you agreed to then: a fresh Claude Code session given only the page, with no tools.
+
+## Shares that need a pass
+
+For an app that signs people in and wants to decide who may open a shared session. The app makes the share, or has it made, marked as needing passes. It then signs a short-lived pass for each person it lets in, and the relay lets in only who holds a good one. The relay asks nobody anything: it checks the signature against the public keys in its `SHARE_PASS_KEYS` setting (README, "Run your own relay").
+
+- **Making one.** `POST /rooms` with `kind: "share"`, a `creator` and `passes: true`. The answer says `passes: true`. **Check that it does before putting anything in the share**: a relay from before this ignores the request and makes an open one. `GET /config` says `rooms.passes: { maxSeconds }` on a relay that takes passes, and nothing on one that doesn't, which refuses with a 400. The mark can't be taken off.
+- **The pass** is a JWT signed with Ed25519. Its header is `{ alg: "EdDSA", typ: "share-pass+jwt", kid }`, with the key's id as `kid`. Its claims are `room`, `sub` (the app's id for the person, up to 128 characters, best one that means nothing elsewhere), `name` (as any name in a room: 1 to 32 plain letters, digits, spaces or `. ' _ -`), `iat` and `exp`. It may last 15 minutes at most, and its `iat` may be 30 seconds ahead of the relay's clock.
+- **Reading.** The snapshot, the artifact list and its pieces take the pass in the header `X-Coffeehouse-Pass-Token`, from any page.
+- **Connecting.** Open the WebSocket with no name, token or member secret in its address, then send `{ type: "pass", pass, token }` within 10 seconds, with the room's token. The relay sends nothing before it has checked it. It answers `{ type: "pass", expiresAt, now }`, and the connection goes on as any other. The person's name is the pass's.
+- **Staying.** Send `{ type: "pass", pass }` with a newer pass for the same person and name before the last one ends. Otherwise the relay closes the connection when it does, so someone the app stops signing for is out within one pass's life.
+- **Names.** A name belongs to the `sub` that first came with it. Nobody gets a name that whoever made the share has used, or one that looks like it, and nobody gets in before they have connected.
+- **Whoever made the share** needs no pass: their member secret works as in any share, and in the header `X-Coffeehouse-Member-Secret` for reads.
+- **When it's refused.** Without a good pass a read gets a 401 and a connection closes with 4401, both saying only "a valid pass is needed". With one, a connection can still close with 4403 (the wrong room token), 4409 (the name is taken) or 4425 (whoever made the share hasn't connected yet). A closed share gives 410, or 4003 on a connection, as any share does. A plugin that connects as it would to any room knows no passes, and gets 4003 too, which it stops on.
+- **What it can't be.** Listed under a repo, handed over, moved to GitHub sign-in, or shown on a badge.
+- **Someone removed.** A person the share's owner removed (next section) gets the same 401 on reads, and 4003 on a connection, with any pass.
+
+A pass lets someone reach what is sealed; the key to read it is still in the share's link. Taking a key out of the setting stops its passes at once for reads and new connections, and within 15 minutes for connections already open. A relay put back to a version from before passes doesn't know the mark, so shares made with it are open again to anyone with the link: close them first.
+
+### Managing a share from a web page
+
+The app can sign a pass for the share's owner too, whoever shared the session, by adding `owner: true` to the claims. With it their browser can see who is here, ask their session to let someone make changes, remove a person, or close the share.
+
+- **Which shares take one.** Any that needs passes. An open share takes one only if it was made to: `POST /rooms` with `ownerKey: "<key id>"`, which the answer repeats. Its visitors still need no pass. Any share that names a key takes an owner's pass from that key alone.
+- **Who they are here.** Their browser goes by the name their session uses, whatever the pass says, so nobody is here twice. `members` in a `presence` frame still means who is connected, visitors and the owner's own session. The browser is told apart, for everyone: `owner: { name, web }`, where `web` says whether it is open. A message written there carries `owner: true`. The relay sets both from the pass, and a visitor can't.
+- **Names are safe to act on.** Visitors never get a name the owner's session has used, or one that looks like it, and none gets in before that session has connected. A name stays with whoever first had it until the share closes, even after they leave.
+- **Connecting.** As above, with the owner's pass as the first message. Without the room's `token`, the browser hears who is here and can manage the share, but gets nothing that is said: enough for a page that lists someone's shares and has no key to them.
+- **Asking.** `{ type: "owner", id, action, name }`, where the action is `allow_changes`, `talk_only`, `remove`, `readmit` or `close` (which takes no name). The relay says `{ type: "owner_result", id, ok, reason }`. It passes the ask to the session that made the share, and to nobody else, as `{ type: "owner", id, action, name, at }`.
+- **What the relay does itself.** `remove` closes the person's connections at once and refuses every pass of theirs until `readmit`. `close` closes the share. Both work with the session away; on connecting again, its `room` frame lists who was removed. In an open share nobody can be removed, since the link lets them back in.
+- **What it only carries.** `allow_changes` and `talk_only` are for that session to act on, or not: it decides whether a browser may ask at all, and says so with `{ type: "owner_answer", id, ok, reason }`. When it isn't connected, the ask is refused (`away`) and never kept for later. One already passed on isn't passed on twice.
+- **Showing who may make changes.** The session says so with `{ type: "may_change", names }`, the whole list each time, and every page gets it as `mayChange` in `presence`. Only that session can set it. It is information: the relay lets nobody do anything because of it. Someone removed leaves the list. It is absent until the session has said.
+
+The plugin doesn't act on these. A session that does is trusting the app that signs the passes, and the relay that carries them, with who may work in it.
 
 ## GitHub sign-in
 

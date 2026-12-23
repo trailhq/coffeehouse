@@ -107,6 +107,8 @@ export function installSocketRuntime() {
   const socket = () => ({
     attachment: null,
     sent: [],
+    closed: null,
+    accept() {},
     serializeAttachment(v) {
       this.attachment = structuredClone(v);
     },
@@ -116,7 +118,9 @@ export function installSocketRuntime() {
     send(wire) {
       this.sent.push(JSON.parse(wire));
     },
-    close() {},
+    close(code, reason) {
+      this.closed ??= { code, reason };
+    },
   });
   globalThis.WebSocketPair = function WebSocketPair() {
     return { 0: socket(), 1: socket() };

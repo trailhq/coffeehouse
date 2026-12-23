@@ -25,6 +25,10 @@
   //     "INVITE_TTL_HOURS": "4",            a private invite's life, 1 to 12
   //                                         (12 when unset)
   //     "REPO_DIRECTORY": "off"             no lookup of a repo's rooms
+  // Whose passes open a share that needs them (src/passes.js), also an
+  // optional var: public Ed25519 keys, each under an id. Without one, no
+  // share can ask for passes:
+  //     "SHARE_PASS_KEYS": "<id>:<public key>,<id>:<public key>"
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }]
   },
