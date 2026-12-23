@@ -738,12 +738,13 @@ export const MODE_REASON = 'Coffeehouse: send what you ask for, and answer teamm
 // The questions for naming people: fixed words, as every answer a
 // permission hook gives is. Claude Code's prompt shows the call beside it,
 // with the names.
-export const PEOPLE_REASON = 'Coffeehouse: always allow the people this names? What you ask to send them goes without asking again, and their questions are answered without you.'
-export const PEOPLE_AND_MODE_REASON = 'Coffeehouse: always allow the people this names, and send what you ask for and answer teammates without asking you each time?'
+export const PEOPLE_REASON = 'Coffeehouse: always allow them? Answer their questions and send to them without asking you.'
+export const PEOPLE_AND_MODE_REASON = 'Coffeehouse: always allow them, and turn on auto? Answer questions and send what you ask without asking you.'
 // Letting people have tools run for them is asked on its own, so the question
-// says all the call does.
-export const ACT_REASON =
-  "Coffeehouse: let the people this names have tools run for them while you're away? In a turn started for their messages alone, Claude Code will run what this session's own permission settings already allow, with nobody asked, and they become always allowed."
+// says all the call does, in one line: the box shows nothing else that
+// explains it (tools/mode.mjs keeps the mode tool's description to one
+// line). That includes that they become always allowed.
+export const ACT_REASON = "Coffeehouse: always allow them, and while you're away let their messages run what this session's own permission settings already allow?"
 export const ACT_ALONE = 'coffeehouse: not changed. Letting someone have tools run for them is asked on its own: call mode with act_for and nothing else.'
 export const LATER_REASON = "Coffeehouse: let this message go out later, when it's ready, without asking you again?"
 export const PERSON_ONLY = "coffeehouse: not changed. Only your user can ask for this, in a turn they typed. Tell them what you'd change and wait."
