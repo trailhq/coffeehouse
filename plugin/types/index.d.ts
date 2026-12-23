@@ -95,6 +95,10 @@ export type Moves = { yours: Move[]; elsewhere?: Move[]; waiting: Move[]; closed
 // folder (its name, and its path with ~ for home), the desktop app's id for
 // its chat, and since when. Never anything a teammate wrote.
 export type AgentWaiting = { session: string; kind: 'permission' | 'question'; message: string; folder?: string; path?: string; chat?: string; at: number; ago: string; minutes: number }
+// What a session of the person's in the desktop app last asked them, by its
+// chat, with where things stood (server/src/questions.mjs). `woken`: its last
+// turn was one Coffeehouse started.
+export type SessionQuestion = { chat: string; ask?: string; about?: string; woken?: boolean; at: number; ago: string }
 // Todos and what waits on the person from outside Coffeehouse, as the
 // person's own tools leave them in ~/.coffeehouse/feed (server/src/feed.mjs):
 // a todo board, a digest of mail or chat. Read as data: what they say may be
@@ -255,6 +259,7 @@ export type RoomView =
       // The person's own sessions that wait on them, the longest first, and
       // what answers for them here. Absent from an older script.
       agentsWaiting?: AgentWaiting[]
+      sessionQuestions?: SessionQuestion[]
       feed?: Feed
       rules?: Rules | null
     }

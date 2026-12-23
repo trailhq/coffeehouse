@@ -15,7 +15,7 @@ import type { RenderNode } from 'claude-code'
 import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomItem, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
-import type { DecisionsModel, SubRow, TodoRow, TodosModel } from './house-decisions'
+import type { AgentOn, DecisionsModel, SubRow, TodoRow, TodosModel } from './house-decisions'
 import type { Abilities } from './surface'
 
 // Activity: For you, then who's here (For you first in a short pane, so
@@ -346,6 +346,13 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
   }
   const label = (key: string, text: string) => <Text key={key} size="footnote" dimColor weight="semibold">{text}</Text>
   // [ ] ticks it off, [x] unticks it.
+  // What a session needs the person for, under it.
+  const need = (key: string, a: AgentOn) => (a.ask ? (
+    <Box key={`${key}-ask`} flexDirection="column" paddingLeft={4}>
+      <Text wrap="wrap">{a.ask}</Text>
+      {a.about ? <Text dimColor wrap="wrap">{a.about}</Text> : null}
+    </Box>
+  ) : null)
   const sub = (s: SubRow) => rowPress(s.toggle.id, s.toggle.label, s.toggle.run, <Text wrap="wrap" dimColor={s.done}>{`${s.done ? '[x]' : '[ ]'} ${s.title}`}</Text>)
   const row = (r: TodoRow) => r.undo ? (
     <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0}>
@@ -372,9 +379,9 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
       {r.open ? (
         <Box key={`${r.k}-opened`} flexDirection="column">
           {r.asked ? <Text key={`${r.k}-asked`} dimColor wrap="wrap">{r.asked.line}</Text> : null}
-          {r.agents.map(a => rowPress(a.open.id, a.open.label, a.open.run, <Text wrap="truncate-end">{`✻ ${a.words}${a.title ? ` · ${a.title}` : ''}`}</Text>))}
+          {r.agents.flatMap(a => [rowPress(a.open.id, a.open.label, a.open.run, <Text wrap="truncate-end">{`✻ ${a.words}${a.title ? ` · ${a.title}` : ''}`}</Text>), need(a.open.id, a)])}
           {r.subs.length ? label(`${r.k}-lh`, 'Subtasks') : null}
-          {r.subs.flatMap(s => [sub(s), s.agent ? rowPress(s.agent.open.id, s.agent.open.label, s.agent.open.run, <Text>{`    ✻ ${s.agent.words}`}</Text>) : null])}
+          {r.subs.flatMap(s => [sub(s), s.agent ? rowPress(s.agent.open.id, s.agent.open.label, s.agent.open.run, <Text>{`    ✻ ${s.agent.words}`}</Text>) : null, s.agent ? need(s.k, s.agent) : null])}
           {r.subBox && Input ? <Input key={r.subBox.key} placeholder={r.subBox.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => r.subBox!.submit(value)} /> : null}
           {toolWords(`${r.k}-more`, [r.subBox ? null : r.addSub])}
           {toolWords(`${r.k}-tools`, r.acts)}

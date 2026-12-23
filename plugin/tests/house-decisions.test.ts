@@ -815,3 +815,21 @@ test('once your review is posted, the merge they asked for is what is left', () 
   expect((did[0]![1] as { title: string }).title).toBe('Merge app PR 37')
   expect(todosOn(s).groups.map(g => g.state)).toEqual(['todo'])
 })
+
+test('a todo says what its session needs you for: its own question, whatever ran there since', () => {
+  const T = { key: 'board:9', source: 'Todo board', num: '9', title: 'Ship', status: 'doing', mine: true, subtasks: [{ title: 'Pick a plan', done: false, session: 'local_a' }], sessions: [{ id: 'local_b', title: 'Ship' }] }
+  const on = (state: 'needs' | 'idle' | 'finished' | 'working', more: object) => {
+    const r = todosModel(contextOf(data({ ...STATUS, agentsWaiting: [], feed: { ...FEED, decisions: [], todos: [T] }, ...more } as unknown as Status, { todoOpen: 'board:9', sessions: { local_a: state } })), recorder().act).groups[0]!.rows[0]!
+    const a = r.subs[0]!.agent!
+    return [a.words, a.ask, a.about]
+  }
+  const Q = { sessionQuestions: [{ chat: 'local_a', ask: 'Which plan first?', about: 'Two plans are written.', at: 1, ago: '2h', woken: true }] }
+  for (const s of ['needs', 'idle', 'finished'] as const) expect(on(s, Q)).toEqual(['Claude needs you', 'Which plan first?', 'Two plans are written.'])
+  expect(on('working', Q)).toEqual(['Claude working', null, null])
+  // Marked for a turn Coffeehouse started, with nothing of its own to ask.
+  expect(on('needs', { sessionQuestions: [{ chat: 'local_a', woken: true, at: 1, ago: '1m' }] })).toEqual(['Claude idle', null, null])
+  expect(on('needs', {})).toEqual(['Claude needs you', null, null])
+  // A permission it is stopped at comes first.
+  const held = { ...Q, agentsWaiting: [{ session: 's', kind: 'permission', message: 'Claude needs your permission to use Bash', chat: 'local_a', at: 1, ago: '1m', minutes: 1 }] }
+  expect(on('needs', held)).toEqual(['Claude needs you', 'Claude needs your permission to use Bash', null])
+})

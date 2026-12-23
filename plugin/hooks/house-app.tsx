@@ -12,7 +12,7 @@ import type { RenderNode } from 'claude-code'
 import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
-import type { DecisionsModel, SubRow, TodoRow, TodoState, TodosModel } from './house-decisions'
+import type { AgentOn, DecisionsModel, SubRow, TodoRow, TodoState, TodosModel } from './house-decisions'
 import { GROUPS } from './house-decisions'
 import { CARD, CHIP, ROW_IN, RULE, TL_COL, fromSvg, stateSvg, tickSvg, toolSvg } from './house-pictures'
 import type { Abilities } from './surface'
@@ -408,6 +408,14 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
       <Text size="footnote" {...(a.state === 'needs' || a.state === 'stopped' ? { color: 'warning' } : a.state === 'working' ? { color: 'claude' } : { dimColor: true })}>{Pic ? a.words : `✻ ${a.words}`}</Text>
     </Box>
   )
+  // What a session needs the person for, under it: its question, then where
+  // things stood when it asked, so it can be answered without looking for it.
+  const need = (key: string, a: AgentOn) => (a.ask ? (
+    <Box key={`${key}-ask`} flexDirection="column" minWidth={0}>
+      <Text size="footnote" wrap="wrap">{a.ask}</Text>
+      {a.about ? <Text size="footnote" dimColor wrap="wrap">{a.about}</Text> : null}
+    </Box>
+  ) : null)
   // A subtask: its circle is the press that ticks it off, or unticks it.
   const sub = (s: SubRow) => (
     <Box key={`${s.k}-row`} flexDirection="row" alignItems="flex-start" minWidth={0}>
@@ -416,13 +424,13 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
           <Box padding={0.2} {...round} hover={{ backgroundColor: CHIP }}>{Pic ? <Pic source={tickSvg(s.done)} alt={s.done ? 'Done' : 'Not done'} width={13} height={13} /> : <Text size="footnote" dimColor>{s.done ? '●' : '○'}</Text>}</Box>
         </Button>
       </Box>
-      <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" wrap="wrap" dimColor={s.done}>{s.title}</Text></Box>
+      <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column" gap="xs"><Text size="footnote" wrap="wrap" dimColor={s.done}>{s.title}</Text>{s.agent ? need(s.k, s.agent) : null}</Box>
       {s.agent ? <Box key={`${s.k}-on`} flexShrink={0} paddingLeft={1}>{press(s.agent.open.id, s.agent.open.label, s.agent.open.run, doing(s.k, s.agent))}</Box> : null}
     </Box>
   )
   const opened = (r: TodoRow) => (
     <Box key={`${r.k}-opened`} flexDirection="column" gap="md" paddingLeft={3} paddingBottom="xs" minWidth={0}>
-      {r.agents.map(a => press(a.open.id, a.open.label, a.open.run, <Box flexDirection="row" gap="sm" minWidth={0}>{doing(a.open.id, a)}{a.title ? <Box flexShrink={1} minWidth={0}><Text size="footnote" dimColor wrap="truncate-end">{a.title}</Text></Box> : null}</Box>))}
+      {r.agents.flatMap(a => [press(a.open.id, a.open.label, a.open.run, <Box flexDirection="row" gap="sm" minWidth={0}>{doing(a.open.id, a)}{a.title ? <Box flexShrink={1} minWidth={0}><Text size="footnote" dimColor wrap="truncate-end">{a.title}</Text></Box> : null}</Box>), need(a.open.id, a)])}
       {r.asks ? <Text key={`${r.k}-asks`} size="footnote" wrap="wrap">{`Waiting on you: ${r.asks}`}</Text> : null}
       {r.asked ? <Text key={`${r.k}-asked`} size="footnote" dimColor wrap="wrap">{r.asked.line}</Text> : null}
       {!r.asks && !r.subs.length && (r.next || r.note) ? <Text key={`${r.k}-next`} size="footnote" dimColor wrap="wrap">{r.next ?? r.note}</Text> : null}

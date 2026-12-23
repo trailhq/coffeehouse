@@ -1,4 +1,4 @@
-import type { AgentWaiting, Ask, Feed, FeedDecision, FeedSource, FeedTodo, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Rules, Seat, SentForYou, SharedHere, SharedSessions, VisitHere } from '../types'
+import type { AgentWaiting, Ask, Feed, FeedDecision, FeedSource, FeedTodo, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Rules, Seat, SentForYou, SessionQuestion, SharedHere, SharedSessions, VisitHere } from '../types'
 
 // The room pane's view of the room, apart from the engine so it can be tested
 // alone: who is here, what was said and what needs you. Each person is drawn
@@ -112,6 +112,7 @@ export type Status = {
   // The person's own sessions that wait on them, and what answers for them
   // here (absent from older scripts).
   agentsWaiting?: unknown
+  sessionQuestions?: unknown
   rules?: unknown
   // The person's own list and what waits on them elsewhere, from their
   // feed folder (server/src/feed.mjs); absent from older scripts.
@@ -311,6 +312,18 @@ export function agentsWaitingOf(s: Pick<Status, 'agentsWaiting'>): AgentWaiting[
     const chat = typeof w.chat === 'string' && /^local_[A-Za-z0-9-]{1,64}$/.test(w.chat) ? w.chat : null
     const minutes = typeof w.minutes === 'number' && Number.isFinite(w.minutes) && w.minutes > 0 ? Math.floor(w.minutes) : 0
     return [{ session, kind, message, ...(folder ? { folder } : {}), ...(where ? { path: where } : {}), ...(chat ? { chat } : {}), at: w.at, ago: text(w.ago, 20) ?? '', minutes }]
+  })
+}
+
+// What the person's sessions last asked them, held to the same.
+export function sessionQuestionsOf(s: Pick<Status, 'sessionQuestions'>): SessionQuestion[] {
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, max) : null)
+  return (Array.isArray(s.sessionQuestions) ? (s.sessionQuestions as unknown[]) : []).flatMap(raw => {
+    const q = (raw ?? {}) as Record<string, unknown>
+    if (typeof q.chat !== 'string' || !CHAT_ID.test(q.chat) || typeof q.at !== 'number' || !Number.isFinite(q.at)) return []
+    const ask = text(q.ask, 200)
+    const about = text(q.about, 400)
+    return [{ chat: q.chat, ...(ask ? { ask } : {}), ...(ask && about ? { about } : {}), ...(q.woken === true ? { woken: true } : {}), at: q.at, ago: text(q.ago, 20) ?? '' }]
   })
 }
 
@@ -537,6 +550,7 @@ export function roomView(s: Status): RoomView {
     ...(s.mode === 'auto' || s.mode === 'manual' || s.mode === null ? { mode: s.mode } : {}),
     ...(typeof s.autoAnswer === 'boolean' ? { autoAnswer: s.autoAnswer } : {}),
     ...(Array.isArray(s.agentsWaiting) ? { agentsWaiting: agentsWaitingOf(s) } : {}),
+    ...(Array.isArray(s.sessionQuestions) ? { sessionQuestions: sessionQuestionsOf(s) } : {}),
     ...((f => (f ? { feed: f } : {}))(feedOf(s))),
     ...(s.rules ? { rules: rulesOf(s) } : {}),
   }

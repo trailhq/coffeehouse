@@ -133,7 +133,7 @@ const MANY = {
 const TWO_TABS = { ...DECIDING, feed: FEED, __kept: { houseAllTabs: false } } as unknown as Status
 // The same asks, by name: in Todos as well as Decisions.
 const ASKS = { ...TWO_TABS, moves: { ...MOVES, yours: MOVES.yours.slice(0, 2).map(x => ({ ...x, ask: true, askedAt: 1 })) } } as unknown as Status
-const SUBTASKS = { ...TWO_TABS, feed: { ...FEED, todos: FEED.todos.map(t => (t.key === 'board:61' ? { ...t, subtasks: [{ title: 'Write it', done: true }, { title: 'Ship it', done: false, session: 'local_s' }], sessions: [{ id: 'local_t', title: 'Plan it' }] } : t)) } } as unknown as Status
+const SUBTASKS = { ...TWO_TABS, sessionQuestions: [{ chat: 'local_t', ask: 'Which plan first?', about: 'Two plans are written.', at: 1, ago: '2h' }], feed: { ...FEED, todos: FEED.todos.map(t => (t.key === 'board:61' ? { ...t, subtasks: [{ title: 'Write it', done: true }, { title: 'Ship it', done: false, session: 'local_s' }], sessions: [{ id: 'local_t', title: 'Plan it' }] } : t)) } } as unknown as Status
 // A hand-over of the coffeehouse: offered to you, and your own offer waiting.
 const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
 const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status

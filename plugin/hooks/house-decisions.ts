@@ -739,7 +739,9 @@ export type TodoRow = {
 export type SubRow = { k: string; title: string; done: boolean; toggle: Action; agent: AgentOn | null }
 // A session of the person's on a todo or a subtask: how it is doing, and the
 // press that opens it.
-export type AgentOn = { state: Sessions[string]; words: string; title: string; open: Action }
+// `ask`: what it needs the person for, and `about`, where things stood when it
+// asked; null while it works, and where it isn't known.
+export type AgentOn = { state: Sessions[string]; words: string; title: string; ask: string | null; about: string | null; open: Action }
 const DOING: Record<Sessions[string], string> = { needs: 'Claude needs you', stopped: 'Claude stopped', working: 'Claude working', finished: 'Claude finished', idle: 'Claude idle' }
 // What calls for the person first, first.
 const PRESSING = Object.keys(DOING)
@@ -792,6 +794,20 @@ export function dueOf(due: string | undefined, now: number): { text: string; day
   return { text: `due ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`, days }
 }
 
+// How a session of the person's stands, and what it needs them for: a
+// permission or a choice it is stopped at, or the question it last ended on,
+// which stands until they write there, whatever has run in it since. One the
+// app marks only for a turn Coffeehouse started needs nothing of them.
+function sessionOn(c: Ctx, id: string): Pick<AgentOn, 'state' | 'words' | 'ask' | 'about'> | null {
+  const said = c.d.sessions?.[id]
+  if (!said) return null
+  const held = said === 'working' ? undefined : c.d.view.agentsWaiting?.find(w => w.chat === id)
+  const q = c.d.view.sessionQuestions?.find(x => x.chat === id)
+  const asked = said === 'working' || said === 'stopped' ? undefined : q?.ask
+  const state = held || asked ? 'needs' : said === 'needs' && q?.woken ? 'idle' : said
+  return { state, words: DOING[state], ask: held?.message ?? asked ?? null, about: held ? null : asked ? (q?.about ?? null) : null }
+}
+
 // Teammates' asks as todos: each question, review or merge put to the person
 // by name, in any of their coffeehouses, from the messages themselves. So it
 // is there whichever session read it, it is one however often it is asked,
@@ -813,7 +829,8 @@ function askRow(c: Ctx, act: Actions, x: Move, waits: Decision[]): TodoRow {
   const open = d.todoOpen === key
   const doing = askIsDoing(c, x)
   const chat = workOf(d.workStarted, workKey(x))?.chat ?? (x.acted ?? []).find(a => a.kind === 'started')?.chat
-  const state = chat ? d.sessions?.[chat] : undefined
+  const on = chat ? sessionOn(c, chat) : null
+  const state = on?.state
   const dec = waits.find(w => w.key === hiddenAsked(x))
   const seat = seatOf(d.people, from)
   const work = workOn(c, x)
@@ -852,7 +869,7 @@ function askRow(c: Ctx, act: Actions, x: Move, waits: Decision[]): TodoRow {
     addSub: null,
     subBox: null,
     acts,
-    asked: { short: ago, line: `${from} asked you${where}, ${ago === 'just now' ? ago : `${ago} ago`} (#${x.seq}).${x.again ? ` They wrote about it again in #${x.again}.` : ''}` },
+    asked: { short: ago, line: `${from} asked you${where}, ${ago === 'just now' ? ago : `${ago} ago`} (#${x.seq}).${x.again ? ` They wrote about it again in #${x.again}.` : ''}${on?.ask ? ` Your Claude asks: ${on.ask}` : ''}` },
     moves: [],
   }
 }
@@ -887,8 +904,8 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     const it = nameOf(t)
     const at = listOf(c, t.source, t.link)
     const on = (id: string, title: string, ak: string): AgentOn[] => {
-      const state = d.sessions?.[id]
-      return state ? [{ state, words: DOING[state], title: same(title, t.title) ? '' : title, open: action(ak, `${DOING[state]}: open the session on “${title || t.title}”`, 'Open the session', undefined, () => act.openChat(id)) }] : []
+      const s = sessionOn(c, id)
+      return s ? [{ ...s, title: same(title, t.title) ? '' : title, open: action(ak, `${s.words}${s.ask ? ` (${s.ask})` : ''}: open the session on “${title || t.title}”`, 'Open the session', undefined, () => act.openChat(id)) }] : []
     }
     const inSubs = new Set(subsOf(t).filter(s => !s.done).map(s => s.session))
     const started = workOf(d.workStarted, hiddenTodo(t), now)?.chat

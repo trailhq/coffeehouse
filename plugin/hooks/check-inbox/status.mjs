@@ -10,6 +10,7 @@ import { answersHere, asksToAnswer, isPublished, modeOf, sentForYou } from "../.
 import { notPostedFor, reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
 import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
+import { sessionQuestions } from "../../server/src/questions.mjs";
 import { waitingSessions } from "../../server/src/waiting.mjs";
 import { readFeed } from "../../server/src/feed.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, settings, shares } from "../../server/src/store.mjs";
@@ -93,6 +94,16 @@ function agentsWaiting(now = Date.now()) {
     return waitingSessions(homeDir(), now).map((w) => ({ ...w, ago: ago(now - w.at), minutes: Math.max(0, Math.round((now - w.at) / 60000)) }));
   } catch {
     return [];
+  }
+}
+
+// What each session of the person's last asked them, for their todos.
+function questionsAsked(now = Date.now()) {
+  try {
+    const all = sessionQuestions(homeDir(), now).map((x) => ({ ...x, ago: ago(now - x.at) }));
+    return all.length ? { sessionQuestions: all } : {};
+  } catch {
+    return {};
   }
 }
 
@@ -211,6 +222,7 @@ function printStatus() {
       const waiting = agentsWaiting();
       return waiting.length ? { agentsWaiting: waiting } : {};
     })(),
+    ...questionsAsked(),
     ...feedFor(),
     // What answers for the person here, for the pane's Rules: the people
     // always allowed who count here (people.mjs), the teammates who could be
