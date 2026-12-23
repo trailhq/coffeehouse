@@ -75,9 +75,48 @@ export type Move = {
   // Done keeps to clear it. Absent on any other, and from an older script.
   clear?: string
   thread?: { seq: number; from: string; kind: string }
+  // Put to the person by name and not settled yet (moves.mjs), since when,
+  // and a short title for it, with no ids, addresses or links in it. `again`:
+  // a later message of theirs about it. `merge`: reviewed, and theirs asked
+  // for the merge too. `house`: the other coffeehouse of the person's it is
+  // in; absent for the one the pane shows.
+  ask?: boolean
+  askedAt?: number
+  title?: string
+  again?: number
+  // It says it can't wait.
+  urgent?: boolean
+  // A later message of the person's own, no reply to it, that says it is done.
+  looksDone?: number
+  merge?: boolean
+  house?: string
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
-export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
+export type Moves = { yours: Move[]; elsewhere?: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
+// One of the person's own sessions on this computer that waits on them: a
+// permission Claude Code asked for, or a question it put (its Notification
+// hook; server/src/waiting.mjs). What Claude Code itself said, the session's
+// folder (its name, and its path with ~ for home), the desktop app's id for
+// its chat, and since when. Never anything a teammate wrote.
+export type AgentWaiting = { session: string; kind: 'permission' | 'question'; message: string; folder?: string; path?: string; chat?: string; at: number; ago: string; minutes: number }
+// What a session of the person's in the desktop app last asked them, by its
+// chat, with where things stood (server/src/questions.mjs). `woken`: its last
+// turn was one Coffeehouse started.
+export type SessionQuestion = { chat: string; ask?: string; about?: string; woken?: boolean; at: number; ago: string }
+// Todos and what waits on the person from outside Coffeehouse, as the
+// person's own tools leave them in ~/.coffeehouse/feed (server/src/feed.mjs):
+// a todo board, a digest of mail or chat. Read as data: what they say may be
+// others' words.
+export type FeedTodo = { key: string; source: string; num?: string; title: string; note?: string; due?: string; priority?: number; status: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; owners?: string[]; mine: boolean; steps?: { done: number; total: number }; next?: string; left?: string[]; subtasks?: { title: string; done: boolean; session?: string }[]; sessions?: { id: string; title: string }[] }
+export type FeedDecision = { key: string; source: string; title: string; text?: string; from?: string; where?: string; link?: string; at?: number; ago?: string; minutes?: number; todo?: string; due?: string }
+// `file`: where its file is on this computer.
+export type FeedSource = { id: string; name: string; link?: string; file?: string; list?: true; db?: { artifact: string; collection: string; me: string }; updatedAt: number; ago: string; minutes: number; todos: number; decisions: number }
+export type Feed = { sources: FeedSource[]; todos: FeedTodo[]; decisions: FeedDecision[] }
+// What answers for the person here, for the room pane's Rules: the people
+// always allowed who count here (with the login the relay vouched for, and
+// whether tools may run for them), the teammates who could be named, and
+// whether a repo publishes this coffeehouse.
+export type Rules = { people: { name: string; login?: string; acts?: boolean }[]; nameable: string[]; published: boolean }
 // A message that went out today without asking the person first (auto).
 export type SentForYou = { seq: number; to: string[]; body: string; ago: string }
 export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo; review?: { kind: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr: string } }
@@ -217,6 +256,17 @@ export type RoomView =
       handOverToYou: { from: string; at: number } | null
       handOverPending: { to: string; at: number } | null
       handedOver: { from: string; to: string; at: number } | null
+      // How the person's messages go out (null: not chosen yet), and whether
+      // teammates' questions are answered here without them. Absent from an
+      // older script.
+      mode?: 'auto' | 'manual' | null
+      autoAnswer?: boolean
+      // The person's own sessions that wait on them, the longest first, and
+      // what answers for them here. Absent from an older script.
+      agentsWaiting?: AgentWaiting[]
+      sessionQuestions?: SessionQuestion[]
+      feed?: Feed
+      rules?: Rules | null
     }
 
 // One thing a teammate told the room, as check-inbox's `person` prints it;
@@ -347,6 +397,13 @@ export type HouseScreen =
   | { kind: 'houses' }
   // The sessions they shared, and the ones they visit.
   | { kind: 'sessions' }
+  // Decisions, the first tab: what waits on the person's answer, from
+  // teammates and from their own sessions; and its two pages, the rules
+  // that answer for them and what was answered today.
+  | { kind: 'decisions' }
+  | { kind: 'todos' }
+  | { kind: 'rules' }
+  | { kind: 'answered' }
 // How faces are drawn in the room pane: initials on a colour, or the
 // café's pixel characters. Kept across sessions in the plugin's store.
 export type FaceStyle = 'initials' | 'characters'
@@ -440,6 +497,48 @@ declare module 'claude-code' {
       // and the replies whose original is opened whole.
       houseLastDone: Shaped<{ seq: number; from: string; room?: string; kept?: { move: Move; at: number } } | null>
       houseOriginals: number[]
+      // Decisions: the one open at the top, by its key (null: the first);
+      // what was answered or hidden here and isn't to show while it goes;
+      // the answer in its few seconds before it goes, for Undo; what is
+      // typed in the box for your own words, as the reply box keeps it; what
+      // was answered today; and the people turned off or added in Rules
+      // since the pane opened, so they stay listed.
+      houseDecFocus: string | null
+      houseDecHidden: string[]
+      // Changes to the person's list made here, until the feed shows them.
+      houseErrands: { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone' | 'delete'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; chat?: string; num?: string; quiet?: true; held?: true; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }[]
+      // What is open in an opened todo: `move|` or `sub|` and its key.
+      houseTodoParts: string[]
+      houseNewTodo: boolean
+      // Whether the person has put away the note on where the tabs went.
+      houseTabsSaid: boolean
+      // Whether each board may be read and written with the person's claude.ai
+      // account, by artifact and collection; and whether that account is here.
+      houseBoardsOk: Record<string, boolean>
+      houseBoardsHere: boolean
+      // Sessions started from Work on it: the item, the chat, and when.
+      // How the person's sessions in the desktop app are doing, by id; null
+      // where the app can't be asked.
+      houseSessions: Record<string, 'working' | 'needs' | 'finished' | 'stopped' | 'idle'> | null
+      houseWorkStarted: { key: string; chat: string; at: number }[]
+      houseDecPending: Shaped<{ token: number; key: string; text: string; done?: boolean } | null>
+      houseDecText: string
+      houseDecDrawn: string | null
+      houseDecHas: boolean
+      houseDecLog: Shaped<{ at: number; text: string; by: 'you' | 'rule' }[]>
+      houseRulesOff: string[]
+      houseRulesNew: string[]
+      // Activity and Rooms beside Todos and Decisions (off: the pane is
+      // Todos and Decisions, with who's here on Decisions); kept across
+      // sessions in the plugin's store. The todo opened in Todos, by its key.
+      houseAllTabs: boolean
+      houseTodoOpen: string | null
+      // Decisions, past the three in front of you: whether what can wait is
+      // opened, which todo's in it, and a count that goes up when the three
+      // change by a press (Later, Take the next three), so the pane redraws.
+      houseDecRest: boolean
+      houseDecGroup: string | null
+      houseDecTurn: number
     }
   }
 }

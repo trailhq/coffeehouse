@@ -5,11 +5,14 @@ import { agentName } from "../../server/src/agent.mjs";
 import { firstWords, headlineItems, needsYou, roomPresence } from "../../server/src/inbox.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
 import { rememberHouseName } from "../../server/src/house-name.mjs";
-import { namedOnly, actsFor, actsForNames } from "../../server/src/people.mjs";
-import { answersHere, asksToAnswer, modeOf, sentForYou } from "../../server/src/mode.mjs";
+import { namedOnly, actsFor, actsForNames, listedHere, mayName } from "../../server/src/people.mjs";
+import { answersHere, asksToAnswer, isPublished, modeOf, sentForYou } from "../../server/src/mode.mjs";
 import { notPostedFor, reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
 import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
+import { sessionQuestions } from "../../server/src/questions.mjs";
+import { waitingSessions } from "../../server/src/waiting.mjs";
+import { FEED_DIR, readFeed } from "../../server/src/feed.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, settings, shares } from "../../server/src/store.mjs";
 import { anyLinks } from "../../server/src/session-links.mjs";
 import { wakeSince } from "./checks.mjs";
@@ -85,6 +88,45 @@ function noteJoins(online, now = Date.now()) {
   };
 }
 
+// Every session of the person's waiting on them, as the pane shows it.
+function agentsWaiting(now = Date.now()) {
+  try {
+    return waitingSessions(homeDir(), now).map((w) => ({ ...w, ago: ago(now - w.at), minutes: Math.max(0, Math.round((now - w.at) / 60000)) }));
+  } catch {
+    return [];
+  }
+}
+
+// What each session of the person's last asked them, for their todos.
+function questionsAsked(now = Date.now()) {
+  try {
+    const all = sessionQuestions(homeDir(), now).map((x) => ({ ...x, ago: ago(now - x.at) }));
+    return all.length ? { sessionQuestions: all } : {};
+  } catch {
+    return {};
+  }
+}
+
+// Todos and what waits on the person from outside Coffeehouse, as their own
+// tools left them in the feed folder (server/src/feed.mjs), for the pane's
+// Todos and Decisions. Absent when the folder is empty or missing.
+function feedFor(now = Date.now()) {
+  try {
+    const f = readFeed(homeDir());
+    if (!f) return {};
+    const since = (t) => ({ ago: ago(Math.max(0, now - t)), minutes: Math.max(0, Math.round((now - t) / 60000)) });
+    return {
+      feed: {
+        sources: f.sources.map((s) => ({ ...s, ...since(s.updatedAt), file: path.join(homeDir(), FEED_DIR, `${s.id}.json`) })),
+        todos: f.todos,
+        decisions: f.decisions.map((d) => (d.at ? { ...d, ...since(d.at) } : d)),
+      },
+    };
+  } catch {
+    return {};
+  }
+}
+
 // Whether any session here shared or joined a session: the module then asks
 // what this one is linked to (links.mjs), and otherwise doesn't.
 function hasLinks() {
@@ -145,7 +187,7 @@ function printStatus() {
   const replies = fresh.filter((m) => m.replyToMe);
   const others = (s.members || []).filter((m) => m !== room.name && isPlainName(m));
   const { joined, everSeen } = noteJoins(others);
-  const moves = whoseMove([room.name, ...others]);
+  const moves = whoseMove([room.name, ...others], { others: true });
   // For you as the pane lists it, by room: what the line above the prompt
   // says is for the person is what they find there. A question (or a pull
   // request to review) waits on their answer; the rest is for them to read.
@@ -173,6 +215,24 @@ function printStatus() {
     ...(actsForNames(mine, store).length && { actsFor: actsForNames(mine, store) }),
     ...(actsFor(mine, store, { home: homeDir(), since: wakeSince() }) && { acts: true }),
     mode: modeOf(mine),
+    // The person's own sessions on this computer that wait on them for a
+    // permission or a choice (server/src/waiting.mjs), longest first, for
+    // the pane's Decisions. Absent when none does, and from an older script.
+    ...(() => {
+      const waiting = agentsWaiting();
+      return waiting.length ? { agentsWaiting: waiting } : {};
+    })(),
+    ...questionsAsked(),
+    ...feedFor(),
+    // What answers for the person here, for the pane's Rules: the people
+    // always allowed who count here (people.mjs), the teammates who could be
+    // named, and whether a repo publishes this coffeehouse (where answering
+    // everyone waits for a yes of its own). Absent from an older script.
+    rules: {
+      people: listedHere(mine, store),
+      nameable: others.filter((n) => mayName(store, n)),
+      published: isPublished(store),
+    },
     ...reviewsFor(room.room),
     // In auto, the newest question put to the person that some session read
     // and left unanswered a while: it wakes an idle session once.

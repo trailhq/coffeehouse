@@ -1,4 +1,4 @@
-import type { Ask, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Seat, SentForYou, SharedHere, SharedSessions, VisitHere } from '../types'
+import type { AgentWaiting, Ask, Feed, FeedDecision, FeedSource, FeedTodo, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Rules, Seat, SentForYou, SessionQuestion, SharedHere, SharedSessions, VisitHere } from '../types'
 
 // The room pane's view of the room, apart from the engine so it can be tested
 // alone: who is here, what was said and what needs you. Each person is drawn
@@ -105,6 +105,18 @@ export type Status = {
   lookingAt?: unknown
   // That coffeehouse is one made for a session the person shared.
   shared?: unknown
+  // How the person's messages go out, and whether questions are answered
+  // here without them.
+  mode?: unknown
+  autoAnswer?: unknown
+  // The person's own sessions that wait on them, and what answers for them
+  // here (absent from older scripts).
+  agentsWaiting?: unknown
+  sessionQuestions?: unknown
+  rules?: unknown
+  // The person's own list and what waits on them elsewhere, from their
+  // feed folder (server/src/feed.mjs); absent from older scripts.
+  feed?: unknown
   // That session, or the one of someone else's that coffeehouse is; and every
   // session shared or visited.
   share?: unknown
@@ -283,6 +295,119 @@ export function otherHouses(s: Pick<Status, 'houses'>): OtherHouse[] {
   })
 }
 
+// The person's own sessions that wait on them, as the pane may show them:
+// plain words, cut short, and nothing it can't use. None from an older script.
+const PLAIN_ID = /^[A-Za-z0-9_-]{1,128}$/
+export function agentsWaitingOf(s: Pick<Status, 'agentsWaiting'>): AgentWaiting[] {
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, max) : null)
+  const list: unknown[] = Array.isArray(s.agentsWaiting) ? s.agentsWaiting : []
+  return list.flatMap(raw => {
+    const w = (raw ?? {}) as Record<string, unknown>
+    const session = typeof w.session === 'string' && PLAIN_ID.test(w.session) ? w.session : null
+    const kind = w.kind === 'permission' || w.kind === 'question' ? w.kind : null
+    const message = text(w.message, 160)
+    if (!session || !kind || !message || typeof w.at !== 'number' || !Number.isFinite(w.at)) return []
+    const folder = text(w.folder, 60)
+    const where = text(w.path, 160)
+    const chat = typeof w.chat === 'string' && /^local_[A-Za-z0-9-]{1,64}$/.test(w.chat) ? w.chat : null
+    const minutes = typeof w.minutes === 'number' && Number.isFinite(w.minutes) && w.minutes > 0 ? Math.floor(w.minutes) : 0
+    return [{ session, kind, message, ...(folder ? { folder } : {}), ...(where ? { path: where } : {}), ...(chat ? { chat } : {}), at: w.at, ago: text(w.ago, 20) ?? '', minutes }]
+  })
+}
+
+// What the person's sessions last asked them, held to the same.
+export function sessionQuestionsOf(s: Pick<Status, 'sessionQuestions'>): SessionQuestion[] {
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, max) : null)
+  return (Array.isArray(s.sessionQuestions) ? (s.sessionQuestions as unknown[]) : []).flatMap(raw => {
+    const q = (raw ?? {}) as Record<string, unknown>
+    if (typeof q.chat !== 'string' || !CHAT_ID.test(q.chat) || typeof q.at !== 'number' || !Number.isFinite(q.at)) return []
+    const ask = text(q.ask, 200)
+    const about = text(q.about, 400)
+    return [{ chat: q.chat, ...(ask ? { ask } : {}), ...(ask && about ? { about } : {}), ...(q.woken === true ? { woken: true } : {}), at: q.at, ago: text(q.ago, 20) ?? '' }]
+  })
+}
+
+// The feed as the pane may show it: plain words cut short, https links only,
+// and nothing it can't use. check-inbox read it so already; this holds the
+// pane to it whatever printed the status. Null without one.
+const FEED_KEY = /^[^\u0000-\u001f\u007f]{1,300}$/
+const CHAT_ID = /^local_[A-Za-z0-9-]{1,64}$/
+export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
+  const f = s.feed as { sources?: unknown; todos?: unknown; decisions?: unknown } | undefined
+  if (!f || typeof f !== 'object') return null
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : null)
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+  const https = (v: unknown) => (typeof v === 'string' && /^https:\/\/[^\s@]+$/.test(v) && v.length <= 2000 ? v : null)
+  const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.slice(0, max).map(x => (x && typeof x === 'object' ? (x as Record<string, unknown>) : {})) : [])
+  const sources: FeedSource[] = list(f.sources, 8).flatMap(x => {
+    const id = text(x.id, 80)
+    const name = text(x.name, 60)
+    const updatedAt = num(x.updatedAt)
+    if (!id || !name || updatedAt === null) return []
+    const link = https(x.link)
+    const file = text(x.file, 1000)
+    const at = x.db as { artifact?: unknown; collection?: unknown; me?: unknown } | undefined
+    const me = text(at?.me, 40)
+    const db = me && typeof at?.artifact === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(at.artifact) && typeof at.collection === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(at.collection) ? { artifact: at.artifact, collection: at.collection, me } : null
+    return [{ id, name, ...(db ? { db } : {}), ...(link ? { link } : {}), ...(file ? { file } : {}), ...(x.list === true ? { list: true as const } : {}), updatedAt, ago: text(x.ago, 20) ?? '', minutes: Math.floor(num(x.minutes) ?? 0), todos: Math.floor(num(x.todos) ?? 0), decisions: Math.floor(num(x.decisions) ?? 0) }]
+  })
+  const todos: FeedTodo[] = list(f.todos, 400).flatMap(x => {
+    const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null
+    const title = text(x.title, 200)
+    const source = text(x.source, 60)
+    if (!key || !title || !source) return []
+    const status = x.status === 'doing' || x.status === 'review' || x.status === 'waiting' ? x.status : 'todo'
+    const num_ = text(x.num, 20)
+    const note = text(x.note, 200)
+    const due = typeof x.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.due) ? x.due : null
+    const priority = typeof x.priority === 'number' && [0, 1, 2, 3].includes(x.priority) ? x.priority : null
+    const link = https(x.link)
+    const owners = Array.isArray(x.owners) ? x.owners.slice(0, 8).map(o => text(o, 60)).filter((o): o is string => Boolean(o)) : []
+    const st = x.steps as { done?: unknown; total?: unknown } | undefined
+    const steps = st && num(st.done) !== null && num(st.total) ? { done: Math.floor(st.done as number), total: Math.floor(st.total as number) } : null
+    const next = text(x.next, 200)
+    const left = Array.isArray(x.left) ? x.left.slice(0, 20).map(o => text(o, 200)).filter((o): o is string => Boolean(o)) : []
+    const subtasks = list(x.subtasks, 60).flatMap(s => {
+      const name = text(s.title, 200)
+      return name ? [{ title: name, done: s.done === true, ...(typeof s.session === 'string' && CHAT_ID.test(s.session) ? { session: s.session } : {}) }] : []
+    })
+    const sessions = list(x.sessions, 8).flatMap(s => (typeof s.id === 'string' && CHAT_ID.test(s.id) ? [{ id: s.id, title: text(s.title, 120) ?? '' }] : []))
+    return [{ key, source, title, status, mine: x.mine !== false, ...(next ? { next } : {}), ...(left.length ? { left } : {}), ...(subtasks.length ? { subtasks } : {}), ...(sessions.length ? { sessions } : {}), ...(num_ ? { num: num_ } : {}), ...(note ? { note } : {}), ...(due ? { due } : {}), ...(priority !== null ? { priority } : {}), ...(link ? { link } : {}), ...(owners.length ? { owners } : {}), ...(steps ? { steps } : {}) }]
+  })
+  const decisions: FeedDecision[] = list(f.decisions, 100).flatMap(x => {
+    const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null
+    const title = text(x.title, 200)
+    const source = text(x.source, 60)
+    if (!key || !title || !source) return []
+    const said = text(x.text, 400)
+    const from = text(x.from, 60)
+    const where = text(x.where, 80)
+    const link = https(x.link)
+    const at = num(x.at)
+    const ago = text(x.ago, 20)
+    const minutes = num(x.minutes)
+    const todo = text(x.todo, 20)
+    const due = typeof x.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.due) ? x.due : null
+    return [{ key, source, title, ...(todo ? { todo } : {}), ...(due ? { due } : {}), ...(said ? { text: said } : {}), ...(from ? { from } : {}), ...(where ? { where } : {}), ...(link ? { link } : {}), ...(at !== null ? { at } : {}), ...(ago ? { ago } : {}), ...(minutes !== null ? { minutes: Math.floor(minutes) } : {}) }]
+  })
+  return { sources, todos, decisions }
+}
+
+// What answers for the person here, as the pane may show it. Null from an
+// older script.
+export function rulesOf(s: Pick<Status, 'rules'>): Rules | null {
+  const r = s.rules as { people?: unknown; nameable?: unknown; published?: unknown } | undefined
+  if (!r || typeof r !== 'object') return null
+  const plain = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9 .'’_-]{1,60}$/.test(v)
+  const people = (Array.isArray(r.people) ? r.people : []).flatMap(raw => {
+    const p = (raw ?? {}) as { name?: unknown; login?: unknown; acts?: unknown }
+    if (!plain(p.name)) return []
+    const login = typeof p.login === 'string' && /^[A-Za-z0-9-]{1,39}$/.test(p.login) ? p.login : null
+    return [{ name: p.name, ...(login ? { login } : {}), ...(p.acts === true ? { acts: true } : {}) }]
+  })
+  return { people, nameable: (Array.isArray(r.nameable) ? r.nameable : []).filter(plain), published: r.published === true }
+}
+
 // "Closes in 23h": whole hours, then days past two, so it changes seldom.
 export function closesIn(expiresAt: unknown, now = Date.now()): string | null {
   if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null
@@ -387,7 +512,7 @@ export function roomView(s: Status): RoomView {
     ...(Array.isArray(s.joined) && s.joined.length ? { arrived: [...new Set(s.joined.map(j => j?.name).filter((n): n is string => typeof n === 'string' && n !== ''))] } : {}),
     ...(Array.isArray(s.joined) && s.joined.some(j => Number.isFinite(j?.at)) ? { arrivedAt: Math.min(...s.joined.map(j => j?.at).filter((n): n is number => Number.isFinite(n))) } : {}),
     ...(typeof s.invitedBy === 'string' && s.invitedBy.trim() ? { invitedBy: s.invitedBy.trim().slice(0, 40) } : {}),
-    moves: s.moves && Array.isArray(s.moves.yours) ? { yours: s.moves.yours, waiting: s.moves.waiting ?? [], closed: s.moves.closed ?? [], github: s.moves.github === 'on' ? 'on' : 'off' } : null,
+    moves: s.moves && Array.isArray(s.moves.yours) ? { yours: s.moves.yours, ...(Array.isArray(s.moves.elsewhere) ? { elsewhere: s.moves.elsewhere } : {}), waiting: s.moves.waiting ?? [], closed: s.moves.closed ?? [], github: s.moves.github === 'on' ? 'on' : 'off' } : null,
     sentForYou: (Array.isArray(s.sentForYou) ? s.sentForYou : []).filter(m => typeof m?.seq === 'number' && typeof m.body === 'string').map(m => ({ seq: m.seq, to: (m.to ?? []).map(String), body: m.body, ago: String(m.ago ?? '') })),
     // An older script sends no count: what it lists.
     sentForYouCount: Math.max(s.sentForYouCount ?? 0, Array.isArray(s.sentForYou) ? s.sentForYou.length : 0),
@@ -423,6 +548,12 @@ export function roomView(s: Status): RoomView {
     handOverToYou: s.handOverToYou && handName(s.handOverToYou.from) && handAt(s.handOverToYou.at) ? { from: s.handOverToYou.from, at: s.handOverToYou.at } : null,
     handOverPending: s.handOverPending && handName(s.handOverPending.to) && handAt(s.handOverPending.at) ? { to: s.handOverPending.to, at: s.handOverPending.at } : null,
     handedOver: handedOverIn(s),
+    ...(s.mode === 'auto' || s.mode === 'manual' || s.mode === null ? { mode: s.mode } : {}),
+    ...(typeof s.autoAnswer === 'boolean' ? { autoAnswer: s.autoAnswer } : {}),
+    ...(Array.isArray(s.agentsWaiting) ? { agentsWaiting: agentsWaitingOf(s) } : {}),
+    ...(Array.isArray(s.sessionQuestions) ? { sessionQuestions: sessionQuestionsOf(s) } : {}),
+    ...((f => (f ? { feed: f } : {}))(feedOf(s))),
+    ...(s.rules ? { rules: rulesOf(s) } : {}),
   }
 }
 

@@ -415,6 +415,25 @@ test("the pane's switcher lists every other coffeehouse, quiet ones too, and can
   assert.match(hook(here, ["status", "--pane", "--house=coffeehouse"]).why, /aren't in a coffeehouse called "coffeehouse"/);
 });
 
+test("what is asked of you by name in another coffeehouse is on this one's list, until you answer it there", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  const here = joined(home, path.join(top, "coffeehouse"), { id: "c1" });
+  const assign = joined(home, path.join(top, "assign"), { relayUrl: "https://other-relay.example", id: "a1" });
+  const said = (seq, from, body, over = {}) => assign.appendMessage({ seq, from, ts: Date.now() - 60_000 + seq, id: String(seq), kind: "ask", body, reply_to: null, to: ["Me"], ...over });
+  said(1, "Rushabh", "Is the export job done?");
+  said(2, "Alex", "Moved the sync.", { kind: "tell" });
+  said(3, "Alex", "Lunch?", { to: null });
+  const asked = () => (hook(here, ["status", "--pane"]).moves.elsewhere ?? []).map((x) => [x.house, x.room, x.seq, x.from, x.title]);
+  assert.deepEqual(asked(), [["assign", "main", 1, "Rushabh", "Is the export job done?"]]);
+  // Read by another session, it is still there; with the pane on that coffeehouse it is its own.
+  assign.markRead(3);
+  assert.equal(asked().length, 1);
+  assert.equal(hook(here, ["status", "--pane", "--house=assign"]).moves.elsewhere, undefined);
+  said(4, "Me", "Yes, at noon.", { kind: "answer", reply_to: 1, to: ["Rushabh"] });
+  assert.deepEqual(asked(), []);
+});
+
 test("a share and a visit are told apart from a team's coffeehouse, and stay reachable with the others turned off", () => {
   const home = tmp("coffeehouse-houses-home-");
   const top = tmp("coffeehouse-houses-");

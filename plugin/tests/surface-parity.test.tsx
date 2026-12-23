@@ -102,6 +102,38 @@ const HELD_ACTIVITY = {
   needsYou: [...ROOM.needsYou, { seq: 207, from: 'Prats', kind: 'ask', to: ['Shrish'], body: 'Launch post is up for review', ago: '2h ago', mine: null, reactions: [], draft: HELD }],
   needsYouCount: 2,
 } as unknown as Status
+// Decisions: a question with your Claude's draft from a teammate, and a
+// session of yours waiting on a permission, which the desktop app can open;
+// one teammate always allowed, another who could be.
+const WAITS = [{ session: 'sess-1', kind: 'permission', message: 'Claude needs your permission to use Bash', folder: 'web', path: '~/code/web', chat: 'local_def-456', at: 5, ago: '5m ago', minutes: 5 }]
+const DECIDING = { ...HELD_ACTIVITY, mode: 'manual', autoAnswer: false, agentsWaiting: WAITS, rules: { people: [{ name: 'Rushabh', login: 'rnagda' }], nameable: ['Rushabh', 'Prats'], published: false } } as unknown as Status
+// The person's own list and what waits on them elsewhere, from a feed (a
+// todo board, a mail digest), on the pane as it opens: Todos and Decisions,
+// without Activity and Rooms (`__kept`: what the plugin's store holds).
+const FEED = {
+  sources: [{ id: 'board', name: 'Todo board', updatedAt: 1, ago: '5m ago', minutes: 5, todos: 2, decisions: 1 }],
+  todos: [
+    { key: 'board:61', source: 'Todo board', num: '61', title: 'Ship the decisions pane', due: '2000-01-01', priority: 1, status: 'review', link: 'https://example.com/todo/61', mine: true },
+    { key: 'board:62', source: 'Todo board', num: '62', title: 'Write the release notes', status: 'todo', mine: true },
+  ],
+  decisions: [{ key: 'board:ask-1', source: 'Todo board', title: 'Pick the launch date', text: 'Thursday or Monday?', from: 'Prats', where: 'chat #launch', link: 'https://example.com/m/1', at: 1, ago: '1h ago', minutes: 60 }],
+}
+// More than fit at once, six of them on one todo: three in front of you, the
+// rest folded, by todo.
+const MANY = {
+  ...ACTIVITY,
+  moves: { ...MOVES, yours: [] },
+  feed: {
+    ...FEED,
+    todos: [{ ...FEED.todos[1]!, next: 'Draft them', left: ['Draft them', 'Send them'] }],
+    decisions: Array.from({ length: 8 }, (_, i) => ({ key: `x:${i + 1}`, source: 'Digest', title: `Thing ${i + 1}`, ...(i < 6 ? { todo: '62' } : {}), at: 1, ago: `${20 - i}h ago`, minutes: (20 - i) * 60 })),
+  },
+  __kept: { houseAllTabs: false },
+} as unknown as Status
+const TWO_TABS = { ...DECIDING, feed: FEED, __kept: { houseAllTabs: false } } as unknown as Status
+// The same asks, by name: in Todos as well as Decisions.
+const ASKS = { ...TWO_TABS, moves: { ...MOVES, yours: MOVES.yours.slice(0, 2).map((x, i) => ({ ...x, ask: true, askedAt: 1, ...(i ? { looksDone: 9 } : { urgent: true }) })) } } as unknown as Status
+const SUBTASKS = { ...TWO_TABS, sessionQuestions: [{ chat: 'local_t', ask: 'Which plan first?', about: 'Two plans are written.', at: 1, ago: '2h' }], feed: { ...FEED, todos: FEED.todos.map(t => (t.key === 'board:61' ? { ...t, subtasks: [{ title: 'Write it', done: true }, { title: 'Ship it', done: false, session: 'local_s' }], sessions: [{ id: 'local_t', title: 'Plan it' }] } : t)) } } as unknown as Status
 // A hand-over of the coffeehouse: offered to you, and your own offer waiting.
 const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
 const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status
@@ -147,15 +179,16 @@ async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, co
     return ran(JSON.stringify(status))
   })
   on('prompt.fill', () => ({ isFilled: true }))
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
-  on('mcp.call', () => ({ value: { content: [{ type: 'text', text: 'Sent.' }], isError: false } }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })).concat([{ name: 'mcp__ccd_session_mgmt__list_sessions' }]) }))
+  on('mcp.call', (_, e) => ({ value: { content: [{ type: 'text', text: JSON.stringify(e).includes('list_sessions') ? JSON.stringify([{ sessionId: 'local_s', state: 'working' }, { sessionId: 'local_t', state: 'needs_input' }]) : 'Sent.' }], isError: false } }))
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: [surface] }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
-  const kept: Record<string, unknown> = {}
+  // Activity and Rooms beside Decisions, unless the status keeps otherwise.
+  const kept: Record<string, unknown> = { houseAllTabs: true, ...(status as { __kept?: Record<string, unknown> }).__kept }
   on('store.get', (_, e) => ({ value: kept[(e as unknown as { key: string }).key] }))
   on('store.set', (_, e) => {
     const { key, value } = e as unknown as { key: string; value: unknown }
@@ -250,6 +283,23 @@ const PANES: Pane[] = [
       { screen: 'activity, just marked done', status: ACTIVITY, path: ['mv-seq_207_Prats-t-done'] },
       { screen: 'activity, a reply', status: REPLY, path: [] },
       { screen: 'activity, a reply, original opened', status: REPLY, path: ['original-207'] },
+      { screen: 'decisions', status: DECIDING, path: ['tab-decisions'] },
+      { screen: 'decisions, your session open', status: DECIDING, path: ['tab-decisions', 'dc-ag-sess-1-q'] },
+      { screen: 'decisions, changing the draft', status: DECIDING, path: ['tab-decisions', 'dc-seq_207_Prats-q', 'dec-o2'] },
+      { screen: 'rules', status: DECIDING, path: ['tab-decisions', 'dec-rules'] },
+      { screen: 'answered today', status: DECIDING, path: ['tab-decisions', 'dec-answered'] },
+      // Todos and Decisions alone, Decisions home with who's here on it.
+      { screen: 'decisions home', status: TWO_TABS, path: [] },
+      { screen: 'decisions home, one from the feed open', status: TWO_TABS, path: ['dc-fd-board_ask-1-q'] },
+      { screen: 'decisions home, one on a todo open', status: MANY, path: ['dc-fd-x_1-q'] },
+      { screen: 'todos', status: TWO_TABS, path: ['tab-todos'] },
+      { screen: 'todos, typing a new one', status: TWO_TABS, path: ['tab-todos', 'todo-new'] },
+      { screen: 'todos, one opened', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q'] },
+      { screen: 'todos, a teammate asked', status: ASKS, path: ['tab-todos', 'td-ask_mv___seq_207_Prats-q'] },
+      { screen: 'todos, moving one', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q', 'td-board_61-move'] },
+      { screen: 'todos, adding a subtask', status: SUBTASKS, path: ['tab-todos', 'td-board_61-q', 'td-board_61-sub'] },
+      { screen: 'todos, a subtask done and one left', status: SUBTASKS, path: ['tab-todos', 'td-board_61-q'] },
+      { screen: 'settings, two tabs', status: TWO_TABS, path: ['more-top', 'settings'], terminalPath: ['settings'] },
     ],
   },
 ]

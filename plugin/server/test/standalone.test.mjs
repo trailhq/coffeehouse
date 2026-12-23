@@ -108,7 +108,10 @@ test("each message carries the client that sent it, and a teammate's is kept whe
   const sealed = [];
   conn.ws = { readyState: 1, send: (raw) => sealed.push(JSON.parse(raw)), close() {} };
   conn.send({ kind: "tell", body: "hello" }, 10).catch(() => {});
-  await new Promise((r) => setTimeout(r, 20));
+  // The frame goes out once the message is encrypted, which is async: wait
+  // for it rather than for a fixed time a slow runner can outlast.
+  for (let waited = 0; !sealed.length && waited < 5000; waited += 10) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sealed.length, 1, "the message went out");
   const { decrypt } = await import("../src/crypto.mjs");
   const body = await decrypt(room.key, sealed[0].payload, room.room);
   assert.deepEqual(body.client, { name: "codex-mcp-client", version: "0.173.0" });
