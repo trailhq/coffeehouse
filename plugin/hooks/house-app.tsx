@@ -441,7 +441,7 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
         {r.addSub && !r.subBox ? <Box key={`${r.k}-more`} flexDirection="row">{quiet(r.addSub, `+ ${r.addSub.name}`)}</Box> : null}
       </Box>}
       <Box key={`${r.k}-tools`} flexDirection="row" flexWrap="wrap" gap="sm">
-        {r.acts.map(a => chip(a, a.name, a.id === `${r.k}-work`))}
+        {r.acts.map(a => chip(a, a.name, a.id === `${r.k}-${r.asked?.short === 'looks answered' ? 'done' : 'work'}`))}
       </Box>
       {r.moves.length ? (
         <Box key={`${r.k}-moves`} flexDirection="row" flexWrap="wrap" alignItems="center" gap="sm">

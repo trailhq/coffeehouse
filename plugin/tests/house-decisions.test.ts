@@ -785,6 +785,29 @@ test('an opened ask: work on it, answer it, open its thread, say on it or done; 
   expect(JSON.stringify(w)).not.toContain('relay')
 })
 
+test('the urgent come first, the newest of them on top, and say so', () => {
+  const now = { ...ASKED, urgent: true, askedAt: 3000, ago: '5m' }
+  const s = asking([REVIEWS, now], [{ ...ELSEWHERE, urgent: true }])
+  const rows = todosOn(s).groups[0]!.rows
+  expect(rows.map(r => [r.asked!.line.split(' ')[0], r.due, r.hot])).toEqual([['Prats', 'urgent', true], ['Anay', 'urgent', true], ['Rushabh', null, false]])
+  const m = decisionsModel(contextOf(data(s)), recorder().act)
+  expect(m.rows.map(r => [r.sub.split(' ')[0], r.wait, r.hot])).toEqual([['Prats', 'urgent, waiting 5m', true], ['Anay', 'urgent, waiting 12m', true], ['Rushabh', 'waiting 12m', false]])
+})
+
+test('one that looks answered says where, with Done first, and stays until it is pressed', () => {
+  const s = asking([{ ...ASKED, looksDone: 160 }])
+  const key = todosOn(s).groups[0]!.rows[0]!.key
+  const { did, act } = recorder()
+  const r = todosOn(s, { todoOpen: key }, act).groups[0]!.rows[0]!
+  expect([r.asked!.short, r.asked!.line]).toEqual(['looks answered', 'Prats asked you, 2h ago (#150). Looks answered in #160.'])
+  expect(r.acts.map(a => a.name)).toEqual(['Done', 'Work on it', 'Answer', 'Open the thread', 'Say I’m on it'])
+  const d = decisionsModel(contextOf(data(s, { decFocus: collect(contextOf(data(s)), act)[0]!.key })), act).focused!
+  expect([d.sub, d.options[0]!.act.name, d.options[0]!.reason]).toEqual(['Prats · #general · looks answered in #160', 'Done', 'Looks answered in #160. Tells Prats it’s done.'])
+  expect(did).toEqual([])
+  d.options[0]!.act.run()
+  expect(did[0]!.slice(0, 1).concat(did[0]![3])).toEqual(['decAnswer', 'done'])
+})
+
 test('one you are on is under Working on and off Decisions; asked again, it is one todo and a decision again', () => {
   const on = asking([{ ...ASKED, acted: [{ kind: 'seen', by: 'You', ago: '' }] }])
   expect(todosOn(on).groups.map(g => g.state)).toEqual(['doing'])

@@ -281,7 +281,7 @@ test("an ask by name is marked as one, with a short title; an update, a note or 
     msg("Rushabh", [], "Lunch?"),
     msg("Rushabh", ["Prats"], "Can you look?"),
   ]);
-  assert.deepEqual(m.yours.filter((x) => x.ask).map((x) => x.title), ["Could you turn off the old account?"]);
+  assert.deepEqual(m.yours.filter((x) => x.ask).map((x) => x.title), ["Turn off the old account"]);
 });
 
 test("a title leaves out the hello and anything private", () => {
@@ -289,9 +289,45 @@ test("a title leaves out the hello and anything private", () => {
   assert.equal(askTitle("**Prats here, on #64:** rotate the key abcd1234-EFGH-5678-ijkl now."), "Rotate the key … now.");
   assert.equal(askTitle("See https://example.com/a?token=x for it."), "See … for it.");
   assert.equal(askTitle("0a1b2c3d4e5f"), "");
-  assert.equal(askTitle("Prats here. Thanks for merging that. Could you look at the next one?"), "Could you look at the next one?");
+  assert.equal(askTitle("Prats here. Thanks for merging that. Could you look at the next one?"), "Look at the next one");
   const long = askTitle(`${"word ".repeat(40)}end.`);
   assert.ok(long.length <= 90 && long.endsWith("word…"));
+});
+
+test("a title says what to do: the request, the thing approved before a do this now, or the question as it was asked", () => {
+  const says = (body, title) => assert.equal(askTitle(body), title);
+  says("Prats here. I've approved deactivating the old test account, the one you found in #6. Could you run this now, ahead of the reviews?", "Deactivate the old test account");
+  says("I agreed to turning off the nightly job. Please do it today.", "Turn off the nightly job");
+  says("Thanks for getting #12 merged. Prats asks: please make sure it's live in both regions, and tell us when each one is done.", "Make sure #12 is live in both regions");
+  // Two things named before: "it" could be either.
+  says("#12 and #13 are merged. Please make sure it's live everywhere.", "Make sure it's live everywhere");
+  says("The tests are red on main. Which relay do we start with?", "The tests are red on main.");
+  // Turned round, these would say something else.
+  says("Could you send me the list?", "Could you send me the list?");
+  says("I've approved considering the plan. Could you do this now?", "Could you do this now?");
+});
+
+test("an ask that says it can't wait is urgent; one that says it can, or speaks of another, isn't", () => {
+  const urgent = (body) => moves([msg("Prats", ["Sam"], body)]).yours[0].urgent === true;
+  for (const body of ["Could you run this now, ahead of the reviews?", "This is the most urgent one: can you look?", "Can you fix the login ASAP?", "Need your help right away. Can you call?"]) assert.equal(urgent(body), true, body);
+  for (const body of ["Not urgent: can you look?", "Can you look now? No rush.", "Can you take this? A more urgent one is coming.", "Tests now pass. Can you look?", "Which relay first?"]) assert.equal(urgent(body), false, body);
+});
+
+test("an ask a later message of mine says is done looks answered and stays mine; merged isn't live, and a maybe isn't done", () => {
+  const ask = msg("Prats", ["Sam"], "Thanks for getting #12 merged. Please make sure it's live in both regions.");
+  const said = (body, to = []) => moves([ask, msg("Sam", to, body, { kind: "tell" })]).yours.find((x) => x.seq === ask.seq)?.looksDone;
+  assert.equal(typeof said("1. #12 and #14 are live in both regions."), "number");
+  assert.equal(typeof said("#12 is deployed.", ["Prats"]), "number");
+  assert.equal(typeof said(`#${ask.seq}: rolled out.`), "number");
+  for (const body of ["#12 is merged.", "#12 isn't live yet.", "#12 will be live at 5.", "Is #12 live?", "#13 is live.", "#12 is in the queue. #13 is live."]) assert.equal(said(body), undefined, body);
+  assert.equal(said("#12 is live.", ["Rushabh"]), undefined);
+  // Someone else saying so isn't my answer.
+  assert.equal(moves([ask, msg("Rushabh", [], "#12 is live.", { kind: "tell" })]).yours.find((x) => x.seq === ask.seq).looksDone, undefined);
+  // Reviewed isn't merged.
+  const merge = msg("Prats", ["Sam"], `Could you review and merge ${REPO}/44?`);
+  const about = (body) => moves([merge, msg("Sam", [], body, { kind: "tell" })]).yours.find((x) => x.seq === merge.seq)?.looksDone;
+  assert.equal(about("#44 is reviewed."), undefined);
+  assert.equal(typeof about("#44 is merged."), "number");
 });
 
 test("an ask its sender takes back, or does themselves, is closed; one told to wait isn't, and asked again it is mine again", () => {

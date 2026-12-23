@@ -58,16 +58,76 @@ const PRIVATE = [
   /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/gi,
 ];
 
-// An ask as a todo or a decision names it: its first sentence, past the
-// hello, the thanks and the "Sam here." an agent starts with, and with nothing in
+// The sentence of an ask that says what to do, or puts the question.
+const REQUEST = /\b(?:please|(?:could|can|would|will) you)\b/i;
+// "I've approved turning off ...", said before a "could you do this now?":
+// the thing to do is the one approved.
+const APPROVED = /\b(?:approved|agreed to|decided on|signed off on)\s+([a-z]+)ing\s+(.+)$/i;
+const POINTS = /^(?:(?:now|also|then|just|please|quickly)\s+)*(?:do|run|start|try|action|carry out|go ahead with)\s+(?:this|that|it)\b/i;
+// An -ing word's plain verb, for the ones an ask is likely to use; null for
+// any other, whose sentence is then left as it was written.
+const VERBS = "deactivate activate disable enable remove delete rotate revoke close update merge release approve archive restore move block unblock turn switch shut take send reset restart roll run stop cancel publish deploy migrate add grant suspend lock unlock drop pause resume retire replace rename transfer purge wipe upgrade downgrade ship post pin".split(" ");
+const ING = new Map(VERBS.map((v) => [`${/[^e]e$/.test(v) ? v.slice(0, -1) : /^(?:shut|reset|run|stop|cut|drop|ship|pin)$/.test(v) ? v + v.at(-1) : v}ing`, v]));
+
+// An ask as a todo or a decision names it: what to do, where the message
+// says it ("Could you turn off the old account?" is "Turn off the old
+// account"), else its question or its first sentence; past the hello, the
+// thanks and the "Sam here." an agent starts with, and with nothing in
 // PRIVATE. The whole message is a press away.
 export function askTitle(body, max = 90) {
   let s = String(body ?? "").replace(/\s+/g, " ").trim().replace(/\*\*|`/g, "");
-  s = s.replace(/^(?:hi|hey|hello)\b[^,.!:]{0,40}[,.!:]\s*/i, "").replace(/^[A-Z][\w'’ -]{0,40}? here(?:,[^.:]{0,60})?[.:,]\s*/, "").replace(/^(?:thanks|thank you)\b[^.!?]*[.!?]\s+(?=\S)/i, "");
+  s = s.replace(/^(?:hi|hey|hello)\b[^,.!:]{0,40}[,.!:]\s*/i, "").replace(/^[A-Z][\w'’ -]{0,40}? here(?:,[^.:]{0,60})?[.:,]\s*/, "");
+  const all = s.split(/(?<=[.?!])\s+/);
+  const thanks = /^(?:thanks|thank you)\b/i;
+  const at = all.findIndex((x) => REQUEST.test(x));
+  s = at >= 0 ? doing(all[at], all.slice(0, at)) : (all.find((x) => !thanks.test(x)) ?? all[0]);
   for (const re of PRIVATE) s = s.replace(re, "…");
   s = firstLine(s, 400).replace(/\s*\(\s*…\s*\)/g, "").replace(/(?:…\s*){2,}/g, "… ").trim();
   if (s.length > max) s = `${s.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
   return /[A-Za-z]{2}/.test(s) ? s[0].toUpperCase() + s.slice(1) : "";
+}
+
+// A request as the thing to do, from the sentence that asks and the ones
+// before it. Left in its own words where turning it round would put the
+// asker's "me" or "us" in the person's mouth.
+function doing(sentence, before) {
+  const own = sentence.replace(/^[^:?!]{0,40}:\s+(?=(?:please|could|can|would|will)\b)/i, "");
+  let s = own.replace(/^.*?\b(?:please|(?:could|can|would|will) you)\s+/i, "").replace(/^(?:please|also|kindly|be able to)\s+/i, "");
+  if (POINTS.test(s)) {
+    for (const x of [...before].reverse()) {
+      const m = APPROVED.exec(x);
+      const verb = m && ING.get(`${m[1].toLowerCase()}ing`);
+      if (verb) return `${verb} ${m[2].replace(/,\s+(?:the one|which|that|as|like)\b.*$/i, "").replace(/[.!]$/, "")}`;
+    }
+    return own;
+  }
+  s = s.replace(/,?\s+(?:and|then)\s+(?:please\s+)?(?:tell|let|ping|message) (?:me|us)\b.*$/i, "").replace(/[.?!]+$/, "");
+  if (/\b(?:I|me|my|us|our)\b/.test(s) || !/\s/.test(s)) return own;
+  // "it's live", of the one thing named just before.
+  const refs = new Set(before.join(" ").match(/#\d+\b/g) ?? []);
+  return refs.size === 1 ? s.replace(/\bit(?:['’]s| is)\b/, `${[...refs][0]} is`) : s;
+}
+
+// Whether an ask says it can't wait.
+const URGENT = /\b(?:urgent(?:ly)?|asap|as soon as possible|right (?:away|now)|immediately|emergency|top priority|drop everything|live (?:security )?incident|ahead of)\b|\b(?:do|run|send|merge|review|fix|take|answer|look at)\b[^.?!]{0,40}\bnow\b/i;
+const NOT_URGENT = /(?<!\bthis is )\bmore urgent\b|\b(?:not|isn['’]t|nothing|no longer|less|never)\s+(?:\w+\s+){0,2}urgent|\bno (?:rush|hurry)\b|\bwhen(?:ever)? you (?:can|have|get)\b/i;
+const urgent = (m) => String(m.body).replace(/\s+/g, " ").split(/(?<=[.?!])\s+/).some((x) => URGENT.test(x) && !NOT_URGENT.test(x)) && !/\bno (?:rush|hurry)\b/i.test(m.body);
+
+// Whether a later message of the person's own says the thing asked is done,
+// though it was no reply to it: a sentence that names the ask, or something
+// the ask is about by its number, and says it is live, merged, sent and so
+// on. Never enough to close it: it is only said, beside a Done.
+// Merged isn't live, and reviewed isn't merged: an ask for one is answered
+// only by that word or a later one.
+const LIVE = /\b(?:live|deployed|shipped|released|rolled out)\b/i;
+const MERGED = /\b(?:live|deployed|shipped|released|rolled out|merged|closed)\b/i;
+const FINISHED = /\b(?:done|live|merged|deployed|shipped|released|fixed|finished|complete(?:d)?|sent|answered|deactivated|disabled|removed|deleted|rotated|revoked|blocked|closed|turned off|rolled out|updated|approved|reviewed)\b/i;
+const UNFINISHED = /\b(?:not|isn['’]t|aren['’]t|hasn['’]t|haven['’]t|wasn['’]t|can['’]t|won['’]t|yet|pending|once|until|when|if|unless|before|after|will|still|waiting|please|could you|can you)\b/i;
+function saysDone(m, seq, refs, word) {
+  return String(m.body)
+    .replace(/\s+/g, " ")
+    .split(/(?<=[?!]|\D\.)\s+/)
+    .some((x) => word.test(x) && !UNFINISHED.test(x) && !/\?$/.test(x) && (x.match(/#\d+\b/g) ?? []).some((r) => r === `#${seq}` || refs.has(r)));
 }
 
 // A message that puts something to someone: a question, or a review asked
@@ -293,7 +353,10 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
       if (!m) return {};
       const again = live.filter((x) => x.from === it.other && x.seq > m.seq && !it.msgs.includes(x) && !isAsk(x) && (named(x).includes(me) || !named(x).length) && new RegExp(`#${m.seq}(?!\\d)`).test(x.body)).at(-1);
       const title = askTitle(m.body);
-      return { ask: true, ...(title ? { title } : {}), ...(again ? { again: again.seq } : {}) };
+      const refs = new Set([...(it.ref ? [`#${it.ref.number}`] : []), ...(title.match(/#\d+\b/g) ?? [])]);
+      const word = /\b(?:live|deploy|ship|release|roll out)\b/i.test(title) ? LIVE : asksMerge(m) ? MERGED : FINISHED;
+      const answered = live.filter((x) => x.from === me && x.seq > m.seq && !it.msgs.includes(x) && !isAsk(x) && (named(x).includes(it.other) || !named(x).length) && saysDone(x, m.seq, refs, word)).at(-1);
+      return { ask: true, ...(title ? { title } : {}), ...(theirs.some((x) => isAsk(x) && x.ts >= from && urgent(x)) ? { urgent: true } : {}), ...(again ? { again: again.seq } : {}), ...(answered ? { looksDone: answered.seq } : {}) };
     };
     const lastMine = it.msgs.filter((m) => m.from === me).at(-1)?.ts ?? 0;
     const base = {
@@ -307,7 +370,7 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     const lastAsk = theirs.filter(isAsk).at(-1);
     const back = lastAsk && live.find((m) => m.from === it.other && m.seq > lastAsk.seq && (named(m).includes(me) || !named(m).length) && takesBack(m, lastAsk.seq));
     if (back && latest.seq <= back.seq && !it.subject.startsWith("room:")) {
-      const { ask, title, again, ...b } = base;
+      const { ask, title, urgent: _, again, looksDone, ...b } = base;
       if (now - back.ts <= ASK_DAYS * DAY) closed.push({ ...b, who: it.other, kind: "closed", line: firstLine(lastAsk.body), why: `${it.other} took it back in #${back.seq}`, ago: ago(now - back.ts), at: back.ts });
       continue;
     }
@@ -367,7 +430,7 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     // is merged or won't be. What else I wrote in the thread changes nothing.
     const saidGood = Boolean(mergeAsk && postedByMe && postedByMe.seq > mergeAsk.seq && latest.from === me && /looks good/i.test(postedByMe.body) && !it.msgs.some((m) => m.from === me && m.seq > postedByMe.seq && /\bmerged\b|\b(?:won['’]t|not going to) merge|\bnot merging\b/i.test(m.body)));
     const toMerge = (at) => {
-      yours.push({ ...base, seq: mergeAsk.seq, ...askOf(0), who: it.other, kind: "review", merge: true, pr: prOut, line: `Merge ${name}${pr?.title ? ` · ${pr.title}` : ""}`, ago: ago(now - at), at });
+      yours.push({ ...base, seq: mergeAsk.seq, ...askOf(0), title: `Merge ${name}`, who: it.other, kind: "review", merge: true, pr: prOut, line: `Merge ${name}${pr?.title ? ` · ${pr.title}` : ""}`, ago: ago(now - at), at });
     };
     const prOut = pr ? { url: it.ref.url, number: it.ref.number, repo: it.ref.repo, ...(pr.title ? { title: pr.title } : {}), state: pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : "open" } : { url: it.ref.url, number: it.ref.number, repo: it.ref.repo, state: "open" };
     if (!pr) {

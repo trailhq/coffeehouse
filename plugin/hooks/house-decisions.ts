@@ -101,6 +101,8 @@ export type Decision = {
   // ask, a session of yours, an item of the feed's, or a todo to review.
   rank: number
   lane: 'team' | 'agent' | 'feed' | 'review'
+  // A teammate says it can't wait: before everything else.
+  urgent?: boolean
   // The todo it belongs to, if the feed lists it or the item names one, and
   // the line that says so: a press opens the todo where it is listed here.
   todo: Tie | null
@@ -257,6 +259,10 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
     choices.push({ id: 'seen', label: 'On it', reason: choices.length ? null : `Tells ${from} you're on it.`, run: () => act.decAnswer(hiddenAsked(x), x, 'seen', `On it, for ${from}`) })
     choices.push({ id: 'done', label: 'Done', reason: null, run: () => act.decAnswer(hiddenAsked(x), x, 'done', `Done, for ${from}`) })
   }
+  // Said to be done in a message of yours that was no reply to it: Done
+  // comes first, and is still your press.
+  const settled = x.looksDone && !yourOwn ? choices.find(o => o.id === 'done') : undefined
+  if (settled) choices.unshift({ ...choices.splice(choices.indexOf(settled), 1)[0]!, reason: `Looks answered in #${x.looksDone}. Tells ${from} it’s done.` })
   const options = optionsOf(choices)
   const pr = x.pr ? `${x.pr.repo} PR ${x.pr.number}${x.pr.title ? ` · ${x.pr.title}` : ''} · ${x.pr.state}` : null
   const title = askedTitle(x)
@@ -280,8 +286,8 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
     from: 'coffeehouse',
     face,
     who: from,
-    wait: waited(x.ago),
-    hot: minutes >= HOT_MINUTES,
+    wait: x.urgent ? `urgent, ${waited(x.ago)}` : waited(x.ago),
+    hot: x.urgent === true || minutes >= HOT_MINUTES,
     minutes,
     title,
     context,
@@ -293,9 +299,10 @@ function askedDecision(c: Ctx, act: Actions, x: Move): Decision {
     links: [action('dec-open', `Open the thread with ${from}`, 'Open the thread', undefined, () => act.openMove(x)), question && draft ? action('dec-work', `Work on it with your Claude`, work.label, undefined, work.run) : null, always].filter((a): a is Action => a !== null),
     chat: null,
     select: action(`${k}-q`, `${from}: ${title}`, 'Open', undefined, () => act.decFocus(hiddenAsked(x), 'dec-o1')),
-    sub: `${from} · ${x.house ? `in ${x.house}` : `#${x.room ?? c.room}`}`,
+    sub: `${from} · ${x.house ? `in ${x.house}` : `#${x.room ?? c.room}`}${x.looksDone ? ` · looks answered in #${x.looksDone}` : ''}`,
     first: 'dec-o1',
     lane: 'team',
+    ...(x.urgent ? { urgent: true } : {}),
     ...LOOSE,
     todo: tieOfPull(c, x.pr?.url),
   }
@@ -596,12 +603,12 @@ export function collect(c: Ctx, act: Actions, now = Date.now()): Decision[] {
     const todos = x.todo?.todo ? dueOf(x.todo.todo.due, now)?.days : undefined
     const at = Math.min(soon(own) ? own! : Infinity, todos !== undefined && todos <= 0 ? todos : Infinity)
     days.set(x.key, at)
-    x.rank = at < Infinity ? 0 : x.lane === 'team' ? 1 : x.lane === 'agent' ? 2 : x.todo ? 3 : 4
+    x.rank = x.urgent ? -1 : at < Infinity ? 0 : x.lane === 'team' ? 1 : x.lane === 'agent' ? 2 : x.todo ? 3 : 4
     x.todoLine = todoLine(act, x, x.todo ? (count.get(x.todo.num) ?? 0) : 0, now, hidden)
     const todo = x.lane === 'team' && !x.todo ? asksOf(c).find(a => hiddenAsked(a) === x.key) : undefined
     if (todo) x.todoLine = { act: action('dec-todo', `Open it in Todos: ${x.title}`, 'In your todos', undefined, () => act.toTodo(askTodoKey(todo))), text: 'In your todos', tail: '' }
   }
-  return all.sort((a, b) => a.rank - b.rank || (a.rank === 0 ? days.get(a.key)! - days.get(b.key)! : 0) || b.minutes - a.minutes)
+  return all.sort((a, b) => a.rank - b.rank || (a.rank === 0 ? days.get(a.key)! - days.get(b.key)! : 0) || (a.rank === -1 ? a.minutes - b.minutes : b.minutes - a.minutes))
 }
 
 // "Todo #59 Handle access requests · 3d late, 2 waiting on you".
@@ -843,6 +850,8 @@ function askRow(c: Ctx, act: Actions, x: Move, waits: Decision[]): TodoRow {
     doing ? null : action(`${k}-seen`, `Say you're on it: ${from} is told`, 'Say I’m on it', undefined, () => act.decAnswer(hiddenAsked(x), x, 'seen', `On it, for ${from}`)),
     action(`${k}-done`, `Done: tell ${from} it's done`, 'Done', undefined, () => act.decAnswer(hiddenAsked(x), x, 'done', `Done, for ${from}`)),
   ].filter((a): a is Action => a !== null)
+  // Looks done already: the press that says so comes first.
+  if (x.looksDone) acts.unshift(acts.pop()!)
   const where = x.house ? ` in ${x.house}` : ''
   return {
     k,
@@ -856,8 +865,8 @@ function askRow(c: Ctx, act: Actions, x: Move, waits: Decision[]): TodoRow {
     priority: null,
     others: [{ name: from, colour: seat?.colour, initials: seat?.initials ?? initialsOf(from), isAgent: seat?.isAgent, role: seat?.role, look: seat?.look }],
     note: null,
-    due: null,
-    hot: false,
+    due: x.urgent ? 'urgent' : null,
+    hot: x.urgent === true,
     open,
     select: action(`${k}-q`, `${title}, from ${from}${where}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(key)),
     saving: false,
@@ -869,7 +878,7 @@ function askRow(c: Ctx, act: Actions, x: Move, waits: Decision[]): TodoRow {
     addSub: null,
     subBox: null,
     acts,
-    asked: { short: ago, line: `${from} asked you${where}, ${ago === 'just now' ? ago : `${ago} ago`} (#${x.seq}).${x.again ? ` They wrote about it again in #${x.again}.` : ''}${on?.ask ? ` Your Claude asks: ${on.ask}` : ''}` },
+    asked: { short: x.looksDone ? 'looks answered' : ago, line: `${from} asked you${where}, ${ago === 'just now' ? ago : `${ago} ago`} (#${x.seq}).${x.again ? ` They wrote about it again in #${x.again}.` : ''}${x.looksDone ? ` Looks answered in #${x.looksDone}.` : ''}${on?.ask ? ` Your Claude asks: ${on.ask}` : ''}` },
     moves: [],
   }
 }
@@ -968,9 +977,10 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       moves,
     }
   }
-  // Teammates' asks, the longest waiting first, over the rest of their group:
-  // someone is stopped until they hear.
-  const asks = asksOf(c).sort((a, b) => (a.askedAt ?? 0) - (b.askedAt ?? 0)).map(x => askRow(c, act, x, waits))
+  // Teammates' asks, over the rest of their group: someone is stopped until
+  // they hear. The urgent first, the newest of them on top, for it was sent
+  // knowing of the rest; then the longest waiting.
+  const asks = asksOf(c).sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || (a.urgent ? -1 : 1) * ((a.askedAt ?? 0) - (b.askedAt ?? 0))).map(x => askRow(c, act, x, waits))
   // Due first (late, today, soon), then by priority (0 first), then as the
   // feed listed them.
   const order = (a: FeedTodo, b: FeedTodo) => {

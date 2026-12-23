@@ -84,6 +84,10 @@ export type Move = {
   askedAt?: number
   title?: string
   again?: number
+  // It says it can't wait.
+  urgent?: boolean
+  // A later message of the person's own, no reply to it, that says it is done.
+  looksDone?: number
   merge?: boolean
   house?: string
 }
