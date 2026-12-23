@@ -347,7 +347,12 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
   const label = (key: string, text: string) => <Text key={key} size="footnote" dimColor weight="semibold">{text}</Text>
   // [ ] ticks it off, [x] unticks it.
   const sub = (s: SubRow) => rowPress(s.toggle.id, s.toggle.label, s.toggle.run, <Text wrap="wrap" dimColor={s.done}>{`${s.done ? '[x]' : '[ ]'} ${s.title}`}</Text>)
-  const row = (r: TodoRow) => (
+  const row = (r: TodoRow) => r.undo ? (
+    <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0}>
+      <Text dimColor wrap="truncate-end">{`Deleted “${r.title}”`}</Text>
+      {toolWords(`${r.k}-tools`, [r.undo])}
+    </Box>
+  ) : (
     <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0}>
       {rowPress(r.select.id, r.select.label, r.select.run, <Text weight="semibold" wrap={can.short ? 'truncate-end' : 'wrap'} {...(r.open ? { color: 'claude' } : {})}>{r.title}</Text>)}
       {r.asks ? <Text key={`${r.k}-asks`} wrap="wrap">{`Waiting on you: ${r.asks}`}</Text> : null}

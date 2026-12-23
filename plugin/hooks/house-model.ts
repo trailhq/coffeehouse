@@ -105,6 +105,8 @@ export type Actions = {
   // A change to the person's own list, saved out of sight of this chat and
   // shown here at once.
   saveTodo: (s: Change) => void
+  // Undo of a delete, by the todo's key.
+  keepTodo: (key: string) => void
   // Part of an opened todo: where to move it, or the box for a new subtask.
   toggleTodoPart: (part: TodoPart, key: string) => void
   // The box for a new todo, opened or put away.
@@ -175,12 +177,12 @@ export type Actions = {
 
 // A change the person made to their list here, until the feed shows it: a
 // todo added, marked done, moved, or in review and moved on; a subtask added,
-// ticked or unticked. `title` is the todo's, `sub` the subtask's and `n` its
+// ticked or unticked; a todo deleted. `title` is the todo's, `sub` the subtask's and `n` its
 // place in the list, `text` what the agent that saves it is asked to do.
-export type Change = { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; chat?: string }
+export type Change = { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone' | 'delete'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; chat?: string }
 // `batch` is the one trip it goes to the list in, from `sentAt`; `num` the
 // number a new todo got there.
-export type Errand = Change & { quiet?: true; num?: string; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }
+export type Errand = Change & { quiet?: true; held?: true; num?: string; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }
 export type Sessions = Record<string, 'working' | 'needs' | 'finished' | 'stopped' | 'idle'>
 export type TodoPart = 'move' | 'sub'
 export type WorkStarted = { key: string; chat: string; at: number }

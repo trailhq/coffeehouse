@@ -3164,11 +3164,13 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(links).toEqual(['https://example.com/todo/61'])
     await pressKeyed(ui, 'td-board_61-work')
     expect(ran.at(-1)).toBe('Work on my todo #61 “Ship the decisions pane”, from Todo board: https://example.com/todo/61')
-    await pressKeyed(ui, 'td-board_61-hide')
+    // Someone else's can only be hidden here.
+    await pressKeyed(ui, 'td-board_70-q')
+    await pressKeyed(ui, 'td-board_70-hide')
     expect(toasts).toContain('Hidden here. It stays on your list where it came from.')
-    expect(kept.houseDecHidden).toContain('td|board:61')
+    expect(kept.houseDecHidden).toContain('td|board:70')
     t = await texts(ui)
-    expect(t).not.toContain('Ship the decisions pane')
+    expect(t).not.toContain('Legal signs the order form')
     expect(calls).toEqual([])
     await ui.unmount()
   })
@@ -3315,6 +3317,34 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
+  test(`Delete takes a todo off its list once its Undo has gone (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    const server = (c: Call) => (JSON.stringify(c).includes('db_write') ? { text: '{"results":[{"version":8}]}' } : { text: JSON.stringify({ data: { num: 62, title: 'Write the release notes', done: false }, id: 'notes', version: 7 }) })
+    const db = { artifact: '00000000-0000-4000-8000-000000000001', collection: 'todos', me: 'shrish' }
+    const feed = { ...FEED, sources: FEED.sources.map((s, i) => (i ? s : { ...s, db })) }
+    const { calls } = await house($, on, surface, true, { ...FED, feed } as unknown as Status, { ...FIRST_TIME }, HISTORY, {}, { board: true, server, clock: true })
+    const writes = () => calls.map(c => JSON.stringify(c)).filter(c => c.includes('db_write'))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'td-board_62-q')
+    await pressKeyed(ui, 'td-board_62-delete')
+    expect(await texts(ui)).toContain('Deleted “Write the release notes”')
+    expect(writes()).toEqual([])
+    // Undo: it is back, and nothing was ever written.
+    await pressKeyed(ui, 'td-board_62-undo')
+    expect(await texts(ui)).toContain('Write the release notes')
+    await clock.advance(6000)
+    expect(writes()).toEqual([])
+    // Left alone: gone from the list, against the version it read.
+    await pressKeyed(ui, 'td-board_62-q')
+    await pressKeyed(ui, 'td-board_62-delete')
+    await clock.advance(6000)
+    expect(writes()).toHaveLength(1)
+    expect(writes()[0]).toContain('"op":"delete","path":"todos/notes","ifVersion":7')
+    expect((await texts(ui)).some(x => x.includes('Write the release notes'))).toBe(false)
+    await ui.unmount()
+  })
+
   test(`a new todo no agent can save goes to the chat (${surface})`, async ($, on) => {
     ;(on as any)('agent.spawn', () => ({ deny: 'no agents here' }))
     const ran = submitted(on)
@@ -3350,7 +3380,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await pressKeyed(ui, 'dc-fd-x_1-q')
     expect((await texts(ui)).some(x => x.includes('Todo #62 Write the release notes'))).toBe(true)
     await pressKeyed(ui, 'dec-todo')
-    expect(await ui.find({ type: 'Button', key: 'td-board_62-hide' })).toBeTruthy()
+    expect(await ui.find({ type: 'Button', key: 'td-board_62-delete' })).toBeTruthy()
     expect(await texts(ui)).not.toContain('Thing 2')
     await ui.unmount()
   })

@@ -485,7 +485,7 @@ declare module 'claude-code' {
       houseDecFocus: string | null
       houseDecHidden: string[]
       // Changes to the person's list made here, until the feed shows them.
-      houseErrands: { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; chat?: string; num?: string; quiet?: true; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }[]
+      houseErrands: { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone' | 'delete'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; chat?: string; num?: string; quiet?: true; held?: true; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }[]
       // What is open in an opened todo: `move|` or `sub|` and its key.
       houseTodoParts: string[]
       houseNewTodo: boolean

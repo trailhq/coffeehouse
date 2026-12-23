@@ -499,11 +499,14 @@ test('Todos groups the feed by where the work stands, due first, then by priorit
   expect(did.at(-1)).toEqual(['openTodo', 'board:3'])
   const open = todosModel(contextOf(data(FED, { todoOpen: 'board:3' })), act, NOW).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!
   expect(open.open).toBe(true)
-  expect(open.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Mark done', 'Hide'])
+  expect(open.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Mark done', 'Delete'])
   open.acts[0]!.run()
   expect(did.at(-1)).toEqual(['startWork', { key: 'td|board:3', title: 'Late', text: 'Work on my todo #3 “Late”, from Todo board', move: { kind: 'status', title: 'Late', key: 'board:3', to: 'doing', text: 'Move my todo #3 “Late” to “Working on” (status doing) in Todo board' } }])
   open.acts[3]!.run()
-  expect(did.at(-1)).toEqual(['feedHide', 'board:3', 'todo'])
+  expect(did.at(-1)).toEqual(['saveTodo', { kind: 'delete', title: 'Late', key: 'board:3', text: 'Delete my todo #3 “Late” from Todo board, for good' }])
+  // Someone else's is only hidden here.
+  const theirs = { ...FED, feed: { ...(FED as any).feed, todos: (FED as any).feed.todos.map((t: any) => ({ ...t, mine: false })) } } as any
+  expect(todosModel(contextOf(data(theirs, { todoOpen: 'board:3' })), act, NOW).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!.acts.at(-1)!.name).toBe('Hide')
   // Hidden here, it is gone; with nothing at all, what fills it.
   expect(todosModel(contextOf(data(FED, { decHidden: ['td|board:3'] })), act, NOW).groups.flatMap(g => g.rows).map(r => r.title)).not.toContain('Late')
   expect(todosModel(contextOf(data()), act, NOW).empty?.title).toBe('No list here yet.')
@@ -523,7 +526,7 @@ test('a todo says what comes next; opened, its subtasks left; marking it done is
   // So it is late for whoever it waits on, not for you.
   expect([r.due, r.hot]).toEqual(['due yesterday', false])
   expect(r.subs).toEqual([])
-  expect(r.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Open example.com', 'Mark done', 'Hide'])
+  expect(r.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Open example.com', 'Mark done', 'Delete'])
   r.acts[3]!.run()
   expect(did.at(-1)).toEqual(['saveTodo', { kind: 'done', title: 'Launch', key: 'board:7', text: 'Mark my todo #7 “Launch” done in Todo board (https://example.com/7)' }])
   // Without words of its own for it, the first step left is next.

@@ -455,12 +455,13 @@ function changed(t: FeedTodo, e: Errand): FeedTodo {
 }
 
 // The feed's todos as the person has them now: with what they changed here,
-// and without what they marked done.
-function todosOf(c: Ctx, now = Date.now()): FeedTodo[] {
+// and without what they marked done or deleted (`held`: one whose Undo is
+// still there stays, in its place).
+function todosOf(c: Ctx, now = Date.now(), held = false): FeedTodo[] {
   const live = liveErrands(c, now)
   return (c.d.view.feed?.todos ?? []).flatMap(t => {
     const on = live.filter(e => e.key === t.key || e.key === reviewId(t))
-    return on.some(e => e.kind === 'done') ? [] : [on.reduce(changed, t)]
+    return on.some(e => e.kind === 'done' || (e.kind === 'delete' && !(held && e.held))) ? [] : [on.reduce(changed, t)]
   })
 }
 
@@ -684,6 +685,8 @@ export type TodoRow = {
   select: Action
   // A change to it is taking long to reach its list.
   saving: boolean
+  // Just deleted: the press that keeps it. Null otherwise.
+  undo: Action | null
   // Opened: its subtasks, done ones too, in the list's order, and the box for
   // a new one.
   subs: SubRow[]
@@ -760,7 +763,7 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
   const feed = d.view.feed
   const hidden = new Set(d.decHidden ?? [])
   const errands = liveErrands(c, now)
-  const list = todosOf(c, now).filter(t => !hidden.has(hiddenTodo(t)))
+  const list = todosOf(c, now, true).filter(t => !hidden.has(hiddenTodo(t)))
   const added = errands.filter(e => e.kind === 'add' && !(feed?.todos ?? []).some(t => same(t.title, e.title))).map((e, i) => ({ k: `todo-added-${i}`, title: e.title, num: e.num ?? null, saving: slow(e, now) }))
   // Whoever else is on it: never the person, however the list writes them.
   const othersOf = (t: FeedTodo) => (t.mine && (t.owners ?? []).length < 2 ? [] : (t.owners ?? []).filter(o => o && o.toLowerCase() !== c.me?.toLowerCase()))
@@ -777,7 +780,10 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     const acts: Action[] = []
     if (t.link && !isGitHub(t.link)) acts.push(action(`${k}-open`, `${openWords(t.link)}, for “${t.title}”`, openWords(t.link), undefined, () => act.openLink(t.link!)))
     acts.push(action(`${k}-done`, `Mark “${t.title}” done`, 'Mark done', undefined, () => act.saveTodo({ kind: 'done', title: t.title, key: t.key, text: `Mark my todo${t.num ? ` #${t.num}` : ''} “${t.title}” done in ${listOf(c, t.source, t.link)}` })))
-    acts.push(action(`${k}-hide`, `Hide “${t.title}” here`, 'Hide', undefined, () => act.feedHide(t.key, 'todo')))
+    // The person's own goes for good; someone else's is only hidden here.
+    acts.push(t.mine
+      ? action(`${k}-delete`, `Delete “${t.title}”`, 'Delete', undefined, () => act.saveTodo({ kind: 'delete', title: t.title, key: t.key, text: `Delete ${nameOf(t)} from ${listOf(c, t.source, t.link)}, for good` }))
+      : action(`${k}-hide`, `Hide “${t.title}” here`, 'Hide', undefined, () => act.feedHide(t.key, 'todo')))
     // Its name to the agent that saves a change to it.
     const it = nameOf(t)
     const at = listOf(c, t.source, t.link)
@@ -834,6 +840,7 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       open,
       select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}${xs.length ? `, ${waiting(xs.length)}` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
       saving: errands.some(e => slow(e, now) && (e.key === t.key || e.key === reviewId(t))),
+      undo: errands.some(e => e.kind === 'delete' && e.held && e.key === t.key) ? action(`${k}-undo`, `Undo: keep “${t.title}”`, 'Undo', undefined, () => act.keepTodo(t.key)) : null,
       subs,
       agent: top && top.state !== 'idle' ? { state: top.state, words: top.words } : null,
       agents: open ? agents : [],

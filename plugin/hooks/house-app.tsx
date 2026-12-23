@@ -403,8 +403,9 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
   const quiet = (a: Action, words: string) => press(a.id, a.label, a.run, <Text size="footnote" dimColor hover={{ color: 'text' }}>{words}</Text>)
   // A session of the person's on it, and how it is doing.
   const doing = (key: string, a: { state: string; words: string }) => (
-    <Box key={`${key}-doing`} flexDirection="row" gap="xs" flexShrink={0}>
-      <Text size="footnote" {...(a.state === 'needs' || a.state === 'stopped' ? { color: 'warning' } : a.state === 'working' ? { color: 'claude' } : { dimColor: true })}>{`✻ ${a.words}`}</Text>
+    <Box key={`${key}-doing`} flexDirection="row" alignItems="center" gap="xs" flexShrink={0}>
+      {Pic ? <Pic source={toolSvg('claude')} alt="Claude" width={12} height={12} /> : null}
+      <Text size="footnote" {...(a.state === 'needs' || a.state === 'stopped' ? { color: 'warning' } : a.state === 'working' ? { color: 'claude' } : { dimColor: true })}>{Pic ? a.words : `✻ ${a.words}`}</Text>
     </Box>
   )
   // A subtask: its circle is the press that ticks it off, or unticks it.
@@ -445,6 +446,14 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
   // the pointer is the whole of it. Opened, it reaches back over the card's
   // own padding to light the same way.
   const row = (r: TodoRow) => {
+    if (r.undo) {
+      return (
+        <Box key={`${r.k}-row`} flexDirection="row" alignItems="center" gap="sm" minWidth={0} flexShrink={0} paddingX={TODO_X} paddingY={TODO_Y}>
+          <Box flexShrink={1} minWidth={0}><Text dimColor wrap="truncate-end">{`Deleted “${r.title}”`}</Text></Box>
+          {chip(r.undo, r.undo.name)}
+        </Box>
+      )
+    }
     const line = (
       <Button key={pressedKey(r.select.id)} label={r.select.label} plain onPress={pressing(r.select.id, r.select.run)}>
         <Box flexDirection="row" alignItems={r.open ? 'flex-start' : 'center'} gap="sm" minWidth={0} paddingX={TODO_X} paddingY={TODO_Y}>

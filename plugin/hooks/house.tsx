@@ -945,18 +945,42 @@ const saysSaved = (text: string) => /(^|\n)\W*SAVED\W*$/.test(text)
 // What two changes are both about, so a second one, made before the first
 // has left, takes its place.
 const about = (e: Change) => [e.kind.startsWith('sub-') && e.kind !== 'sub-add' ? 'tick' : e.kind === 'moved' ? 'status' : e.kind, (e.key ?? '').replace(/^td:/, ''), e.sub ?? (e.kind === 'add' ? e.title : '')].join('|')
-const ERRAND_KINDS = new Set<string>(['add', 'done', 'moved', 'status', 'sub-add', 'sub-done', 'sub-undone'])
+const ERRAND_KINDS = new Set<string>(['add', 'done', 'moved', 'status', 'sub-add', 'sub-done', 'sub-undone', 'delete'])
 const SAID: Partial<Record<Errand['kind'], string>> = { add: 'Added to your todos.', done: 'Marked done.', moved: 'Moved on.' }
 async function saveTodo($: EngineInterface, s: Change, quiet = false): Promise<void> {
   if (s.kind === 'add') await update($, newTodo, () => false)
   if (s.kind === 'status' || s.kind === 'sub-add') await update($, todoParts, l => l.filter(p => p !== `${s.kind === 'status' ? 'move' : 'sub'}|${s.key}`))
-  const next: Errand = { ...s, at: Date.now(), ...(quiet ? { quiet: true as const } : {}) }
+  const next: Errand = { ...s, at: Date.now(), ...(quiet ? { quiet: true as const } : {}), ...(s.kind === 'delete' ? { held: true as const } : {}) }
   await setErrands($, list => [...list.filter(e => about(e) !== about(s) || (e.kind !== 'add' && (e.saved || e.batch))), next])
-  if (s.kind === 'done') await update($, todoOpen, o => (o === s.key ? null : o))
+  if (s.kind === 'done' || s.kind === 'delete') await update($, todoOpen, o => (o === s.key ? null : o))
   if (s.kind === 'moved') await update($, decFocusAt, () => null)
+  if (s.kind === 'delete') {
+    // Undo is there first: nothing is deleted anywhere until it has gone.
+    void (async () => {
+      await $.clock.sleep(UNDO_MS).catch(() => undefined)
+      await letGo($, next.at)
+    })()
+    return
+  }
   const said = s.to ? `Moved to ${GROUPS[s.to]}.` : SAID[s.kind]
   if (said && !quiet) $.ui.toast(said, { timeoutMs: 3000 })
   await sendErrands($)
+}
+
+// A delete whose Undo has gone is made now: the one pressed at `at`, or, as
+// the pane closes, all of them.
+async function letGo($: EngineInterface, at?: number): Promise<void> {
+  const mine = (e: Errand) => e.held && (at === undefined || e.at === at)
+  if (!(await read($, errands)).some(mine)) return
+  await setErrands($, list => list.map(e => {
+    if (!mine(e)) return e
+    const { held: _, ...rest } = e
+    return rest
+  }))
+  await sendErrands($)
+}
+async function keepTodo($: EngineInterface, key: string): Promise<void> {
+  await setErrands($, list => list.filter(e => !(e.held && e.key === key)))
 }
 
 // One trip at a time, so two agents never write the same list at once: what
@@ -972,7 +996,7 @@ async function sendErrands($: EngineInterface): Promise<void> {
   const seen = (await read($, view)) as { feed?: Feed | null } | null
   const listOf = (e: Errand) => (direct ? sourceOf(seen?.feed ?? null, e) : undefined)
   await setErrands($, list => {
-    out = list.some(e => e.batch && !e.saved && now - (e.sentAt ?? 0) < TRIP_MS) ? [] : list.filter(e => !e.saved && !e.batch).slice(0, 20)
+    out = list.some(e => e.batch && !e.saved && now - (e.sentAt ?? 0) < TRIP_MS) ? [] : list.filter(e => !e.saved && !e.batch && !e.held).slice(0, 20)
     // One trip is to one list.
     out = out.filter(e => listOf(e)?.id === listOf(out[0]!)?.id)
     const sent = new Map(out.map(e => [e, { ...e, batch, sentAt: now }]))
@@ -988,7 +1012,7 @@ async function sendErrands($: EngineInterface): Promise<void> {
       said.push(await saveToBoard($, to.db, e, num).then(got => ({ e, ok: true, why: '', num: got }), err => ({ e, ok: false, why: oneLine(err instanceof Error ? err.message : String(err)) })))
     }
     await settle($, said)
-    if (!(await read($, errands)).some(e => !e.saved && !e.batch)) await readBoard($, to)
+    if (!(await read($, errands)).some(e => !e.saved && !e.batch && !e.held)) await readBoard($, to)
     return void (await sendErrands($))
   }
   const one = out.length === 1
@@ -1434,7 +1458,7 @@ async function loadDecisions($: EngineInterface): Promise<void> {
     // Another session's, or this one's before a reload (still in the atom).
     // One never heard to be saved is dropped once its agent must be gone, so
     // the list says what is so.
-    const fit = saving.filter((e): e is Errand => Boolean(e) && typeof e === 'object' && typeof (e as Errand).title === 'string' && typeof (e as Errand).at === 'number' && ERRAND_KINDS.has((e as Errand).kind))
+    const fit = saving.filter((e): e is Errand => Boolean(e) && typeof e === 'object' && typeof (e as Errand).title === 'string' && typeof (e as Errand).at === 'number' && !(e as Errand).held && ERRAND_KINDS.has((e as Errand).kind))
     await update($, errands, have => freshErrands([...fit.filter(e => (e.saved || Date.now() - (e.sentAt ?? e.at) < TRIP_MS) && !have.some(h => h.at === e.at && about(h) === about(e))).map(e => (e.batch ? e : { ...e, batch: 'elsewhere', sentAt: e.at })), ...have]))
   }
   const work = await $.store.get(WORK_KEY).catch(() => undefined)
@@ -2289,6 +2313,7 @@ export const houseHooks: Hooks = on => {
     // An answer waiting in Decisions goes now: it was pressed, and its Undo
     // goes with the pane. What was turned on or off there is listed afresh.
     await flushAnswer($).catch(() => undefined)
+    await letGo($).catch(() => undefined)
     await update($, decFocusAt, () => null)
     await update($, rulesOff, () => [])
     await update($, rulesNew, () => [])
@@ -2589,6 +2614,7 @@ export const houseHooks: Hooks = on => {
         openChat: id => void openChat($, id),
         startWork: w => void startWork($, w),
         saveTodo: s => void saveTodo($, s),
+        keepTodo: key => void keepTodo($, key),
         toggleTodoPart: (part, key) => void update($, todoParts, l => (l.includes(`${part}|${key}`) ? l.filter(p => p !== `${part}|${key}`) : [...l, `${part}|${key}`])),
         toggleNewTodo: () => void update($, newTodo, o => !o),
         openMove: x =>

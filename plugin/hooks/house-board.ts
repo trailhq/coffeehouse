@@ -2,7 +2,7 @@
 // the pane. The feed file of such a list says so itself (`db`: the artifact,
 // the collection, and what the list calls the person), and only these two
 // calls are ever made for it, to that artifact alone: read documents
-// (db_query) and write one (db_write), with the person's own connection.
+// (db_query) and write or delete one (db_write), with the person's own connection.
 // A press in the pane is the yes to the one change it makes.
 //
 // The document's shape is the guide's: title, status, done, doneAt, num,
@@ -106,6 +106,10 @@ export async function saveToBoard($: EngineInterface, b: Board, e: Errand, num: 
     }
     const n = Number(num)
     const [doc] = Number.isInteger(n) && n > 0 ? await query($, b, { where: [{ field: 'num', op: '==', value: n }], limit: 1 }) : []
+    if (e.kind === 'delete') {
+      if (doc) await write({ op: 'delete', path: `${b.collection}/${doc.id}`, ifVersion: doc.version })
+      return undefined
+    }
     if (!doc) throw new Error('it isn’t on the board any more')
     const data = fieldsOf(e, doc.data, Date.now())
     if (data) await write({ op: 'update', path: `${b.collection}/${doc.id}`, ifVersion: doc.version, data })
