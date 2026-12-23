@@ -21,7 +21,10 @@
     "GITHUB_CLIENT_ID": "Ov23li3ef8YVyzMtNKAp",
     "GITHUB_ALLOWED_ORGS": "trailhq,NanoNets",
     "GITHUB_ALLOWED_REPOS": "trailhq/coffeehouse",
-    "RELAY_ADMINS": "pjnanonets"
+    "RELAY_ADMINS": "pjnanonets",
+    // The public key passes into shares are checked with (src/passes.js), as
+    // https://team.trailhq.com/api/share/keys gives it. It isn't secret.
+    "SHARE_PASS_KEYS": "trail-61416d95:5sxHuD6EVpL5DlkGaZErJ0CLDPSiFCFw6MhgEcpTghE"
   },
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }]
