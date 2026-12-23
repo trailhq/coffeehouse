@@ -3,73 +3,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installSocketRuntime, namespace, opts, post } from "./harness.js";
-import { issuer, signPass } from "./pass-kit.js";
-
-installSocketRuntime();
-const worker = (await import("../src/index.js")).default;
-const { Room } = await import("../src/index.js");
-const { Directory } = await import("../src/directory.js");
-const { sha256 } = await import("../src/protocol.js");
-
-const HOST = "a".repeat(43);
-const BOB = "b".repeat(43);
-const START = 1_800_000_000_000;
-const NEEDED = "a valid pass is needed";
-const FILE = "p".repeat(22);
-const ctx = { waitUntil() {} };
-const app = issuer();
-
-function relay(more = {}) {
-  const env = { SHARE_PASS_KEYS: app.setting, ...more };
-  env.DIRECTORY = namespace(Directory, env);
-  env.ROOMS = namespace(Room, env);
-  return env;
-}
-
-const ask = (env, path, headers = {}, method = "GET") => worker.fetch(new Request(`https://relay.test${path}`, { method, headers }), env, ctx);
-const send = (env, path, body) => worker.fetch(post(path, body), env, ctx);
-const make = async (env, more = {}) => send(env, "/rooms", { creator: await sha256(HOST), visibility: "public", kind: "share", passes: true, ...more });
-
-// A share with a snapshot and an artifact in it, its host connected.
-async function share(t, { env = relay(), more = {}, host = true } = {}) {
-  t.mock.timers.enable({ apis: ["Date"], now: START });
-  const made = await (await make(env, more)).json();
-  const room = env.ROOMS.getByName(made.room);
-  const s = { env, made, room, at: `/rooms/${made.room}`, sockets: room.ctx.getWebSockets() };
-  // Everyone keeps pinging.
-  room.ctx.getWebSocketAutoResponseTimestamp = () => new Date();
-  assert.equal((await send(env, `${s.at}/snapshot`, { member: HOST, data: "sealed" })).status, 204);
-  assert.equal((await send(env, `${s.at}/artifacts`, { member: HOST, data: "list", keep: [FILE] })).status, 204);
-  const piece = new Request(`https://relay.test${s.at}/artifacts/pieces/${FILE}/0`, { method: "POST", headers: { "X-Coffeehouse-Member-Secret": HOST }, body: "bytes" });
-  assert.equal((await worker.fetch(piece, env, ctx)).status, 204);
-  s.pass = (more = {}, from = app, header) => {
-    const iat = Math.floor(Date.now() / 1000);
-    return signPass(from, { room: made.room, sub: "priya-1", name: "Priya", iat, exp: iat + 600, ...more }, header);
-  };
-  s.upgrade = async (headers = {}, query = "") => {
-    const before = s.sockets.length;
-    const req = { method: "GET", url: `https://relay.test${s.at}/ws${query}`, headers: new Headers({ Upgrade: "websocket", ...headers }) };
-    const res = await worker.fetch(req, env, ctx);
-    return { res, ws: s.sockets[before] ?? null };
-  };
-  s.member = (name, member, token = made.token) => s.upgrade({ "X-Coffeehouse-Token": token, "X-Coffeehouse-Name": name, "X-Coffeehouse-Member-Secret": member });
-  // A page: connects with nothing, then sends its pass.
-  s.visit = async (more = {}, frame = {}) => {
-    const { ws } = await s.upgrade();
-    await say(ws, { type: "pass", token: made.token, pass: s.pass(more), ...frame });
-    return ws;
-  };
-  const say = (ws, frame) => room.webSocketMessage(ws, typeof frame === "string" ? frame : JSON.stringify(frame));
-  s.say = say;
-  if (host) s.host = (await s.member("Anay", HOST)).ws;
-  return s;
-}
-
-const assertNoneMade = (env) => assert.ok([...env.ROOMS.made.values()].every((room) => room.meta("token_hash") === null));
-const kinds = (ws) => ws.sent.map((f) => f.type);
-const reads = (s) => [`${s.at}/snapshot`, `${s.at}/artifacts`, `${s.at}/artifacts/pieces/${FILE}/0`];
-const advance = (t, ms) => t.mock.timers.tick(ms);
+import { opts } from "./harness.js";
+import { issuer } from "./pass-kit.js";
+import { BOB, FILE, HOST, NEEDED, Room, START, advance, app, ask, assertNoneMade, kinds, make, reads, relay, send, sha256, share } from "./share-kit.js";
 
 // ---- Making one ----
 

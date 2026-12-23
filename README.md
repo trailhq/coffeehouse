@@ -472,6 +472,8 @@ Then point your team at it: commit the relay's address in the repo's `.coffeehou
    node -e 'const k = require("crypto").generateKeyPairSync("ed25519"); console.log(k.privateKey.export({ type: "pkcs8", format: "pem" })); console.log("public:", k.publicKey.export({ format: "jwk" }).x)'
    ```
 2. Give the relay the public one, under an id you choose. To change keys, list both (`"<id>:<key>,<id>:<key>"`) until your app signs with the new one. Every key listed is trusted for every marked share on the relay.
+
+The app can also sign a pass for whoever shared the session, so they can manage the share from a web page, an open one too if it was made to allow that ([guide](docs/guide.md#managing-a-share-from-a-web-page)).
    ```jsonc
    "vars": { "SHARE_PASS_KEYS": "<id>:<public key>" }
    ```

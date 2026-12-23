@@ -55,6 +55,11 @@
 //                                   someone who opted out of the counts
 //   { type: "pass", pass, token? }  only in a share that needs passes: the
 //                                   first message, or a renewal (passes.js)
+//   { type: "owner", id, action, name? }
+//                                   only with an owner's pass: something asked
+//                                   of whoever made the share, who answers with
+//                                   { type: "owner_answer", id, ok, reason? }
+//                                   (share-owner.js)
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -82,6 +87,11 @@
 //                                   a private room's invites, by name
 //   { type: "pass", expiresAt, now }
 //                                   a pass was taken, and when it ends
+//   { type: "owner", id, action, name, at }, { type: "owner_result", ... },
+//   { type: "owner_answer", ... }   what a share's owner asks (share-owner.js).
+//                                   In a share that can have one, presence also
+//                                   carries owner: { name, web }, and a msg from
+//                                   their browser owner: true
 //   { type: "keys", name, keys: [{ kid, pub }], member }
 //                                   the answer to "keys": that member's
 //                                   devices' sealed public keys (none when

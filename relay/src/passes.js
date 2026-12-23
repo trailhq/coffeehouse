@@ -14,9 +14,10 @@
 //
 // A pass is a compact JWS (a JWT):
 //   header  { alg: "EdDSA", typ: "share-pass+jwt", kid }
-//   claims  { room, sub, name, iat, exp }
+//   claims  { room, sub, name, iat, exp, owner? }
 // sub is the app's id for the person. The relay keeps only a hash of it, and
-// it says who holds a name, as a member secret does for everyone else.
+// it says who holds a name, as a member secret does for everyone else. With
+// owner: true it is for the share's owner, not a visitor (share-owner.js).
 //
 // A pass never goes in an address, where request logs would keep it. A read
 // carries it in a header named so Cloudflare's logs redact it. A connection
@@ -24,10 +25,12 @@
 // WebSocket, and hears nothing before it is checked:
 //   { type: "pass", pass, token }   token: the room's, as for any connection
 //   { type: "pass", pass }          later: a newer pass for the same person
-// Each one taken is answered { type: "pass", expiresAt, now }.
+// Each one taken is answered { type: "pass", expiresAt, now }, with owner: true
+// and the name they go by when it is the owner's.
 
 import { ARTIFACT_PATH } from "./artifacts.js";
 import { CREDENTIAL_HEADERS, credentialsFrom } from "./credentials.js";
+import { REMOVED, isRemoved, nameRefusal, ownerKeyOk, welcomeOwner } from "./share-owner.js";
 import { nameSkeleton, sha256, validateMemberSecret, validateName } from "./protocol.js";
 
 export const PASS_HEADER = "X-Coffeehouse-Pass-Token";
@@ -81,6 +84,7 @@ function passKeys(env = {}) {
   return keys;
 }
 
+export const trustsKey = (env, id) => passKeys(env).has(id);
 export const passesOn = (env) => passKeys(env).size > 0;
 
 // What GET /config adds to `rooms`.
@@ -90,8 +94,8 @@ const bytes = (b64url) => Uint8Array.from(atob(b64url.replace(/-/g, "+").replace
 const json = (b64url) => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes(b64url)));
 
 // Who a pass is for, or null when it isn't good here and now: { person, name,
-// endsAt }. person stands where a member secret's hash does; no hash has a
-// colon, so it can never be taken for one.
+// endsAt, kid, owner }. person stands where a member secret's hash does; no hash has a
+// colon, so it can never be taken for one. An owner's is never a visitor's.
 export async function checkPass(env, pass, room, now = Date.now()) {
   try {
     if (typeof pass !== "string" || pass.length > MAX_PASS_CHARS) return null;
@@ -104,20 +108,28 @@ export async function checkPass(env, pass, room, now = Date.now()) {
     const key = await crypto.subtle.importKey("raw", bytes(trusted), { name: "Ed25519" }, false, ["verify"]);
     if (!(await crypto.subtle.verify({ name: "Ed25519" }, key, bytes(signature), new TextEncoder().encode(`${head}.${body}`)))) return null;
 
-    const { room: forRoom, sub, name, iat, exp, nbf } = json(body);
+    const { room: forRoom, sub, name, iat, exp, nbf, owner = false } = json(body);
     if (forRoom !== room) return null;
     if (typeof sub !== "string" || !sub || sub.length > MAX_SUB_CHARS) return null;
-    if (validateName(name) !== name) return null;
+    if (validateName(name) !== name || typeof owner !== "boolean") return null;
     if (!Number.isSafeInteger(iat) || !Number.isSafeInteger(exp) || exp <= iat || exp - iat > MAX_PASS_SECONDS) return null;
     const latest = now / 1000 + SKEW_SECONDS;
     if (iat > latest || (nbf !== undefined && !(Number.isSafeInteger(nbf) && nbf <= latest))) return null;
     const endsAt = exp * 1000;
     if (now >= endsAt) return null;
-    return { person: `pass:${await sha256(sub)}`, name, endsAt };
+    return { person: `${owner ? "owner" : "pass"}:${await sha256(sub)}`, name, endsAt, kid: header.kid, owner };
   } catch {
     // Not base64url, not JSON, not a name.
     return null;
   }
+}
+
+// Who a pass is for in this share, or null: in an open one, only its owner's
+// counts.
+async function passFor(room, pass, id) {
+  const who = await checkPass(room.env, pass, id);
+  if (!who) return null;
+  return (who.owner ? ownerKeyOk(room, who.kid) : room.needsPass()) ? who : null;
 }
 
 // ---- Requests to a marked share ----
@@ -136,7 +148,8 @@ async function isMaker(room, member) {
 export async function readRefusal(room, request) {
   if (await isMaker(room, request.headers.get(CREDENTIAL_HEADERS.member))) return null;
   const id = new URL(request.url).pathname.split("/")[2];
-  return (await checkPass(room.env, request.headers.get(PASS_HEADER), id)) ? null : refusal();
+  const who = await passFor(room, request.headers.get(PASS_HEADER), id);
+  return who && !isRemoved(room, who.person) ? null : refusal();
 }
 
 // Everything a marked share is asked, before the room answers: a response
@@ -144,6 +157,7 @@ export async function readRefusal(room, request) {
 // for whoever made the share alone.
 export async function guard(room, request) {
   const path = new URL(request.url).pathname;
+  if (!room.needsPass()) return guardOpen(room, request, path);
   // Reads go through readRefusal, and writes are the maker's already.
   if (path.endsWith("/snapshot") || ARTIFACT_PATH.test(path)) return null;
   if (path.endsWith("/ws")) return connecting(room, request);
@@ -158,6 +172,21 @@ export async function guard(room, request) {
   if (!(await isMaker(room, body?.member))) return refusal();
   // A repo's list shows a room's label to anyone who knows the repo.
   if (path.startsWith("/repos/")) return new Response("a share that needs passes isn't listed under a repo", { status: 403 });
+  return null;
+}
+
+// An open share that can have an owner answers as any share does, but for two
+// things: a connection that brings nothing may send an owner's pass, and
+// nobody's GitHub account moves a name from one person to another.
+async function guardOpen(room, request, path) {
+  if (path.endsWith("/ws")) {
+    const { token, name, member } = credentialsFrom(request);
+    return !token && name === null && member === null ? connecting(room, request) : null;
+  }
+  if (path.endsWith("/sign-in")) {
+    const body = await request.clone().json().catch(() => null);
+    if (!(await isMaker(room, body?.member))) return new Response("a share with an owner's key doesn't use GitHub sign-in", { status: 403 });
+  }
   return null;
 }
 
@@ -220,38 +249,43 @@ export async function passFrame(room, ws, raw) {
   return false;
 }
 
-const told = (ws, endsAt) => ws.send(JSON.stringify({ type: "pass", expiresAt: endsAt, now: Date.now() }));
+const told = (room, ws, who) => ws.send(JSON.stringify({ type: "pass", expiresAt: who.endsAt, now: Date.now(), ...(who.owner && { owner: true, name: room.metaJson("host_name") }) }));
 
 async function enter(room, ws, frame) {
   const { asked } = ws.deserializeAttachment();
-  const who = await checkPass(room.env, frame.pass, asked.room);
+  const who = await passFor(room, frame.pass, asked.room);
   if (!who) return dropForPass(room, ws);
-  const tokenHash = await sha256(String(frame.token ?? ""));
-  const wrongToken = await room.tokenRefusal(tokenHash, who.person);
+  // An owner may come without the room's token, to manage the share only.
+  const tokenHash = who.owner && frame.token == null ? null : await sha256(String(frame.token ?? ""));
+  const wrongToken = tokenHash === null ? null : await room.tokenRefusal(tokenHash, who.person);
   // Waiting for those, the share may have closed, or the wait run out.
   if (ws.deserializeAttachment().gone) return;
   if (wrongToken) return room.drop(ws, CLOSE_TOKEN, wrongToken.reason);
 
   // Whoever made the share comes first, so nobody can take their name before
   // they have it, and it stays theirs whatever they do with it later.
-  const hosts = room.metaJson("host_names") ?? [];
-  if (!hosts.length) return room.drop(ws, CLOSE_EARLY, "whoever shared this session hasn't connected yet; try again soon");
-  const skeleton = nameSkeleton(who.name);
-  const row = room.memberRow(skeleton);
-  if (hosts.includes(skeleton) || (row && row.secret_hash !== who.person)) {
+  if (isRemoved(room, who.person)) return room.drop(ws, CLOSE_FOR_GOOD, REMOVED);
+  const refused = nameRefusal(room, who.name);
+  if (refused === "early") return room.drop(ws, CLOSE_EARLY, "whoever shared this session hasn't connected yet; try again soon");
+  if (who.owner) {
+    told(room, ws, who);
+    return welcomeOwner(room, ws, { asked, who, tokenHash });
+  }
+  const row = room.memberRow(nameSkeleton(who.name));
+  if (refused || (row && row.secret_hash !== who.person)) {
     return room.drop(ws, CLOSE_NAME, "that name is taken in this share, or looks too much like one that is");
   }
   room.keepName(who.name, who.person, row);
-  told(ws, who.endsAt);
+  told(room, ws, who);
   await room.welcome(ws, { ...asked, name: who.name, secretHash: who.person, tokenHash, claim: !row, passEnds: who.endsAt });
 }
 
 async function renew(room, ws, frame) {
-  const who = await checkPass(room.env, frame.pass, ws.deserializeAttachment().room);
+  const who = await passFor(room, frame.pass, ws.deserializeAttachment().room);
   const a = ws.deserializeAttachment();
   if (a.gone) return;
-  if (!who || !isIn(a) || who.person !== a.secretHash || who.name !== a.name) return dropForPass(room, ws);
+  if (!who || !isIn(a) || who.person !== a.secretHash || (!who.owner && who.name !== a.name)) return dropForPass(room, ws);
   ws.serializeAttachment({ ...a, passEnds: who.endsAt });
   await room.scheduleSweep();
-  told(ws, who.endsAt);
+  told(room, ws, who);
 }
