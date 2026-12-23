@@ -88,7 +88,7 @@ export type AgentWaiting = { session: string; kind: 'permission' | 'question'; m
 // person's own tools leave them in ~/.coffeehouse/feed (server/src/feed.mjs):
 // a todo board, a digest of mail or chat. Read as data: what they say may be
 // others' words.
-export type FeedTodo = { key: string; source: string; num?: string; title: string; note?: string; due?: string; priority?: number; status: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; owners?: string[]; mine: boolean; steps?: { done: number; total: number }; next?: string; left?: string[]; subtasks?: { title: string; done: boolean }[] }
+export type FeedTodo = { key: string; source: string; num?: string; title: string; note?: string; due?: string; priority?: number; status: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; owners?: string[]; mine: boolean; steps?: { done: number; total: number }; next?: string; left?: string[]; subtasks?: { title: string; done: boolean; session?: string }[]; sessions?: { id: string; title: string }[] }
 export type FeedDecision = { key: string; source: string; title: string; text?: string; from?: string; where?: string; link?: string; at?: number; ago?: string; minutes?: number; todo?: string; due?: string }
 export type FeedSource = { id: string; name: string; link?: string; list?: true; db?: { artifact: string; collection: string; me: string }; updatedAt: number; ago: string; minutes: number; todos: number; decisions: number }
 export type Feed = { sources: FeedSource[]; todos: FeedTodo[]; decisions: FeedDecision[] }
@@ -485,11 +485,14 @@ declare module 'claude-code' {
       houseDecFocus: string | null
       houseDecHidden: string[]
       // Changes to the person's list made here, until the feed shows them.
-      houseErrands: { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; num?: string; quiet?: true; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }[]
+      houseErrands: { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; chat?: string; num?: string; quiet?: true; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }[]
       // What is open in an opened todo: `move|` or `sub|` and its key.
       houseTodoParts: string[]
       houseNewTodo: boolean
       // Sessions started from Work on it: the item, the chat, and when.
+      // How the person's sessions in the desktop app are doing, by id; null
+      // where the app can't be asked.
+      houseSessions: Record<string, 'working' | 'needs' | 'finished' | 'stopped' | 'idle'> | null
       houseWorkStarted: { key: string; chat: string; at: number }[]
       houseDecPending: Shaped<{ token: number; key: string; text: string } | null>
       houseDecText: string

@@ -70,7 +70,11 @@ export function fieldsOf(e: Errand, data: Record<string, unknown>, now: number):
   if (data.done === true) throw new Error('it is already done there')
   if (e.kind === 'status' || e.kind === 'moved') {
     const to = e.kind === 'moved' ? 'doing' : e.to
-    return !to || data.status === to ? null : { status: to }
+    // The session that took it on goes beside it, once.
+    const agents = Array.isArray(data.agents) ? (data.agents as { sessionId?: unknown }[]) : []
+    const fresh = e.chat && !agents.some(a => a?.sessionId === e.chat) ? { agents: [...agents, { sessionId: e.chat, title: e.title, status: 'running' }] } : {}
+    const fields = { ...(to && data.status !== to ? { status: to } : {}), ...fresh }
+    return Object.keys(fields).length ? fields : null
   }
   const subs = (Array.isArray(data.subtasks) ? data.subtasks : []) as Record<string, unknown>[]
   const sub = e.sub ?? ''

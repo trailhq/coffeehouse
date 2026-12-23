@@ -25,7 +25,7 @@ import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
-import type { Actions, Change, Errand, HouseData, SendBox, Target, WorkStarted } from './house-model'
+import type { Actions, Change, Errand, Sessions, HouseData, SendBox, Target, WorkStarted } from './house-model'
 import { INVITE_HOURS, contextOf } from './house-model'
 import type { DecKeys } from './house-decisions'
 import { boardServer, openTodos, saveToBoard } from './house-board'
@@ -155,6 +155,7 @@ const DEC_HIDDEN_KEY = 'houseDecHidden'
 // Sessions started from Work on it, kept for a day so a second press, here
 // or in the next chat, opens the one that is on it.
 const workStarted = atom({ plugin: 'coffeehouse', key: 'houseWorkStarted' } as const, [] as WorkStarted[])
+const sessions = atom({ plugin: 'coffeehouse', key: 'houseSessions' } as const, null as Sessions | null)
 const WORK_KEY = 'houseWorkStarted'
 // Changes to the person's list made here, until the feed shows them.
 const errands = atom({ plugin: 'coffeehouse', key: 'houseErrands' } as const, [] as Errand[])
@@ -1092,7 +1093,8 @@ async function startWork($: EngineInterface, w: { key: string; title: string; te
         await update($, workStarted, () => next)
         await $.store.set(WORK_KEY, next).catch(() => undefined)
         $.ui.toast(`Your Claude started on “${cut(w.title, 50)}” in a new session.`, { timeoutMs: 5000 })
-        if (w.move) await saveTodo($, w.move, true)
+        if (w.move) await saveTodo($, { ...w.move, chat }, true)
+        void readSessions($)
         return
       }
       // It answered without an error but named no session: it may have
@@ -1103,6 +1105,33 @@ async function startWork($: EngineInterface, w: { key: string; title: string; te
   } finally {
     starting.delete(w.key)
   }
+}
+
+// How the sessions on the person's todos are doing, asked of the desktop app
+// while the pane is open. It lists every session but this one, whose own id
+// and state are read here. Nothing is asked with no session on any todo.
+const APP_LIST = 'ccd_session_mgmt'
+const APP_STATE: Record<string, Sessions[string]> = { needs_input: 'needs', failed: 'stopped', working: 'working', unread: 'finished', idle: 'idle' }
+async function readSessions($: EngineInterface): Promise<void> {
+  const seen = (await read($, view)) as { feed?: Feed | null } | null
+  const wanted = new Set([...(seen?.feed?.todos ?? []).flatMap(t => [...(t.sessions ?? []).map(s => s.id), ...(t.subtasks ?? []).map(s => s.session)]), ...(await read($, workStarted)).map(w => w.chat)])
+  wanted.delete(undefined)
+  if (!wanted.size || !(await $.tool.list().catch(() => [])).some(t => t.name === `mcp__${APP_LIST}__list_sessions`)) return
+  const got = await $.mcp.call(APP_LIST, 'list_sessions', { limit: 100 }).catch(() => null)
+  if (!got || got.isError) return
+  let rows: unknown
+  try {
+    rows = JSON.parse(got.content.map(x => (x.type === 'text' ? x.text : '')).join(''))
+  } catch {
+    return
+  }
+  const now: Sessions = {}
+  for (const r of Array.isArray(rows) ? (rows as { sessionId?: unknown; state?: unknown; isRunning?: unknown }[]) : []) {
+    if (typeof r?.sessionId === 'string' && wanted.has(r.sessionId)) now[r.sessionId] = APP_STATE[String(r.state)] ?? (r.isRunning === true ? 'working' : 'idle')
+  }
+  const here = await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => undefined)
+  if (here && wanted.has(here)) now[here] = (await $.session.info().catch(() => null))?.state?.status === 'busy' ? 'working' : 'idle'
+  if (JSON.stringify(await read($, sessions)) !== JSON.stringify(now)) await update($, sessions, () => now)
 }
 
 // The desktop app's link that opens one of its chats by its id.
@@ -1993,7 +2022,7 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   await update($, lastDone, () => null)
   await update($, originals, () => [])
   await poll($)
-  void readBoards($).catch(() => undefined)
+  void readBoards($).then(() => readSessions($)).catch(() => undefined)
   await refreshSetup($)
   // An invite pasted into the chat and not yet used: its seat, in a folder
   // still in no coffeehouse. Once the folder is in one, it is spent.
@@ -2005,7 +2034,7 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   open = true
   if (!ticking) {
     ticking = true
-    $.clock.every(POLL_MS, () => void (open ? poll($).catch(() => undefined) : undefined))
+    $.clock.every(POLL_MS, () => void (open ? poll($).then(() => readSessions($)).catch(() => undefined) : undefined))
   }
   // Above the prompt the pane asks for as many rows as leave the line above
   // the prompt in sight (pane-rows.ts). A size the person dragged to still
@@ -2439,6 +2468,7 @@ export const houseHooks: Hooks = on => {
         errands: await read($, errands),
         newTodo: await read($, newTodo),
         todoParts: await read($, todoParts),
+        sessions: await read($, sessions),
       }
     const actions: Actions = {
         go: s => void goTo($, s),

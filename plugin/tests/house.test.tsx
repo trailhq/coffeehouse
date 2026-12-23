@@ -216,7 +216,7 @@ type Call = { tool: string; args: Record<string, unknown> }
 // `opts.steps`: what check-inbox answers other steps (rooms, publish, unlist), when it should.
 // `opts.clock`: the test's mock.clock answers the clock, so a wait (Undo's
 // few seconds) holds until the test moves it on.
-type HouseOpts = { appSessions?: boolean; board?: boolean; surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined; clock?: boolean }
+type HouseOpts = { appSessions?: boolean; board?: boolean; appList?: boolean; surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined; clock?: boolean }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
   // These tests were written for the pane with Activity and Rooms beside
   // Decisions: they have it unless a test keeps a choice of its own.
@@ -271,7 +271,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     filled.push(e.text)
     return { isFilled: true }
   })
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer', 'start', 'join'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })).concat(opts.appSessions ? [{ name: 'mcp__ccd_session__start_session' }] : []).concat(opts.board ? [{ name: 'mcp__claude-artifacts__db_query' }, { name: 'mcp__claude-artifacts__db_write' }] : []) }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer', 'start', 'join'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })).concat(opts.appSessions ? [{ name: 'mcp__ccd_session__start_session' }] : []).concat(opts.appList ? [{ name: 'mcp__ccd_session_mgmt__list_sessions' }] : []).concat(opts.board ? [{ name: 'mcp__claude-artifacts__db_query' }, { name: 'mcp__claude-artifacts__db_write' }] : []) }))
   // What went as a tool call, with the consent it carried.
   const toolCalls: Record<string, unknown>[] = []
   on('tool.call', (_, e) => {
@@ -3260,6 +3260,20 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
+  test(`a todo shows how the session on it is doing, as the app says (${surface})`, async ($, on) => {
+    const feed = { ...FEED, todos: FEED.todos.map(t => (t.key === 'board:61' ? { ...t, sessions: [{ id: 'local_a', title: 'Ship it' }] } : t)) }
+    const rows = [{ sessionId: 'local_a', title: 'x', state: 'working' }, { sessionId: 'local_other', title: 'Private', state: 'needs_input' }]
+    const { calls } = await house($, on, surface, true, { ...FED, feed } as unknown as Status, { ...FIRST_TIME }, HISTORY, {}, { appList: true, server: () => ({ text: JSON.stringify(rows) }) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    expect(calls.some(c => JSON.stringify(c).includes('list_sessions'))).toBe(true)
+    const t = (await texts(ui)).join(' ')
+    expect(t).toContain('Claude working')
+    expect(t).not.toContain('needs you')
+    expect(t).not.toContain('Private')
+    await ui.unmount()
+  })
+
   test(`a list that names its database is saved there directly: a number in one trip, no agent, no chat (${surface})`, async ($, on) => {
     const spawned: unknown[] = []
     ;(on as any)('agent.spawn', (_: unknown, e: unknown) => (spawned.push(e), { model: 'm' }))
@@ -3290,7 +3304,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await pressKeyed(ui, 'td-board_61-q')
     await pressKeyed(ui, 'td-board_61-work')
     expect(writes()).toHaveLength(2)
-    expect(writes()[1]).toContain('"path":"todos/ship","ifVersion":7,"data":{"status":"doing"}')
+    expect(writes()[1]).toContain('"path":"todos/ship","ifVersion":7,"data":{"status":"doing","agents":[{"sessionId":"local_ab-12"')
     // Refused: it goes back, with why.
     refuse.next = true
     await pressKeyed(ui, 'td-board_61-sub')

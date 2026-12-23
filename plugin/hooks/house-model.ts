@@ -177,10 +177,11 @@ export type Actions = {
 // todo added, marked done, moved, or in review and moved on; a subtask added,
 // ticked or unticked. `title` is the todo's, `sub` the subtask's and `n` its
 // place in the list, `text` what the agent that saves it is asked to do.
-export type Change = { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string }
+export type Change = { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; chat?: string }
 // `batch` is the one trip it goes to the list in, from `sentAt`; `num` the
 // number a new todo got there.
 export type Errand = Change & { quiet?: true; num?: string; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }
+export type Sessions = Record<string, 'working' | 'needs' | 'finished' | 'stopped' | 'idle'>
 export type TodoPart = 'move' | 'sub'
 export type WorkStarted = { key: string; chat: string; at: number }
 export type HouseData = {
@@ -256,6 +257,8 @@ export type HouseData = {
   errands?: Errand[]
   newTodo?: boolean
   todoParts?: string[]
+  // How the person's sessions are doing, by id; null where the app can't say.
+  sessions?: Sessions | null
 }
 
 // look: the character a teammate picked, as the relay last showed it.

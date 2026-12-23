@@ -318,6 +318,7 @@ export function agentsWaitingOf(s: Pick<Status, 'agentsWaiting'>): AgentWaiting[
 // and nothing it can't use. check-inbox read it so already; this holds the
 // pane to it whatever printed the status. Null without one.
 const FEED_KEY = /^[^\u0000-\u001f\u007f]{1,300}$/
+const CHAT_ID = /^local_[A-Za-z0-9-]{1,64}$/
 export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
   const f = s.feed as { sources?: unknown; todos?: unknown; decisions?: unknown } | undefined
   if (!f || typeof f !== 'object') return null
@@ -354,9 +355,10 @@ export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
     const left = Array.isArray(x.left) ? x.left.slice(0, 20).map(o => text(o, 200)).filter((o): o is string => Boolean(o)) : []
     const subtasks = list(x.subtasks, 60).flatMap(s => {
       const name = text(s.title, 200)
-      return name ? [{ title: name, done: s.done === true }] : []
+      return name ? [{ title: name, done: s.done === true, ...(typeof s.session === 'string' && CHAT_ID.test(s.session) ? { session: s.session } : {}) }] : []
     })
-    return [{ key, source, title, status, mine: x.mine !== false, ...(next ? { next } : {}), ...(left.length ? { left } : {}), ...(subtasks.length ? { subtasks } : {}), ...(num_ ? { num: num_ } : {}), ...(note ? { note } : {}), ...(due ? { due } : {}), ...(priority !== null ? { priority } : {}), ...(link ? { link } : {}), ...(owners.length ? { owners } : {}), ...(steps ? { steps } : {}) }]
+    const sessions = list(x.sessions, 8).flatMap(s => (typeof s.id === 'string' && CHAT_ID.test(s.id) ? [{ id: s.id, title: text(s.title, 120) ?? '' }] : []))
+    return [{ key, source, title, status, mine: x.mine !== false, ...(next ? { next } : {}), ...(left.length ? { left } : {}), ...(subtasks.length ? { subtasks } : {}), ...(sessions.length ? { sessions } : {}), ...(num_ ? { num: num_ } : {}), ...(note ? { note } : {}), ...(due ? { due } : {}), ...(priority !== null ? { priority } : {}), ...(link ? { link } : {}), ...(owners.length ? { owners } : {}), ...(steps ? { steps } : {}) }]
   })
   const decisions: FeedDecision[] = list(f.decisions, 100).flatMap(x => {
     const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null

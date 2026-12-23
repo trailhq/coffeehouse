@@ -30,6 +30,10 @@
 // file or another. A file with `todos`, even an empty one, is a list a new
 // todo can go on (`list` in what this returns).
 //
+// `sessions`: the person's own sessions in the Claude desktop app that work on
+// a todo, `[{ "id": "local_…", "title": "…" }]`; a subtask's is its `session`.
+// The pane asks the app how each is doing.
+//
 // A list kept in a claude.ai artifact's database can say so:
 //
 //     "db": { "artifact": "<its id>", "collection": "todos", "me": "sam" }
@@ -92,6 +96,9 @@ function keyOf(file, id, title) {
   return `${file}:${line(id, 64) || line(title, 64)}`;
 }
 
+const CHAT = /^local_[A-Za-z0-9-]{1,64}$/;
+const chatOf = (v) => (typeof v === "string" && CHAT.test(v) ? v : null);
+
 function todoOf(file, source, t) {
   if (!t || typeof t !== "object") return null;
   const title = line(t.title, 200);
@@ -100,8 +107,9 @@ function todoOf(file, source, t) {
   const owners = (Array.isArray(t.owners) ? t.owners : []).map((o) => line(o, 40)).filter(Boolean).slice(0, 8);
   const subtasks = (Array.isArray(t.subtasks) ? t.subtasks : [])
     .slice(0, MAX_SUBTASKS)
-    .map((s) => ({ title: line(s?.title, 160), done: s?.done === true }))
+    .map((s) => ({ title: line(s?.title, 160), done: s?.done === true, ...(chatOf(s?.session) && { session: s.session }) }))
     .filter((s) => s.title);
+  const sessions = (Array.isArray(t.sessions) ? t.sessions : []).filter((s) => chatOf(s?.id)).slice(0, 8).map((s) => ({ id: s.id, title: line(s.title, 120) ?? "" }));
   const done = subtasks.length ? subtasks.filter((s) => s.done).length : Number.isInteger(t.steps?.done) ? t.steps.done : null;
   const total = subtasks.length || (Number.isInteger(t.steps?.total) ? t.steps.total : null);
   const left = (subtasks.length ? subtasks.filter((s) => !s.done).map((s) => s.title) : (Array.isArray(t.left) ? t.left : []).map((o) => line(o, 160)).filter(Boolean)).slice(0, MAX_LEFT);
@@ -121,6 +129,7 @@ function todoOf(file, source, t) {
     ...(line(t.next, 160) && { next: line(t.next, 160) }),
     ...(left.length && { left }),
     ...(subtasks.length && { subtasks }),
+    ...(sessions.length && { sessions }),
   };
 }
 
@@ -166,10 +175,12 @@ function todosFromDocs(docs, me, before) {
       if (!mine && t.watch !== true) return [];
       const running = (s) => Array.isArray(t.agents) && t.agents.some((a) => a?.status === s);
       const status = STATUS.has(t.status) ? t.status : running("needs you") ? "review" : running("running") ? "doing" : mine ? "todo" : "waiting";
-      const subtasks = (Array.isArray(t.subtasks) ? t.subtasks : []).map((s) => ({ title: line(s?.title, 160), done: s?.done === true }));
+      const subtasks = (Array.isArray(t.subtasks) ? t.subtasks : []).map((s) => ({ title: line(s?.title, 160), done: s?.done === true, ...(chatOf(s?.session) && { session: s.session }) }));
+      const sessions = (Array.isArray(t.agents) ? t.agents : []).filter((a) => chatOf(a?.sessionId) && a.status !== "done").map((a) => ({ id: a.sessionId, title: line(a.title, 120) ?? "" }));
+      const steps = (l) => JSON.stringify((l ?? []).map((s) => [s.title, s.done]));
       const old = was.get(numberOf(t.num));
-      const same = old?.next && old.status === status && JSON.stringify(old.subtasks ?? []) === JSON.stringify(subtasks);
-      return [{ id: numberOf(t.num), num: numberOf(t.num), title: t.title, status, owners, mine, ...(t.note && { note: line(t.note, 200) }), ...(t.due && { due: t.due }), ...(Number.isInteger(t.priority) && { priority: t.priority }), ...(t.link && { link: t.link }), ...(subtasks.length && { subtasks }), ...(same && { next: old.next }) }];
+      const same = old?.next && old.status === status && steps(old.subtasks) === steps(subtasks);
+      return [{ id: numberOf(t.num), num: numberOf(t.num), title: t.title, status, owners, mine, ...(t.note && { note: line(t.note, 200) }), ...(t.due && { due: t.due }), ...(Number.isInteger(t.priority) && { priority: t.priority }), ...(t.link && { link: t.link }), ...(subtasks.length && { subtasks }), ...(sessions.length && { sessions }), ...(same && { next: old.next }) }];
     })
     .sort((a, b) => Number(a.num) - Number(b.num));
 }

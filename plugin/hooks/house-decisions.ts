@@ -45,7 +45,7 @@
 // terminal says where that session is instead.
 
 import type { AgentWaiting, Feed, FeedDecision, FeedSource, FeedTodo, Move } from '../types'
-import type { Action, Actions, Ctx, Change, Errand, Faceable, HouseData, TodoPart, WorkStarted } from './house-model'
+import type { Action, Actions, Ctx, Change, Errand, Faceable, HouseData, Sessions, TodoPart, WorkStarted } from './house-model'
 import { action, backAction, keyOf, mainActOf } from './house-model'
 import { initialsOf, seatOf } from './house-scene'
 import { preview } from './room-scene'
@@ -429,7 +429,7 @@ function liveErrands(c: Ctx, now = Date.now()): Errand[] {
   })
 }
 
-const subsOf = (t: FeedTodo) => t.subtasks ?? (t.left ?? []).map(title => ({ title, done: false }))
+const subsOf = (t: FeedTodo): NonNullable<FeedTodo['subtasks']> => t.subtasks ?? (t.left ?? []).map(title => ({ title, done: false }))
 
 // A todo with one change of the person's made to it.
 function changed(t: FeedTodo, e: Errand): FeedTodo {
@@ -687,6 +687,10 @@ export type TodoRow = {
   // Opened: its subtasks, done ones too, in the list's order, and the box for
   // a new one.
   subs: SubRow[]
+  // The sessions on it: the most pressing one's words for its line (none
+  // while all are idle), and opened, each that is on no subtask.
+  agent: { state: Sessions[string]; words: string } | null
+  agents: AgentOn[]
   // Opened, in review: what it waits on the person for, in its own words.
   asks: string | null
   addSub: Action | null
@@ -695,7 +699,13 @@ export type TodoRow = {
   // Where it can be moved, once Move to is pressed.
   moves: Action[]
 }
-export type SubRow = { k: string; title: string; done: boolean; toggle: Action }
+export type SubRow = { k: string; title: string; done: boolean; toggle: Action; agent: AgentOn | null }
+// A session of the person's on a todo or a subtask: how it is doing, and the
+// press that opens it.
+export type AgentOn = { state: Sessions[string]; words: string; title: string; open: Action }
+const DOING: Record<Sessions[string], string> = { needs: 'Claude needs you', stopped: 'Claude stopped', working: 'Claude working', finished: 'Claude finished', idle: 'Claude idle' }
+// What calls for the person first, first.
+const PRESSING = Object.keys(DOING)
 export type TodoState = 'todo' | 'doing' | 'review' | 'waiting'
 export type TodoGroup = { k: string; title: string; state: TodoState; rows: TodoRow[] }
 // `create`: a new todo, which starts in the prompt too. Null with no list to
@@ -765,20 +775,31 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     const due = dueOf(t.due, now)
     const open = d.todoOpen === t.key
     const acts: Action[] = []
-    acts.push(action(`${k}-work`, `Work on “${t.title}” with your Claude`, workWords(c, hiddenTodo(t)), undefined, () => act.startWork({ key: hiddenTodo(t), title: t.title, text: feedPrompt(t, true), ...(t.mine && t.status !== 'doing' ? { move: moveOf(c, t, 'doing') } : {}) })))
     if (t.link && !isGitHub(t.link)) acts.push(action(`${k}-open`, `${openWords(t.link)}, for “${t.title}”`, openWords(t.link), undefined, () => act.openLink(t.link!)))
     acts.push(action(`${k}-done`, `Mark “${t.title}” done`, 'Mark done', undefined, () => act.saveTodo({ kind: 'done', title: t.title, key: t.key, text: `Mark my todo${t.num ? ` #${t.num}` : ''} “${t.title}” done in ${listOf(c, t.source, t.link)}` })))
     acts.push(action(`${k}-hide`, `Hide “${t.title}” here`, 'Hide', undefined, () => act.feedHide(t.key, 'todo')))
     // Its name to the agent that saves a change to it.
     const it = nameOf(t)
     const at = listOf(c, t.source, t.link)
+    const on = (id: string, title: string, ak: string): AgentOn[] => {
+      const state = d.sessions?.[id]
+      return state ? [{ state, words: DOING[state], title: same(title, t.title) ? '' : title, open: action(ak, `${DOING[state]}: open the session on “${title || t.title}”`, 'Open the session', undefined, () => act.openChat(id)) }] : []
+    }
+    const inSubs = new Set(subsOf(t).filter(s => !s.done).map(s => s.session))
+    const started = workOf(d.workStarted, hiddenTodo(t), now)?.chat
+    const ids = [...(t.sessions ?? []), ...(started && !t.sessions?.some(s => s.id === started) ? [{ id: started, title: t.title }] : [])]
+    const byPress = (a: { state: string }, b: { state: string }) => PRESSING.indexOf(a.state) - PRESSING.indexOf(b.state)
+    const agents = ids.filter(s => !inSubs.has(s.id)).flatMap((s, i) => on(s.id, s.title, `${k}-chat-${i + 1}`)).sort(byPress)
+    const top = [...agents, ...subsOf(t).flatMap(s => (s.session && !s.done ? on(s.session, s.title, '') : []))].sort(byPress)[0]
     const has = (part: TodoPart) => open && (d.todoParts ?? []).includes(`${part}|${t.key}`)
+    acts.unshift(agents[0] ? action(`${k}-work`, agents[0].open.label, 'Open the session', undefined, agents[0].open.run) : action(`${k}-work`, `Work on “${t.title}” with your Claude`, workWords(c, hiddenTodo(t)), undefined, () => act.startWork({ key: hiddenTodo(t), title: t.title, text: feedPrompt(t, true), ...(t.mine && (t.status !== 'doing' || sourceOf(feed ?? null, t)?.db) ? { move: moveOf(c, t, 'doing') } : {}) })))
     if (t.mine) acts.splice(1, 0, action(`${k}-move`, `Move “${t.title}”`, 'Move to', undefined, () => act.toggleTodoPart('move', t.key)))
     const moves = has('move') ? (Object.keys(GROUPS) as TodoState[]).filter(to => to !== t.status).map(to => action(`${k}-to-${to}`, `Move “${t.title}” to ${GROUPS[to]}`, GROUPS[to], undefined, () => act.saveTodo(moveOf(c, t, to)))) : []
     const subs: SubRow[] = open ? subsOf(t).map((s, i) => ({
       k: `${k}-s-${i + 1}`,
       title: s.title,
       done: s.done,
+      agent: (s.session && !s.done ? on(s.session, s.title, `${k}-s-${i + 1}-chat`)[0] : null) ?? null,
       toggle: action(`${k}-s-${i + 1}`, `${s.done ? 'Untick' : 'Tick off'} “${s.title}”`, s.done ? 'Untick' : 'Tick off', undefined, () => act.saveTodo({ kind: s.done ? 'sub-undone' : 'sub-done', title: t.title, key: t.key, sub: s.title, ...(t.subtasks ? { n: i + 1 } : {}), text: `${s.done ? 'Untick' : 'Tick off'} the subtask${t.subtasks ? ` ${i + 1},` : ''} “${s.title}”${t.subtasks ? ',' : ''} of ${it} in ${at}` })),
     })) : []
     const others = othersOf(t)
@@ -814,6 +835,8 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}${xs.length ? `, ${waiting(xs.length)}` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
       saving: errands.some(e => slow(e, now) && (e.key === t.key || e.key === reviewId(t))),
       subs,
+      agent: top && top.state !== 'idle' ? { state: top.state, words: top.words } : null,
+      agents: open ? agents : [],
       asks: open && groupOf(t) === 'review' ? (xs.map(x => x.title).find(x => x !== t.title && !subs.some(s => s.title === x)) ?? t.note ?? null) : null,
       addSub: open ? action(`${k}-sub`, `Add a subtask to “${t.title}”`, 'Add subtask', undefined, () => act.toggleTodoPart('sub', t.key)) : null,
       subBox: has('sub') ? { key: `${k}-sub-title`, placeholder: 'What’s the subtask?', submit: title => (title.trim() ? act.saveTodo({ kind: 'sub-add', title: t.title, key: t.key, sub: title.trim(), text: `Add the subtask “${title.trim()}” to ${it} in ${at}, after its other subtasks` }) : act.toggleTodoPart('sub', t.key)) } : null,

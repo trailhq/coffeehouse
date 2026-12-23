@@ -401,6 +401,12 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
   )
   const add = m.create ? press(m.create.id, m.create.label, m.create.run, <Text size="footnote" dimColor hover={{ color: 'text' }}>{`+ ${m.create.name}`}</Text>) : null
   const quiet = (a: Action, words: string) => press(a.id, a.label, a.run, <Text size="footnote" dimColor hover={{ color: 'text' }}>{words}</Text>)
+  // A session of the person's on it, and how it is doing.
+  const doing = (key: string, a: { state: string; words: string }) => (
+    <Box key={`${key}-doing`} flexDirection="row" gap="xs" flexShrink={0}>
+      <Text size="footnote" {...(a.state === 'needs' || a.state === 'stopped' ? { color: 'warning' } : a.state === 'working' ? { color: 'claude' } : { dimColor: true })}>{`✻ ${a.words}`}</Text>
+    </Box>
+  )
   // A subtask: its circle is the press that ticks it off, or unticks it.
   const sub = (s: SubRow) => (
     <Box key={`${s.k}-row`} flexDirection="row" alignItems="flex-start" minWidth={0}>
@@ -410,10 +416,12 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
         </Button>
       </Box>
       <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" wrap="wrap" dimColor={s.done}>{s.title}</Text></Box>
+      {s.agent ? <Box key={`${s.k}-on`} flexShrink={0} paddingLeft={1}>{press(s.agent.open.id, s.agent.open.label, s.agent.open.run, doing(s.k, s.agent))}</Box> : null}
     </Box>
   )
   const opened = (r: TodoRow) => (
     <Box key={`${r.k}-opened`} flexDirection="column" gap="md" paddingLeft={3} paddingBottom="xs" minWidth={0}>
+      {r.agents.map(a => press(a.open.id, a.open.label, a.open.run, <Box flexDirection="row" gap="sm" minWidth={0}>{doing(a.open.id, a)}{a.title ? <Box flexShrink={1} minWidth={0}><Text size="footnote" dimColor wrap="truncate-end">{a.title}</Text></Box> : null}</Box>))}
       {r.asks ? <Text key={`${r.k}-asks`} size="footnote" wrap="wrap">{`Waiting on you: ${r.asks}`}</Text> : null}
       {!r.asks && !r.subs.length && (r.next || r.note) ? <Text key={`${r.k}-next`} size="footnote" dimColor wrap="wrap">{r.next ?? r.note}</Text> : null}
       <Box key={`${r.k}-ll`} flexDirection="column" gap="xs">
@@ -446,6 +454,7 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
             <Box flexGrow={1} flexShrink={1} minWidth={0}><Text {...(r.open ? { weight: 'semibold' as const } : {})} wrap={r.open ? 'wrap' : 'truncate-end'}>{r.title}</Text></Box>
           </Box>
           {r.saving ? <Box flexShrink={0}><Text size="footnote" dimColor>Still saving…</Text></Box> : null}
+          {r.agent && !r.open ? doing(r.k, r.agent) : null}
           {r.priority !== null ? <Box flexShrink={0}><Text size="footnote" dimColor>{`P${r.priority}`}</Text></Box> : null}
           {r.steps && !r.open ? <Box flexShrink={0}><Text size="footnote" dimColor>{`${r.steps.done}/${r.steps.total}`}</Text></Box> : null}
           {r.due ? <Box flexShrink={0}><Text size="footnote" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.due}</Text></Box> : null}

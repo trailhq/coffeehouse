@@ -361,12 +361,14 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
         {r.num ? <Text size="footnote" dimColor>{`#${r.num}`}</Text> : null}
         {r.due ? <Text size="footnote" {...(r.hot ? { color: 'error', weight: 'semibold' as const } : { dimColor: true })}>{r.due}</Text> : null}
         {r.sub ? <Text size="footnote" dimColor>{r.sub}</Text> : null}
+        {r.agent && !r.open ? <Text size="footnote" color={r.agent.state === 'working' ? 'claude' : 'warning'}>{`✻ ${r.agent.words}`}</Text> : null}
         {r.saving ? <Text size="footnote" dimColor>Still saving…</Text> : null}
       </Box>
       {r.open ? (
         <Box key={`${r.k}-opened`} flexDirection="column">
+          {r.agents.map(a => rowPress(a.open.id, a.open.label, a.open.run, <Text wrap="truncate-end">{`✻ ${a.words}${a.title ? ` · ${a.title}` : ''}`}</Text>))}
           {r.subs.length ? label(`${r.k}-lh`, 'Subtasks') : null}
-          {r.subs.map(sub)}
+          {r.subs.flatMap(s => [sub(s), s.agent ? rowPress(s.agent.open.id, s.agent.open.label, s.agent.open.run, <Text>{`    ✻ ${s.agent.words}`}</Text>) : null])}
           {r.subBox && Input ? <Input key={r.subBox.key} placeholder={r.subBox.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => r.subBox!.submit(value)} /> : null}
           {toolWords(`${r.k}-more`, [r.subBox ? null : r.addSub])}
           {toolWords(`${r.k}-tools`, r.acts)}

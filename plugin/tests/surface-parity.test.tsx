@@ -131,7 +131,7 @@ const MANY = {
   __kept: { houseAllTabs: false },
 } as unknown as Status
 const TWO_TABS = { ...DECIDING, feed: FEED, __kept: { houseAllTabs: false } } as unknown as Status
-const SUBTASKS = { ...TWO_TABS, feed: { ...FEED, todos: FEED.todos.map(t => (t.key === 'board:61' ? { ...t, subtasks: [{ title: 'Write it', done: true }, { title: 'Ship it', done: false }] } : t)) } } as unknown as Status
+const SUBTASKS = { ...TWO_TABS, feed: { ...FEED, todos: FEED.todos.map(t => (t.key === 'board:61' ? { ...t, subtasks: [{ title: 'Write it', done: true }, { title: 'Ship it', done: false, session: 'local_s' }], sessions: [{ id: 'local_t', title: 'Plan it' }] } : t)) } } as unknown as Status
 // A hand-over of the coffeehouse: offered to you, and your own offer waiting.
 const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
 const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status
@@ -177,8 +177,8 @@ async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, co
     return ran(JSON.stringify(status))
   })
   on('prompt.fill', () => ({ isFilled: true }))
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
-  on('mcp.call', () => ({ value: { content: [{ type: 'text', text: 'Sent.' }], isError: false } }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })).concat([{ name: 'mcp__ccd_session_mgmt__list_sessions' }]) }))
+  on('mcp.call', (_, e) => ({ value: { content: [{ type: 'text', text: JSON.stringify(e).includes('list_sessions') ? JSON.stringify([{ sessionId: 'local_s', state: 'working' }, { sessionId: 'local_t', state: 'needs_input' }]) : 'Sent.' }], isError: false } }))
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: [surface] }))

@@ -75,7 +75,7 @@ test("a list's own database refills its todos, and nothing else in its file, onl
   const docs = [
     doc({ num: 3, title: "Watched", owners: ["kim"], watch: true }),
     doc({ num: 1, title: "Renamed", owners: ["sam"], status: "todo", subtasks: [] }),
-    doc({ num: 2, title: "Agent on it", owners: ["sam", "kim"], agents: [{ status: "running" }], subtasks: [{ title: "A", done: true }, { title: "B" }] }),
+    doc({ num: 2, title: "Agent on it", owners: ["sam", "kim"], agents: [{ status: "running", sessionId: "local_a", title: "On it" }, { status: "done", sessionId: "local_b" }, { status: "idle", sessionId: "../x" }], subtasks: [{ title: "A", done: true }, { title: "B", session: "local_a" }] }),
     doc({ num: 4, title: "Theirs", owners: ["kim"] }),
     doc({ num: 5, title: "Done", owners: ["sam"], done: true }),
   ];
@@ -83,6 +83,8 @@ test("a list's own database refills its todos, and nothing else in its file, onl
   const f = readFeed(home);
   assert.deepEqual(f.todos.map((t) => [t.num, t.title, t.status, t.mine, t.next, t.steps]), [["1", "Renamed", "todo", true, "Call Alex", undefined], ["2", "Agent on it", "doing", true, undefined, { done: 1, total: 2 }], ["3", "Watched", "waiting", false, undefined, undefined]]);
   assert.equal(f.decisions[0].title, "Keep me");
+  assert.deepEqual(f.todos[1].sessions, [{ id: "local_a", title: "On it" }]);
+  assert.deepEqual(f.todos[1].subtasks.map((s) => s.session), [undefined, "local_a"]);
   assert.equal(f.sources.find((s) => s.id === "board").updatedAt, T);
   // Read before what is there now: left alone. So is a list that didn't ask.
   assert.equal(writeFeedTodos(home, "board", [], T - 1), false);

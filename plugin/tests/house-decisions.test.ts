@@ -653,6 +653,28 @@ test('an opened todo moves, and shows there at once, until its list says otherwi
   expect(find(theirs, 'Theirs, late').r.acts.map(a => a.name)).not.toContain('Move to')
 })
 
+test('a session at work shows on its todo or subtask, the most pressing first, and opens from there', () => {
+  const { did, act } = recorder()
+  const T = { key: 'board:9', source: 'Todo board', num: '9', title: 'Ship', status: 'todo', mine: true, sessions: [{ id: 'local_a', title: 'Ship' }, { id: 'local_b', title: 'Read the docs' }, { id: 'local_gone', title: 'Old' }], subtasks: [{ title: 'Write it', done: false, session: 'local_b' }, { title: 'Test it', done: true, session: 'local_c' }] }
+  const row = (sessions: HouseData['sessions'], over: Partial<HouseData> = {}) => todosModel(contextOf(data({ ...STATUS, feed: { ...FEED, decisions: [], todos: [T] } } as unknown as Status, { todoOpen: 'board:9', sessions, ...over })), act, NOW).groups[0]!.rows[0]!
+  const r = row({ local_a: 'working', local_b: 'needs', local_c: 'working' })
+  expect(r.agent).toEqual({ state: 'needs', words: 'Claude needs you' })
+  // One on a subtask is there alone; one the app no longer lists, nowhere.
+  expect(r.agents.map(a => [a.words, a.title])).toEqual([['Claude working', '']])
+  expect(r.subs.map(s => s.agent?.words ?? null)).toEqual(['Claude needs you', null])
+  r.subs[0]!.agent!.open.run()
+  expect(did.at(-1)).toEqual(['openChat', 'local_b'])
+  expect(r.acts[0]!.name).toBe('Open the session')
+  r.acts[0]!.run()
+  expect(did.at(-1)).toEqual(['openChat', 'local_a'])
+  // All idle: opened only. No app to ask: nothing, and work can start.
+  expect([row({ local_a: 'idle' }).agent, row({ local_a: 'idle' }).agents[0]!.words]).toEqual([null, 'Claude idle'])
+  expect([row(null).agent, row(null).agents, row(null).acts[0]!.name]).toEqual([null, [], 'Work on it'])
+  // One started here is on it before the list says so.
+  const mine = row({ local_new: 'working' }, { workStarted: [{ key: 'td|board:9', chat: 'local_new', at: NOW }] })
+  expect(mine.agent?.words).toBe('Claude working')
+})
+
 test('an opened todo in review says what it waits on the person for', () => {
   const { act } = recorder()
   const T = { key: 'board:9', source: 'Todo board', num: '9', title: 'Ship', status: 'review', mine: true, note: 'Draft is up', subtasks: [{ title: 'Write it', done: false }], left: ['Write it'], steps: { done: 0, total: 1 } }
@@ -699,6 +721,10 @@ test('a change becomes the fields it writes on the list’s own document, and no
   const doc = { title: 'T', status: 'todo', done: false, subtasks: [{ title: 'A', done: true, link: 'https://example.com' }, { title: 'B  long one', done: false }] }
   expect(fieldsOf(e({ to: 'waiting' }), doc, NOW)).toEqual({ status: 'waiting' })
   expect(fieldsOf(e({ to: 'todo' }), doc, NOW)).toBe(null)
+  // The session that took it on is kept beside it, once.
+  const on = { sessionId: 'local_a', title: 'T', status: 'running' }
+  expect(fieldsOf(e({ to: 'doing', chat: 'local_a' }), doc, NOW)).toEqual({ status: 'doing', agents: [on] })
+  expect(fieldsOf(e({ to: 'doing', chat: 'local_a' }), { ...doc, status: 'doing', agents: [on] }, NOW)).toBe(null)
   expect(fieldsOf(e({ kind: 'done' }), doc, new Date(2026, 11, 2, 12).getTime())).toEqual({ done: true, doneAt: '2026-12-02', status: 'done' })
   expect(fieldsOf(e({ kind: 'moved' }), { ...doc, status: 'review' }, NOW)).toEqual({ status: 'doing' })
   // Added last, ticked in place, the rest of each as it was; a title the
