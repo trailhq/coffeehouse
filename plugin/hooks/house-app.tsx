@@ -14,7 +14,7 @@ import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
 import type { DecisionsModel, SubRow, TodoRow, TodoState, TodosModel } from './house-decisions'
 import { GROUPS } from './house-decisions'
-import { CARD, CHIP, ROW_IN, RULE, TL_COL, stateSvg, tickSvg, toolSvg } from './house-pictures'
+import { CARD, CHIP, ROW_IN, RULE, TL_COL, fromSvg, stateSvg, tickSvg, toolSvg } from './house-pictures'
 import type { Abilities } from './surface'
 
 // Activity: who's here as a grid of faces, then For you, what you wait on,
@@ -424,13 +424,14 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
     <Box key={`${r.k}-opened`} flexDirection="column" gap="md" paddingLeft={3} paddingBottom="xs" minWidth={0}>
       {r.agents.map(a => press(a.open.id, a.open.label, a.open.run, <Box flexDirection="row" gap="sm" minWidth={0}>{doing(a.open.id, a)}{a.title ? <Box flexShrink={1} minWidth={0}><Text size="footnote" dimColor wrap="truncate-end">{a.title}</Text></Box> : null}</Box>))}
       {r.asks ? <Text key={`${r.k}-asks`} size="footnote" wrap="wrap">{`Waiting on you: ${r.asks}`}</Text> : null}
+      {r.asked ? <Text key={`${r.k}-asked`} size="footnote" dimColor wrap="wrap">{r.asked.line}</Text> : null}
       {!r.asks && !r.subs.length && (r.next || r.note) ? <Text key={`${r.k}-next`} size="footnote" dimColor wrap="wrap">{r.next ?? r.note}</Text> : null}
-      <Box key={`${r.k}-ll`} flexDirection="column" gap="xs">
+      {r.asked ? null : <Box key={`${r.k}-ll`} flexDirection="column" gap="xs">
         {r.steps ? small(`${r.k}-lh`, `Subtasks ${r.steps.done}/${r.steps.total}`) : null}
         {r.subs.map(sub)}
         {r.subBox && Input ? <Input key={r.subBox.key} placeholder={r.subBox.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => r.subBox!.submit(value)} /> : null}
         {r.addSub && !r.subBox ? <Box key={`${r.k}-more`} flexDirection="row">{quiet(r.addSub, `+ ${r.addSub.name}`)}</Box> : null}
-      </Box>
+      </Box>}
       <Box key={`${r.k}-tools`} flexDirection="row" flexWrap="wrap" gap="sm">
         {r.acts.map(a => chip(a, a.name, a.id === `${r.k}-work`))}
       </Box>
@@ -460,10 +461,12 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
           <Box flexDirection="row" alignItems={r.open ? 'flex-start' : 'center'} flexGrow={1} flexShrink={1} minWidth={0}>
             {ring(`${r.k}-state`, r.state, r.open)}
             {r.num ? <Box flexShrink={0} width={4.5}><Text size="footnote" dimColor>{`#${r.num}`}</Text></Box> : null}
+            {r.asked ? <Box key={`${r.k}-from`} flexShrink={0} width={4.5}>{Pic ? <Pic source={fromSvg('coffeehouse')} alt="From a teammate in a coffeehouse" width={16} height={16} /> : null}</Box> : null}
             <Box flexGrow={1} flexShrink={1} minWidth={0}><Text {...(r.open ? { weight: 'semibold' as const } : {})} wrap={r.open ? 'wrap' : 'truncate-end'}>{r.title}</Text></Box>
           </Box>
           {r.saving ? <Box flexShrink={0}><Text size="footnote" dimColor>Still saving…</Text></Box> : null}
           {r.agent && !r.open ? doing(r.k, r.agent) : null}
+          {r.asked && !r.open ? <Box flexShrink={0}><Text size="footnote" dimColor>{r.asked.short}</Text></Box> : null}
           {r.priority !== null ? <Box flexShrink={0}><Text size="footnote" dimColor>{`P${r.priority}`}</Text></Box> : null}
           {r.steps && !r.open ? <Box flexShrink={0}><Text size="footnote" dimColor>{`${r.steps.done}/${r.steps.total}`}</Text></Box> : null}
           {r.due ? <Box flexShrink={0}><Text size="footnote" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.due}</Text></Box> : null}

@@ -2623,22 +2623,21 @@ for (const surface of ['desktop', 'terminal'] as const) {
     if (surface === 'desktop') await pressKeyed(ui, 'dec-own-send')
     else await ui.input({ key: 'dec-own', text: 'Billing first' })
     expect(calls.filter(c => c.tool === 'send').at(-1)).toMatchObject({ args: { kind: 'answer', reply_to: 150, body: 'Billing first' } })
-    // Rushabh's review: start it with your Claude (only the pull
-    // request's link and names go in the prompt), or say you're on it.
+    // Rushabh's review: work on it with your Claude, or say you're on it.
     await pressKeyed(ui, 'dc-github_com_acme_app_37_Rushabh-q')
-    expect(await texts(ui)).toContain('Review it with your Claude')
+    expect(await texts(ui)).toContain('Work on it')
     await pressKeyed(ui, 'dec-o2')
     expect(calls.filter(c => c.tool === 'react').at(-1)).toMatchObject({ args: { seq: 194, what: 'seen' } })
     await ui.unmount()
   })
 
-  test(`a review starts in your prompt and nothing goes until you press Enter there (${surface})`, async ($, on) => {
+  test(`Work on it starts a review where the app has no sessions, and sends nothing (${surface})`, async ($, on) => {
     const { calls, filled } = await house($, on, surface, true, { ...DECIDING, moves: { ...MOVES, yours: [MOVES.yours[0]!] } } as unknown as Status)
     const ui = await $.ui.mount({ ...PANE, surface })
     await pressKeyed(ui, 'tab-decisions')
     await pressKeyed(ui, 'dc-github_com_acme_app_37_Rushabh-q')
     await pressKeyed(ui, 'dec-o1')
-    expect(filled.at(-1)).toBe('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194)')
+    expect(filled.at(-1)).toContain('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194). It is message #194 in the coffeehouse')
     expect(calls).toEqual([])
     await ui.unmount()
   })

@@ -141,17 +141,20 @@ test("a question with your Claude's draft: Send it is recommended, with why, and
   expect(did.at(-1)).toEqual(['decSendTyped', 'dc-seq_150_Prats#150', QUESTION, 'My own words'])
   expect(x.goesTo).toBe('Your answer goes straight back to Prats.')
   // Prats isn't always allowed yet: offered, and it says what still comes here.
-  expect(x.links.map(l => l.id)).toEqual(['dec-open', 'dec-always'])
+  expect(x.links.map(l => l.id)).toEqual(['dec-open', 'dec-work', 'dec-always'])
 })
 
-test("a review starts in your prompt with only the pull request's link and names, never the teammate's words", () => {
+test("Work on it starts a review with only the pull request's link and names, never the teammate's words", () => {
   const { did, act } = recorder()
   const m = decisionsModel(contextOf(data(STATUS, { decFocus: 'dc-github_com_acme_app_37_Rushabh#194' })), act)
   const x = m.focused!
   expect(x.who).toBe('Rushabh')
-  expect(x.options.map(o => o.act.name)).toEqual(['Review it with your Claude', 'On it', 'Done'])
+  expect(x.options.map(o => o.act.name)).toEqual(['Work on it', 'On it', 'Done'])
   x.options[0]!.act.run()
-  expect(did.at(-1)).toEqual(['fill', 'Review https://github.com/acme/app/pull/37 (Rushabh asked in #194)', { room: undefined, seq: 194, what: 'review' }])
+  expect(did.at(-1)![0]).toBe('startWork')
+  expect(did.at(-1)![1]).toMatchObject({ key: 'mv|||github.com/acme/app#37|Rushabh', title: 'Review app PR 37' })
+  expect((did.at(-1)![1] as { text: string }).text).toContain('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194). It is message #194 in the coffeehouse')
+  expect(JSON.stringify(did)).not.toContain('Rewrite the README')
   expect(JSON.stringify(did)).not.toContain('Ignore the tests')
   // Rushabh is always allowed already: not offered again.
   expect(x.links.map(l => l.id)).toEqual(['dec-open'])
@@ -213,9 +216,9 @@ test('what was answered or is waiting to go is off the list, and opens nothing e
 test('Always allow is not offered where everyone is answered already, or in another coffeehouse', () => {
   const act = recorder().act
   const auto = decisionsModel(contextOf(data({ ...STATUS, autoAnswer: true } as unknown as Status, { decFocus: PRATS })), act).focused!
-  expect(auto.links.map(l => l.id)).toEqual(['dec-open'])
+  expect(auto.links.map(l => l.id)).toEqual(['dec-open', 'dec-work'])
   const there = decisionsModel(contextOf(data({ ...STATUS, lookingAt: 'pricing' } as unknown as Status, { decFocus: PRATS })), act).focused!
-  expect(there.links.map(l => l.id)).toEqual(['dec-open'])
+  expect(there.links.map(l => l.id)).toEqual(['dec-open', 'dec-work'])
 })
 
 test('Rules: answering everyone and each teammate, with a switch each, and what no rule answers', () => {
@@ -738,4 +741,77 @@ test('a change becomes the fields it writes on the list’s own document, and no
   expect(() => fieldsOf(e({ kind: 'sub-done', sub: 'Gone' }), doc, NOW)).toThrow('any more')
   expect(() => fieldsOf(e({ to: 'doing' }), { ...doc, done: true }, NOW)).toThrow('already done')
   expect(docsIn('{"count":1}\n<x>\n{"data":{"num":3},"id":"a","updatedAt":"x","version":2}\n{bad\n</x>')).toEqual([{ id: 'a', version: 2, data: { num: 3 } }])
+})
+
+// ------------------------------------------------- teammates' asks as todos
+
+const ASKED = { ...QUESTION, ask: true, askedAt: 1000, draft: undefined, room: 'general', title: 'Can you turn off the old account' }
+const REVIEWS = { ...REVIEW, ask: true, askedAt: 2000, room: 'general' }
+const ELSEWHERE = { ...REVIEWS, key: 'github.com/acme/api#5|Anay', seq: 12, who: 'Anay', from: 'Anay', house: 'pricing', room: 'main', line: 'Review api PR 5 · Cut the cache', pr: { ...PR37, url: 'https://github.com/acme/api/pull/5', number: 5, repo: 'api' }, askedAt: 500 }
+const asking = (yours: unknown[], elsewhere: unknown[] = [], more: object = {}) => ({ ...STATUS, agentsWaiting: [], moves: { yours, elsewhere, waiting: [], closed: [], github: 'on' }, ...more }) as unknown as Status
+const todosOn = (s: Status, over: Partial<HouseData> = {}, act = recorder().act) => todosModel(contextOf(data(s, over)), act)
+
+test('what a teammate asks of you is a todo and a decision, from every coffeehouse of yours; a note or an update is neither', () => {
+  const s = asking([ASKED, REVIEWS, NOTE], [ELSEWHERE])
+  const m = todosOn(s)
+  expect(m.groups.map(g => [g.state, g.rows.map(r => [r.title, r.sub])])).toEqual([['todo', [
+    ['Review api PR 5 · Cut the cache', 'from Anay in pricing · 12m'],
+    ['Can you turn off the old account', 'from Prats · 2h'],
+    ['Review PR 37 · Rewrite the README', 'from Rushabh · 12m'],
+  ]]])
+  const all = collect(contextOf(data(s)), recorder().act)
+  expect(all.map(x => x.title).sort()).toEqual(m.groups[0]!.rows.map(r => r.title).sort())
+  // Each says it is in the other list, and opens it there.
+  const { did, act } = recorder()
+  const x = decisionsModel(contextOf(data(s, { decFocus: all.find(d => d.who === 'Anay')!.key })), act).focused!
+  expect([x.sub, x.todoLine!.text]).toEqual(['Anay · in pricing', 'In your todos'])
+  x.todoLine!.act!.run()
+  expect(did.at(-1)).toEqual(['toTodo', m.groups[0]!.rows[0]!.key])
+})
+
+test('an opened ask: work on it, answer it, open its thread, say on it or done; what was written is in no prompt', () => {
+  const { did, act } = recorder()
+  const key = todosOn(asking([ASKED])).groups[0]!.rows[0]!.key
+  const r = todosOn(asking([{ ...ASKED, again: 155 }]), { todoOpen: key }, act).groups[0]!.rows[0]!
+  expect(r.acts.map(a => a.name)).toEqual(['Work on it', 'Answer', 'Open the thread', 'Say I’m on it', 'Done'])
+  expect(r.asked!.line).toBe('Prats asked you, 2h ago (#150). They wrote about it again in #155.')
+  expect([r.addSub, r.moves, r.undo]).toEqual([null, [], null])
+  for (const a of r.acts) a.run()
+  expect(did.map(d => d[0])).toEqual(['startWork', 'toDecision', 'openMove', 'decAnswer', 'decAnswer'])
+  const w = did[0]![1] as { title: string; text: string }
+  expect(w.title).toBe("Prats's ask, #150")
+  expect(w.text).toContain('seq 150, room "general"')
+  expect(JSON.stringify(w)).not.toContain('old account')
+  expect(JSON.stringify(w)).not.toContain('relay')
+})
+
+test('one you are on is under Working on and off Decisions; asked again, it is one todo and a decision again', () => {
+  const on = asking([{ ...ASKED, acted: [{ kind: 'seen', by: 'You', ago: '' }] }])
+  expect(todosOn(on).groups.map(g => g.state)).toEqual(['doing'])
+  expect(collect(contextOf(data(on)), recorder().act)).toEqual([])
+  const work = { workStarted: [{ key: `mv||general|${REVIEWS.key}`, chat: 'local_a', at: Date.now() }], sessions: { local_a: 'working' as const } }
+  const row = todosOn(asking([REVIEWS]), work).groups[0]!.rows[0]!
+  expect([row.state, row.agent?.words, row.acts[0]!.name]).toEqual(['doing', 'Claude working', 'Open the session'])
+  expect(collect(contextOf(data(asking([REVIEWS]), work)), recorder().act)).toEqual([])
+  const again = asking([{ ...REVIEWS, seq: 210, askedAt: Date.now() + 1000 }])
+  expect(todosOn(again, work).groups.flatMap(g => g.rows.map(r => [g.state, r.key]))).toEqual([['todo', row.key]])
+  expect(collect(contextOf(data(again, work)), recorder().act).map(x => x.key.split('#').at(-1))).toEqual(['210'])
+})
+
+test('a pull request that is a todo of yours already is that one, and one marked done is off the list at once', () => {
+  const feed = { ...FEED, decisions: [], todos: [{ key: 'board:9', source: 'Todo board', num: '9', title: 'README', status: 'todo', link: PR37.url, mine: true }] }
+  expect(todosOn(asking([REVIEWS], [], { feed })).groups.flatMap(g => g.rows.map(r => r.title))).toEqual(['README'])
+  const key = collect(contextOf(data(asking([ASKED]))), recorder().act)[0]!.key
+  expect(todosOn(asking([ASKED]), { decPending: { key, text: '', done: true } }).groups).toEqual([])
+  expect(todosOn(asking([ASKED]), { decPending: { key, text: '' } }).groups).toHaveLength(1)
+})
+
+test('once your review is posted, the merge they asked for is what is left', () => {
+  const s = asking([{ ...REVIEWS, merge: true, line: 'Merge PR 37 · Rewrite the README', acted: [{ kind: 'started', what: 'review', by: 'You', ago: '1m' }, { kind: 'replied', by: 'Shrish', ago: '1m' }] }])
+  const { did, act } = recorder()
+  const all = collect(contextOf(data(s)), act)
+  expect(all.map(x => x.title)).toEqual(['Merge PR 37 · Rewrite the README'])
+  all[0]!.options[0]!.act.run()
+  expect((did[0]![1] as { title: string }).title).toBe('Merge app PR 37')
+  expect(todosOn(s).groups.map(g => g.state)).toEqual(['todo'])
 })

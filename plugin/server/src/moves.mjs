@@ -46,6 +46,51 @@ export function firstLine(body, max = 90) {
   return short(s, max);
 }
 
+// What names a thing nobody needs on a list, and may be private: an id, a
+// commit, an address, a mail, a link, a long key.
+const PRIVATE = [
+  /https?:\/\/\S+/g,
+  /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g,
+  /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi,
+  /\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\b/g,
+  /(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}(?:\/\d{1,3})?(?![\w:])/gi,
+  /\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}\b/g,
+  /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/gi,
+];
+
+// An ask as a todo or a decision names it: its first sentence, past the
+// hello, the thanks and the "Sam here." an agent starts with, and with nothing in
+// PRIVATE. The whole message is a press away.
+export function askTitle(body, max = 90) {
+  let s = String(body ?? "").replace(/\s+/g, " ").trim().replace(/\*\*|`/g, "");
+  s = s.replace(/^(?:hi|hey|hello)\b[^,.!:]{0,40}[,.!:]\s*/i, "").replace(/^[A-Z][\w'’ -]{0,40}? here(?:,[^.:]{0,60})?[.:,]\s*/, "").replace(/^(?:thanks|thank you)\b[^.!?]*[.!?]\s+(?=\S)/i, "");
+  for (const re of PRIVATE) s = s.replace(re, "…");
+  s = firstLine(s, 400).replace(/\s*\(\s*…\s*\)/g, "").replace(/(?:…\s*){2,}/g, "… ").trim();
+  if (s.length > max) s = `${s.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
+  return /[A-Za-z]{2}/.test(s) ? s[0].toUpperCase() + s.slice(1) : "";
+}
+
+// A message that puts something to someone: a question, or a review asked
+// for. Anything else is only to read.
+const isAsk = (m) => m.kind === "ask" || m.review?.kind === "request";
+
+// Whether `later`, from whoever asked, takes back the ask numbered `seq`: it
+// names it, and in that sentence, or right after it, says not to, or that it
+// is done. One that only says to wait ("don't merge #7 until ...") doesn't.
+const BACK = /\b(?:(?:do not|don['’]t|no need to|needn['’]t) (?:run|do|start|merge|review|bother|worry|send|answer|take|look)|(?:please )?(?:ignore|disregard)|never ?mind|no longer needed?|not needed any ?more|nothing (?:is )?left (?:for you|to do)|already (?:done|merged|sorted|fixed|handled)|(?:is|are|it['’]s) (?:now )?(?:done|sorted|handled|resolved|cancell?ed|withdrawn)|(?:i['’]m|we['’]re|i am|we are) (?:doing|handling|taking) (?:it|this|that)|withdraw(?:n|ing)?)\b/i;
+const HOLD = /\b(?:until|till|unless|before|yet)\b/i;
+export function takesBack(later, seq) {
+  const said = String(later.body ?? "").replace(/\s+/g, " ").split(/(?<=[.?!])\s+/);
+  const at = said.findIndex((x) => new RegExp(`#${seq}(?!\\d)`).test(x));
+  if (at < 0 || isAsk(later)) return false;
+  return BACK.test(said[at]) && !HOLD.test(said[at]);
+}
+
+// An ask to merge a pull request, not only to review it.
+const MERGE = /\b(?:review(?:ed)?,? (?:and|&|then) merge|merge (?:it|this|only|once|when|if|#\d|(?:the )?(?:PR|pull request)\b|https?:))/i;
+const NOT_MERGE = /\b(?:do not|don['’]t|not to|won['’]t|never) merge\b/i;
+const asksMerge = (m) => isAsk(m) && String(m.body).split(/(?<=[.?!])\s+/).some((x) => MERGE.test(x) && !NOT_MERGE.test(x));
+
 // The repo most of the room's recent pull request links point to, as
 // "host/owner/repo", when it holds at least 60% of them; else null.
 export function roomRepo(messages, last = 200) {
@@ -241,11 +286,31 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     // answered or itself marked done.
     if (!it.ref && it.msgs[0].kind !== "ask" && doneThreads.has(rootOf(it.msgs[0]).seq)) continue;
     const theirs = it.msgs.filter((m) => m.from !== me);
+    // Something put to me by name, and not yet answered: `ask`, with a title
+    // for it and, when they wrote about it again without asking, where.
+    const askOf = (from) => {
+      const m = theirs.filter((x) => isAsk(x) && named(x).includes(me) && x.ts >= from).at(-1);
+      if (!m) return {};
+      const again = live.filter((x) => x.from === it.other && x.seq > m.seq && !it.msgs.includes(x) && !isAsk(x) && (named(x).includes(me) || !named(x).length) && new RegExp(`#${m.seq}(?!\\d)`).test(x.body)).at(-1);
+      const title = askTitle(m.body);
+      return { ask: true, ...(title ? { title } : {}), ...(again ? { again: again.seq } : {}) };
+    };
+    const lastMine = it.msgs.filter((m) => m.from === me).at(-1)?.ts ?? 0;
     const base = {
       key: `${it.subject}|${it.other}`,
       seq: (theirs.at(-1) ?? latest).seq,
       ...(theirs.length > 1 ? { times: theirs.length } : {}),
+      ...askOf(lastMine),
     };
+    // They took it back, or did it themselves: nothing left for me. Asked
+    // again since, it is mine again.
+    const lastAsk = theirs.filter(isAsk).at(-1);
+    const back = lastAsk && live.find((m) => m.from === it.other && m.seq > lastAsk.seq && (named(m).includes(me) || !named(m).length) && takesBack(m, lastAsk.seq));
+    if (back && latest.seq <= back.seq && !it.subject.startsWith("room:")) {
+      const { ask, title, again, ...b } = base;
+      if (now - back.ts <= ASK_DAYS * DAY) closed.push({ ...b, who: it.other, kind: "closed", line: firstLine(lastAsk.body), why: `${it.other} took it back in #${back.seq}`, ago: ago(now - back.ts), at: back.ts });
+      continue;
+    }
     if (!it.ref) {
       // A message to the whole room: mine to read until I reply to it, clear
       // it (`cleared`: my own tidying, which nobody is told of), or a day
@@ -294,14 +359,28 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
 
     const pr = prs[it.ref.key];
     const name = prName(it.ref, repo);
+    // Asked to merge it too, my review of it is only half: it stays mine,
+    // as a merge, unless the review asked for changes.
+    const postedByMe = it.msgs.filter((m) => m.from === me && m.review?.kind === "posted").at(-1);
+    const mergeAsk = theirs.filter(asksMerge).at(-1);
+    // My review said it looks good, since they asked, and I haven't said it
+    // is merged or won't be. What else I wrote in the thread changes nothing.
+    const saidGood = Boolean(mergeAsk && postedByMe && postedByMe.seq > mergeAsk.seq && latest.from === me && /looks good/i.test(postedByMe.body) && !it.msgs.some((m) => m.from === me && m.seq > postedByMe.seq && /\bmerged\b|\b(?:won['’]t|not going to) merge|\bnot merging\b/i.test(m.body)));
+    const toMerge = (at) => {
+      yours.push({ ...base, seq: mergeAsk.seq, ...askOf(0), who: it.other, kind: "review", merge: true, pr: prOut, line: `Merge ${name}${pr?.title ? ` · ${pr.title}` : ""}`, ago: ago(now - at), at });
+    };
     const prOut = pr ? { url: it.ref.url, number: it.ref.number, repo: it.ref.repo, ...(pr.title ? { title: pr.title } : {}), state: pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : "open" } : { url: it.ref.url, number: it.ref.number, repo: it.ref.repo, state: "open" };
     if (!pr) {
       // Not read from GitHub (no sign-in, or not yet): the room alone, for
       // as long as an ask would stay.
       if (now - latest.ts > ASK_DAYS * DAY) continue;
       const item = { ...base, who: it.other === "@room" ? "the room" : it.other, pr: prOut, line: firstLine(latest.body), ago: ago(now - latest.ts), at: latest.ts };
-      if (latest.from === me) waiting.push({ ...item, kind: "waiting" });
-      else yours.push({ ...item, kind: it.msgs.some((m) => m.review || REVIEW_WORDS.test(m.body)) ? "review" : "answer" });
+      if (saidGood) toMerge(postedByMe.ts);
+      else if (latest.from === me) waiting.push({ ...item, kind: "waiting" });
+      else {
+        const review = it.msgs.some((m) => m.review || REVIEW_WORDS.test(m.body));
+        yours.push({ ...item, ...(item.ask && review ? { title: `Review ${name}` } : {}), kind: review ? "review" : "answer" });
+      }
       continue;
     }
     const mine = mineLogin(pr.author);
@@ -316,6 +395,10 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
       // Their pull request: my move until I review it, or someone else's
       // review makes it approved.
       const myReview = reviews.filter((r) => mineLogin(r.login) && Date.parse(r.at) > lastTs - 60000).at(-1);
+      if (mergeAsk && now - lastTs <= PR_DAYS * DAY && myReview?.state !== "CHANGES_REQUESTED" && (saidGood || (myReview?.state === "APPROVED" && latest.from !== me))) {
+        toMerge(Math.max(lastTs, myReview ? Date.parse(myReview.at) : 0));
+        continue;
+      }
       if (myReview) {
         closed.push({ ...base, who: it.other, kind: "closed", pr: prOut, line: `${name} · ${pr.title ?? ""}`.trim(), why: "you reviewed it", ago: ago(now - Date.parse(myReview.at)), at: Date.parse(myReview.at) });
         continue;

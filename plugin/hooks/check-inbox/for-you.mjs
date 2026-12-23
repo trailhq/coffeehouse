@@ -191,7 +191,7 @@ function otherHousesForYou() {
         // One coffeehouse's files are never worth failing the others'.
       }
       const home = (looking && h.store.dir === folderHouse.dir) || (!looking && focused && h.key === ownKey);
-      return { name: cleanLabel(h.name) || "another coffeehouse", here: inThisFolder(h), home: Boolean(home), kind: h.kind, key: h.key, yours };
+      return { name: cleanLabel(h.name) || "another coffeehouse", here: inThisFolder(h), home: Boolean(home), kind: h.kind, key: h.key, store: h.store, yours };
     });
   } catch {
     // Another coffeehouse's files are never worth failing this one's status.
@@ -378,33 +378,58 @@ function isAskMove(x) {
 // From each room's messages and their reactions, and from the pull request
 // state last read with the person's own gh (server/src/pr-state.mjs); with
 // no gh or no sign-in, from the rooms alone.
-export function whoseMove(names) {
+export function whoseMove(names, { others = false } = {}) {
   const cache = readPrCache(homeDir());
   const signedIn = Boolean(cache.hosts?.length);
   const all = { yours: [], waiting: [], closed: [] };
   for (const { name, st, found } of movesByRoom(roomStores(), room.name, names, cache, clearedMoves(house), clearedIn(house))) {
-    const acted = actedOn(st, name);
+    const acted = actedOn(st, name, house, room.name);
     for (const k of ["yours", "waiting", "closed"]) all[k].push(...found[k].map((x) => ({ ...x, room: name, ...(k !== "closed" && acted(x) ? { acted: acted(x) } : {}) })));
   }
   prsDue(cache);
   // Names as the rest of the status gives them; the two that name nobody stay.
   const named = (who) => (who === "No one" || who === "the room" || isPlainName(who) ? who : "a teammate");
-  const item = ({ at, ...x }) => ({ ...x, who: named(x.who), ...(x.from ? { from: named(x.from) } : {}), ...(typeof x.body === "string" ? { body: whole(x.body) } : {}), ...(x.others ? { others: x.others.map(named) } : {}) });
+  const item = ({ at, unread, sentAt, ...x }) => (Number.isFinite(at) && x.ask ? { ...plain(x), askedAt: at } : plain(x));
+  const plain = (x) => ({ ...x, who: named(x.who), ...(x.from ? { from: named(x.from) } : {}), ...(typeof x.body === "string" ? { body: whole(x.body) } : {}), ...(x.others ? { others: x.others.map(named) } : {}) });
   const newest = (a, b) => (b.at ?? 0) - (a.at ?? 0);
   // A pull request named in two rooms closes once.
   const seen = new Set();
   const closed = all.closed.sort(newest).filter((x) => !x.pr || (!seen.has(x.pr.url) && seen.add(x.pr.url)));
-  return { yours: all.yours.sort(newest).map(item), waiting: all.waiting.sort(newest).map(item), closed: closed.map(item), github: signedIn ? "on" : "off" };
+  const elsewhere = others ? askedElsewhere().sort(newest).map(item) : [];
+  return { yours: all.yours.sort(newest).map(item), ...(elsewhere.length ? { elsewhere } : {}), waiting: all.waiting.sort(newest).map(item), closed: closed.map(item), github: signedIn ? "on" : "off" };
+}
+
+// What was put to the person by name in their other coffeehouses on this
+// computer (`ask`, moves.mjs), each naming its coffeehouse: so it is on their
+// list whichever one the pane shows. Not a shared session's: its visitors ask
+// that session.
+function askedElsewhere() {
+  const out = [];
+  for (const h of otherHousesForYou()) {
+    if (h.kind) continue;
+    try {
+      const me = h.store.room()?.name;
+      const stores = new Map(roomStoresOf(h.store).map((r) => [r.name, r.st]));
+      for (const x of h.yours.filter((x) => x.ask)) {
+        const acted = actedOn(stores.get(x.room), x.room, h.store, me)(x);
+        out.push({ ...x, house: h.name, ...(acted ? { acted: acted.map((a) => (a.by === me ? { ...a, by: "You" } : a)) } : {}) });
+      }
+    } catch {
+      // One coffeehouse's files are never worth failing the others'.
+    }
+  }
+  return out;
 }
 
 // What has been done about an ask, oldest first: the person handing it to
 // Claude here (started.json), reactions to it (On it, Done) by anyone, and
 // replies to it by anyone but who asked. Names only: the pane works out
 // which are agents and whose.
-function actedOn(st, roomName) {
+// `h` is its coffeehouse's store, and `me` the person's name there.
+function actedOn(st, roomName, h, me) {
   let started = {};
   try {
-    started = house.readJson("started.json", {});
+    started = h.readJson("started.json", {});
   } catch {}
   const reactions = st.reactionsBySeq();
   const messages = st.messages();
@@ -417,12 +442,12 @@ function actedOn(st, roomName) {
       // In the prompt only (a pane button, not yet sent), working (its chat's
       // turn hasn't ended, for up to three hours), or finished.
       const state = !mine.session ? "prompt" : mine.endedAt || now - mine.at > 3 * 60 * 60 * 1000 ? "finished" : mine.needsInput ? "input" : "working";
-      out.push({ kind: "started", what: String(mine.what), state, by: room.name, ago: ago(now - (mine.endedAt ?? mine.at)), at: mine.at, ...(typeof mine.host === "string" ? { chat: mine.host } : {}) });
+      out.push({ kind: "started", what: String(mine.what), state, by: me, ago: ago(now - (mine.endedAt ?? mine.at)), at: mine.at, ...(typeof mine.host === "string" ? { chat: mine.host } : {}) });
     }
     for (const r of reactions.get(x.seq) ?? []) if ((r.what === "seen" || r.what === "done") && isPlainName(r.who)) out.push({ kind: r.what, by: r.who, ago: "", at: 0 });
     for (const m of messages) {
       // A reply from whoever asked isn't news; on what I wait on, mine isn't.
-      if (m.reply_to !== x.seq || m.status || !isPlainName(m.from) || m.from === x.from || (m.from === room.name && x.from === room.name)) continue;
+      if (m.reply_to !== x.seq || m.status || !isPlainName(m.from) || m.from === x.from || (m.from === me && x.from === me)) continue;
       out.push({ kind: "replied", by: m.from, ago: ago(now - m.ts), at: m.ts });
     }
     return out.length ? out.map(({ at, ...a }) => a) : null;
@@ -434,18 +459,27 @@ function actedOn(st, roomName) {
 // only they can be the person's move, then the rest, newest first.
 function prRefs(cache, { mineOnly = false, hosts = cache.hosts?.length ? cache.hosts : [] } = {}) {
   if (!hosts.length) return [];
-  const live = store.messages().filter((m) => !m.status && typeof m.body === "string");
+  const refs = new Map();
+  prRefsIn(refs, store, room.name, { mineOnly, hosts });
+  // Those asked about in the person's other coffeehouses, so that a merge
+  // settles an ask there too.
+  try {
+    for (const h of otherHouses(homeDir(), store)) if (!h.kind) prRefsIn(refs, h.store, h.store.room()?.name, { mineOnly: true, hosts });
+  } catch {}
+  return [...refs.values()];
+}
+
+function prRefsIn(refs, st, me, { mineOnly, hosts }) {
+  const live = st.messages().filter((m) => !m.status && typeof m.body === "string");
   const repo = roomRepo(live);
-  const mine = (m) => m.from === room.name || (Array.isArray(m.to) && m.to.includes(room.name));
+  const mine = (m) => m.from === me || (Array.isArray(m.to) && m.to.includes(me));
   // A message older than a pull request item stays can't make one.
   const newest = [...live].reverse().filter((m) => Date.now() - (m.ts ?? 0) <= PR_DAYS * 24 * 60 * 60 * 1000);
-  const refs = new Map();
   for (const m of [...newest.filter(mine), ...(mineOnly ? [] : newest.filter((m) => !mine(m)))]) {
     if (refs.size >= PRS_MAX) break;
     const ref = prRefOf(m, { repo, hosts });
     if (ref && !refs.has(ref.key)) refs.set(ref.key, ref);
   }
-  return [...refs.values()];
 }
 
 // Starts a read of GitHub in the background when the sign-in hasn't been

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { firstLine, movesOf, prRefOf, roomRepo } from "../src/moves.mjs";
+import { askTitle, firstLine, movesOf, prRefOf, roomRepo, takesBack } from "../src/moves.mjs";
 import { prQuery, prStates, readCache, refresh, signedInHosts, stale } from "../src/pr-state.mjs";
 
 const NOW = Date.parse("2026-12-15T12:00:00Z");
@@ -271,4 +271,69 @@ test("a review's item that opens my own message carries what Clear keeps, and a 
   assert.notEqual(again.clear, first.clear);
   // One that opens a teammate's message has their message to mark done.
   assert.equal("clear" in moves([msg("Prats", ["Sam"], "Which relay first?")]).yours[0], false);
+});
+
+test("an ask by name is marked as one, with a short title; an update, a note or a question to the room isn't", () => {
+  const m = moves([
+    msg("Prats", ["Sam"], "Prats here. Could you turn off the old account?"),
+    msg("Prats", ["Sam"], `FYI I'll merge ${REPO}/9 tomorrow.`, { kind: "tell" }),
+    msg("Rushabh", ["Sam"], "Deployed.", { kind: "tell" }),
+    msg("Rushabh", [], "Lunch?"),
+    msg("Rushabh", ["Prats"], "Can you look?"),
+  ]);
+  assert.deepEqual(m.yours.filter((x) => x.ask).map((x) => x.title), ["Could you turn off the old account?"]);
+});
+
+test("a title leaves out the hello and anything private", () => {
+  assert.equal(askTitle("Hi Sam, please run it for user 0a1b2c3d-1111-2222-3333-444455556666 (org deadbee1) from 10.0.0.1, mail a.b@acme.com."), "Please run it for user … (org …) from …, mail ….");
+  assert.equal(askTitle("**Prats here, on #64:** rotate the key abcd1234-EFGH-5678-ijkl now."), "Rotate the key … now.");
+  assert.equal(askTitle("See https://example.com/a?token=x for it."), "See … for it.");
+  assert.equal(askTitle("0a1b2c3d4e5f"), "");
+  assert.equal(askTitle("Prats here. Thanks for merging that. Could you look at the next one?"), "Could you look at the next one?");
+  const long = askTitle(`${"word ".repeat(40)}end.`);
+  assert.ok(long.length <= 90 && long.endsWith("word…"));
+});
+
+test("an ask its sender takes back, or does themselves, is closed; one told to wait isn't, and asked again it is mine again", () => {
+  const ask = msg("Prats", ["Sam"], "Could you turn off the old account?");
+  const tell = (body) => msg("Prats", ["Sam"], body, { kind: "tell" });
+  const back = tell(`Please don't run the one from #${ask.seq}: I'm doing it myself now.`);
+  const m = moves([ask, back]);
+  assert.deepEqual(m.yours.filter((x) => x.kind === "answer"), []);
+  assert.deepEqual(m.closed.map((x) => x.why), [`Prats took it back in #${back.seq}`]);
+  for (const body of ["Please don't run #N until the tests pass.", "On #N: the account is in the EU.", "Thanks for #N1, it's done."]) {
+    const more = tell(body.replace("#N", `#${ask.seq}`));
+    const x = moves([ask, more]).yours.find((y) => y.ask);
+    assert.equal(x?.seq, ask.seq, body);
+    assert.equal(x.again, body.includes("N1") ? undefined : more.seq);
+  }
+  assert.equal(takesBack(tell("The account from #7 is resolved, so nothing is left for you to do."), 7), true);
+  // Someone else can't take it back.
+  assert.equal(moves([ask, msg("Rushabh", ["Sam"], `Ignore #${ask.seq}.`, { kind: "tell" })]).yours.some((x) => x.ask), true);
+  const link = `${REPO}/40`;
+  const first = msg("Prats", ["Sam"], `Please review ${link}`);
+  const off = tell(`Never mind #${first.seq}.`);
+  const again = msg("Prats", ["Sam"], `Ready now: please review ${link}`);
+  assert.equal(moves([first, off]).yours.some((x) => x.pr), false);
+  assert.deepEqual(moves([first, off, again]).yours.filter((x) => x.pr).map((x) => [x.seq, x.ask]), [[again.seq, true]]);
+});
+
+test("asked to review and merge, it stays mine as a merge once my review says it looks good, until it is merged", () => {
+  const link = `${REPO}/41`;
+  const key = "github.com/acme/app#41";
+  const ask = msg("Prats", ["Sam"], `Could you review ${link}, and merge it if you're happy?`);
+  const posted = (said) => msg("Sam", ["Prats"], `Review of #41 posted on GitHub: ${link}#x, ${said}`, { kind: "answer", reply_to: ask.seq, review: { kind: "posted", pr: link } });
+  const good = posted("and the review says it looks good");
+  const prs = (over) => ({ prs: { [key]: pr({ author: "prats-gh", ...over }) } });
+  const reviews = (state) => [{ login: "sam-gh", state, at: new Date(good.ts).toISOString() }];
+  const look = (list, over) => moves(list, prs(over)).yours.map((x) => [x.seq, x.merge === true, x.ask === true, x.line]);
+  const left = [[ask.seq, true, true, "Merge PR 41 · Rewrite the README"]];
+  assert.deepEqual(look([ask, good], { reviews: reviews("COMMENTED") }), left);
+  // Another reply in the thread changes nothing; saying it is merged, or GitHub saying so, does.
+  assert.deepEqual(look([ask, good, msg("Sam", ["Prats"], "Here is the list you wanted.", { kind: "answer", reply_to: ask.seq })], { reviews: reviews("COMMENTED") }), left);
+  assert.deepEqual(look([ask, good, msg("Sam", ["Prats"], "It's approved and merged.", { kind: "answer", reply_to: ask.seq })], { reviews: reviews("APPROVED") }), []);
+  assert.deepEqual(look([ask, good], { state: "MERGED", closedAt: new Date(NOW).toISOString() }), []);
+  assert.deepEqual(look([ask, posted("and it asks for changes")], { reviews: reviews("CHANGES_REQUESTED") }), []);
+  const only = msg("Prats", ["Sam"], `Could you review ${link}? Don't merge it.`);
+  assert.deepEqual(look([only, { ...good, seq: ++seq, reply_to: only.seq }], { reviews: reviews("COMMENTED") }), []);
 });

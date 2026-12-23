@@ -371,6 +371,7 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
       </Box>
       {r.open ? (
         <Box key={`${r.k}-opened`} flexDirection="column">
+          {r.asked ? <Text key={`${r.k}-asked`} dimColor wrap="wrap">{r.asked.line}</Text> : null}
           {r.agents.map(a => rowPress(a.open.id, a.open.label, a.open.run, <Text wrap="truncate-end">{`✻ ${a.words}${a.title ? ` · ${a.title}` : ''}`}</Text>))}
           {r.subs.length ? label(`${r.k}-lh`, 'Subtasks') : null}
           {r.subs.flatMap(s => [sub(s), s.agent ? rowPress(s.agent.open.id, s.agent.open.label, s.agent.open.run, <Text>{`    ✻ ${s.agent.words}`}</Text>) : null])}

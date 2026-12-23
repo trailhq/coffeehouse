@@ -75,9 +75,20 @@ export type Move = {
   // Done keeps to clear it. Absent on any other, and from an older script.
   clear?: string
   thread?: { seq: number; from: string; kind: string }
+  // Put to the person by name and not settled yet (moves.mjs), since when,
+  // and a short title for it, with no ids, addresses or links in it. `again`:
+  // a later message of theirs about it. `merge`: reviewed, and theirs asked
+  // for the merge too. `house`: the other coffeehouse of the person's it is
+  // in; absent for the one the pane shows.
+  ask?: boolean
+  askedAt?: number
+  title?: string
+  again?: number
+  merge?: boolean
+  house?: string
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
-export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
+export type Moves = { yours: Move[]; elsewhere?: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
 // One of the person's own sessions on this computer that waits on them: a
 // permission Claude Code asked for, or a question it put (its Notification
 // hook; server/src/waiting.mjs). What Claude Code itself said, the session's
@@ -494,7 +505,7 @@ declare module 'claude-code' {
       // where the app can't be asked.
       houseSessions: Record<string, 'working' | 'needs' | 'finished' | 'stopped' | 'idle'> | null
       houseWorkStarted: { key: string; chat: string; at: number }[]
-      houseDecPending: Shaped<{ token: number; key: string; text: string } | null>
+      houseDecPending: Shaped<{ token: number; key: string; text: string; done?: boolean } | null>
       houseDecText: string
       houseDecDrawn: string | null
       houseDecHas: boolean

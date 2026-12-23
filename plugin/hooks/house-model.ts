@@ -161,8 +161,10 @@ export type Actions = {
   // off the pane on this computer; nothing is sent, and the source keeps it.
   // `last`: the number of its todo, when nothing is left to decide on it.
   feedHide: (key: string, what: 'decision' | 'todo', last?: string) => void
-  // From a decision to its todo.
+  // From a decision to its todo, and from a teammate's ask in Todos to its
+  // decision.
   toTodo: (key: string) => void
+  toDecision: (key: string) => void
   // A todo opened in Todos, or closed again (pressed twice).
   openTodo: (key: string) => void
   // An https link a feed gave, in the person's browser.
@@ -243,7 +245,8 @@ export type HouseData = {
   // "this chat".
   decFocus?: string | null
   decHidden?: string[]
-  decPending?: { key: string; text: string } | null
+  // `done`: it says done, so its todo is off the list too.
+  decPending?: { key: string; text: string; done?: boolean } | null
   decDrawn?: string | null
   decHas?: boolean
   decLog?: { at: number; text: string; by: 'you' | 'rule' }[]
@@ -793,7 +796,9 @@ export function mainActOf(x: Move): { label: string; text: string; what: string 
   const pr = x.pr
   if (!pr) return null
   const where = pr.url
-  return x.kind === 'review'
+  return x.merge
+    ? { label: 'Merge it', text: `Merge ${where} (${x.who} asked in #${x.seq})`, what: 'merge' }
+    : x.kind === 'review'
     ? { label: 'Review it', text: `Review ${where} (${x.who} asked in #${x.seq})`, what: 'review' }
     : x.kind === 'changes' || x.kind === 'comments'
       ? { label: 'Fix it', text: `Apply ${x.who}'s review on ${where}`, what: 'fix' }

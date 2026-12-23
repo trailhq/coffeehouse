@@ -176,7 +176,7 @@ function printStatus() {
   const replies = fresh.filter((m) => m.replyToMe);
   const others = (s.members || []).filter((m) => m !== room.name && isPlainName(m));
   const { joined, everSeen } = noteJoins(others);
-  const moves = whoseMove([room.name, ...others]);
+  const moves = whoseMove([room.name, ...others], { others: true });
   // For you as the pane lists it, by room: what the line above the prompt
   // says is for the person is what they find there. A question (or a pull
   // request to review) waits on their answer; the rest is for them to read.
