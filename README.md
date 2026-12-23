@@ -436,7 +436,7 @@ Wrangler prints your relay's address, like `https://coffeehouse-relay.<you>.work
 Then point your team at it: commit the relay's address in the repo's `.coffeehouse.json`, or set `COFFEEHOUSE_RELAY_URL` for a person or a whole org. Rooms already made stay where they are, and an invite carries its relay, so people who join now don't need anything else.
 
 <details>
-<summary><b>Two ways to point at it, plus what else you can turn on</b>: room policy, GitHub sign-in, usage counts, rate limits, custom domains</summary>
+<summary><b>Two ways to point at it, plus what else you can turn on</b>: room policy, GitHub sign-in, shares that need a pass, usage counts, rate limits, custom domains</summary>
 
 **Pointing your team at it.**
 
@@ -465,6 +465,16 @@ Then point your team at it: commit the relay's address in the repo's `.coffeehou
    }
    ```
 3. Only if you set `GITHUB_ALLOWED_REPOS`, give the relay a token that can see those repos' collaborators: `npx wrangler secret put GITHUB_CHECK_TOKEN`.
+
+**Shares that need a pass.** Anyone with a shared session's link can read it. If you have an app that signs people in, it can decide who may open a share instead: whoever makes the share marks it as needing passes, your app signs a short-lived pass for each person it lets in, and the relay turns away everyone else ([guide](docs/guide.md#shares-that-need-a-pass)).
+1. Make a key pair. The private key goes to your app and never to the relay.
+   ```bash
+   node -e 'const k = require("crypto").generateKeyPairSync("ed25519"); console.log(k.privateKey.export({ type: "pkcs8", format: "pem" })); console.log("public:", k.publicKey.export({ format: "jwk" }).x)'
+   ```
+2. Give the relay the public one, under an id you choose. To change keys, list both (`"<id>:<key>,<id>:<key>"`) until your app signs with the new one. Every key listed is trusted for every marked share on the relay.
+   ```jsonc
+   "vars": { "SHARE_PASS_KEYS": "<id>:<public key>" }
+   ```
 
 **Usage counts**, read at `GET /metrics`. They're counts only, never names or messages.
 ```bash

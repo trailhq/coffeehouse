@@ -204,7 +204,25 @@ The reviewer needs a session open in a room with you, and the commit has to be p
 
 Anyone with the link can read the page, see what the session publishes, join the room, see what other visitors asked, and message your session, so share it like the session itself. A share needs a relay that keeps public rooms and is new enough to keep snapshots; on an older one, nothing is made and the command says so. One that keeps snapshots but not artifacts shows a card for each, which says so. On a relay that can't end a share by itself, it stays open until you close it, and the preview says so.
 
+On a relay set up for it, a share can be made to need a pass instead (next section). The plugin doesn't make such shares itself.
+
 A share made with Coffeehouse 0.1.75 or earlier keeps the answers you agreed to then: a fresh Claude Code session given only the page, with no tools.
+
+## Shares that need a pass
+
+For an app that signs people in and wants to decide who may open a shared session. The app makes the share, or has it made, marked as needing passes. It then signs a short-lived pass for each person it lets in, and the relay lets in only who holds a good one. The relay asks nobody anything: it checks the signature against the public keys in its `SHARE_PASS_KEYS` setting (README, "Run your own relay").
+
+- **Making one.** `POST /rooms` with `kind: "share"`, a `creator` and `passes: true`. The answer says `passes: true`. **Check that it does before putting anything in the share**: a relay from before this ignores the request and makes an open one. `GET /config` says `rooms.passes: { maxSeconds }` on a relay that takes passes, and nothing on one that doesn't, which refuses with a 400. The mark can't be taken off.
+- **The pass** is a JWT signed with Ed25519. Its header is `{ alg: "EdDSA", typ: "share-pass+jwt", kid }`, with the key's id as `kid`. Its claims are `room`, `sub` (the app's id for the person, up to 128 characters, best one that means nothing elsewhere), `name` (as any name in a room: 1 to 32 plain letters, digits, spaces or `. ' _ -`), `iat` and `exp`. It may last 15 minutes at most, and its `iat` may be 30 seconds ahead of the relay's clock.
+- **Reading.** The snapshot, the artifact list and its pieces take the pass in the header `X-Coffeehouse-Pass-Token`, from any page.
+- **Connecting.** Open the WebSocket with no name, token or member secret in its address, then send `{ type: "pass", pass, token }` within 10 seconds, with the room's token. The relay sends nothing before it has checked it. It answers `{ type: "pass", expiresAt, now }`, and the connection goes on as any other. The person's name is the pass's.
+- **Staying.** Send `{ type: "pass", pass }` with a newer pass for the same person and name before the last one ends. Otherwise the relay closes the connection when it does, so someone the app stops signing for is out within one pass's life.
+- **Names.** A name belongs to the `sub` that first came with it. Nobody gets a name that whoever made the share has used, or one that looks like it, and nobody gets in before they have connected.
+- **Whoever made the share** needs no pass: their member secret works as in any share, and in the header `X-Coffeehouse-Member-Secret` for reads.
+- **When it's refused.** Without a good pass a read gets a 401 and a connection closes with 4401, both saying only "a valid pass is needed". With one, a connection can still close with 4403 (the wrong room token), 4409 (the name is taken) or 4425 (whoever made the share hasn't connected yet). A closed share gives 410, or 4003 on a connection, as any share does. A plugin that connects as it would to any room knows no passes, and gets 4003 too, which it stops on.
+- **What it can't be.** Listed under a repo, handed over, moved to GitHub sign-in, or shown on a badge.
+
+A pass lets someone reach what is sealed; the key to read it is still in the share's link. Taking a key out of the setting stops its passes at once for reads and new connections, and within 15 minutes for connections already open. A relay put back to a version from before passes doesn't know the mark, so shares made with it are open again to anyone with the link: close them first.
 
 ## GitHub sign-in
 

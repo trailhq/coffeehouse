@@ -53,6 +53,8 @@
 //                                   against the connection's install. Sent only
 //                                   to a relay listing "events", and never by
 //                                   someone who opted out of the counts
+//   { type: "pass", pass, token? }  only in a share that needs passes: the
+//                                   first message, or a renewal (passes.js)
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -78,6 +80,8 @@
 //                                   current one (false after a rotation)
 //   { type: "invites", invites: [{ createdBy, expiresAt, usedBy, usedAt }] }
 //                                   a private room's invites, by name
+//   { type: "pass", expiresAt, now }
+//                                   a pass was taken, and when it ends
 //   { type: "keys", name, keys: [{ kid, pub }], member }
 //                                   the answer to "keys": that member's
 //                                   devices' sealed public keys (none when
