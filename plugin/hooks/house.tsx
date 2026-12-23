@@ -167,6 +167,11 @@ const todoParts = atom({ plugin: 'coffeehouse', key: 'houseTodoParts' } as const
 const boardsOk = atom({ plugin: 'coffeehouse', key: 'houseBoardsOk' } as const, {} as Record<string, boolean>)
 const boardsHere = atom({ plugin: 'coffeehouse', key: 'houseBoardsHere' } as const, false)
 const BOARDS_KEY = 'houseBoardsOk'
+// The note that Activity and Rooms are off now was put away: said once, to
+// anyone who never chose (someone new sees it too: nothing kept tells them
+// apart from someone who updated). Until it is known, it counts as said.
+const tabsSaid = atom({ plugin: 'coffeehouse', key: 'houseTabsSaid' } as const, true)
+const TABS_SAID_KEY = 'houseTabsSaid'
 const newTodo = atom({ plugin: 'coffeehouse', key: 'houseNewTodo' } as const, false)
 const DEC_LOG_KEY = 'houseDecLog'
 // Activity and Rooms beside Todos and Decisions: off unless the person
@@ -1508,7 +1513,12 @@ async function openLink($: EngineInterface, url: string): Promise<void> {
 
 // Settings: Activity and Rooms beside Todos and Decisions, kept for next
 // time. Turned off, the pane goes home, which is Decisions then.
+async function tabsSeen($: EngineInterface): Promise<void> {
+  await update($, tabsSaid, () => true)
+  await $.store.set(TABS_SAID_KEY, true).catch(() => undefined)
+}
 async function setAllTabs($: EngineInterface, turnOn: boolean): Promise<void> {
+  await tabsSeen($)
   await update($, allTabs, () => turnOn)
   await $.store.set(ALL_TABS_KEY, turnOn).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
   $.ui.toast(turnOn ? 'Activity and Rooms are back beside Decisions.' : 'The pane is Todos and Decisions now.', { timeoutMs: 4000 })
@@ -1560,6 +1570,9 @@ async function setRule($: EngineInterface, name: string | null, turnOn: boolean)
 async function loadDecisions($: EngineInterface): Promise<void> {
   const all = await $.store.get(ALL_TABS_KEY).catch(() => undefined)
   await update($, allTabs, () => all === true)
+  // Someone who chose either way knows already.
+  const told = all !== undefined || (await $.store.get(TABS_SAID_KEY).catch(() => true)) === true
+  await update($, tabsSaid, () => told)
   const boards = await $.store.get(BOARDS_KEY).catch(() => undefined)
   if (boards && typeof boards === 'object') await update($, boardsOk, () => Object.fromEntries(Object.entries(boards).filter((x): x is [string, boolean] => typeof x[1] === 'boolean')))
   const hidden = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
@@ -2613,6 +2626,7 @@ export const houseHooks: Hooks = on => {
         workStarted: await read($, workStarted),
         errands: await read($, errands),
         newTodo: await read($, newTodo),
+        tabsSaid: await read($, tabsSaid),
         boardsOk: await read($, boardsOk),
         boardsHere: await read($, boardsHere),
         todoParts: await read($, todoParts),
@@ -2788,6 +2802,11 @@ export const houseHooks: Hooks = on => {
         },
         openLink: url => void openLink($, url),
         setAllTabs: turnOn => void setAllTabs($, turnOn),
+        tabsSeen: () =>
+          void (async () => {
+            await tabsSeen($)
+            void focusFirst($, ['tab-decisions'])
+          })(),
         allowBoard: (board, yes) => void allowBoard($, board, yes),
         alwaysAllow: name => void alwaysAllow($, name),
         setRule: (name, turnOn) => void setRule($, name, turnOn),

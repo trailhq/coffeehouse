@@ -148,6 +148,8 @@ export type DecisionsModel = {
   rules: Action
   answered: Action
   keys: string
+  // Said once, until it is put away: where Activity and Rooms went.
+  moved: { line: string; acts: Action[] } | null
 }
 // The key of the Box a decision's row is drawn in, to bring it into view.
 export const decRowKey = (x: { k: string }) => `${x.k}-row`
@@ -651,6 +653,10 @@ export function decisionsModel(c: Ctx, act: Actions, now = Date.now()): Decision
     empty: all.length ? null : { title: 'Nothing is waiting on you.', line: d.view.feed ? 'Your agents are all working, no teammate is blocked, and nothing else waits on you.' : 'Your agents are all working, and no teammate is blocked.' },
     rules: action('dec-rules', `Rules, ${on} on`, `Rules · ${on} on`, undefined, () => act.go({ kind: 'rules' })),
     answered: action('dec-answered', `Answered today, ${done}`, `Answered today · ${done}`, undefined, () => act.go({ kind: 'answered' })),
+    moved: decisionsHome(d) && d.tabsSaid === false ? {
+      line: 'The pane is Todos and Decisions now. Activity and Rooms are off: Settings turns them back on. A note to you that asks for nothing isn’t listed here: it shows on the line above the prompt, and in Activity with that on.',
+      acts: [action('tabs-seen', 'Got it: put this note away', 'Got it', undefined, act.tabsSeen), action('tabs-back', 'Turn on Activity and Rooms', 'Turn them on', undefined, () => act.setAllTabs(true))],
+    } : null,
     keys: `Keys: ${open?.options.length ? `1–${open.options.length} answer · ` : ''}j / k open the next or the one before · u undo`,
   }
 }

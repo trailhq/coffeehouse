@@ -172,6 +172,7 @@ export type Actions = {
   openLink: (url: string) => void
   // Settings: Activity and Rooms beside Todos and Decisions, or not.
   setAllTabs: (on: boolean) => void
+  tabsSeen: () => void
   // Their yes or no to one board being read and saved to with their account.
   allowBoard: (board: string, yes: boolean) => void
   // Rules: always allow a teammate (from a decision of theirs), and turn a
@@ -265,6 +266,8 @@ export type HouseData = {
   workStarted?: WorkStarted[]
   errands?: Errand[]
   newTodo?: boolean
+  // The note on where Activity and Rooms went was put away.
+  tabsSaid?: boolean
   // What the person said of each board (boardKey), and whether one can be
   // reached from here at all.
   boardsOk?: Record<string, boolean>

@@ -3565,6 +3565,19 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
+  test(`where Activity and Rooms went is said once: put away, it doesn't come back (${surface})`, async ($, on) => {
+    const { kept } = await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const said = async () => (await texts(ui)).some(x => x.includes('Activity and Rooms are off') && x.includes('line above the prompt'))
+    expect(await said()).toBe(true)
+    await pressKeyed(ui, 'tabs-seen')
+    expect(await said()).toBe(false)
+    expect(kept.houseTabsSaid).toBe(true)
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    expect(await said()).toBe(false)
+    await ui.unmount()
+  })
+
   test(`Settings turns Activity and Rooms back on, kept for next time, and off again (${surface})`, async ($, on) => {
     const { kept } = await house($, on, surface, true, FED, { ...FIRST_TIME })
     const ui = await $.ui.mount({ ...PANE, surface })
