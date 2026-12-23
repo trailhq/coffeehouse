@@ -7,6 +7,7 @@ import { okays } from "../mode.mjs";
 import { presenceLine, statusLine } from "../inbox.mjs";
 import { hint } from "../agent.mjs";
 import { cleanLabel } from "../repo.mjs";
+import { repoInvite, repoRoomChanged } from "../invite.mjs";
 import { Store, homeDir, settings, shares } from "../store.mjs";
 import { home, FEATURES, START_OR_JOIN, store, connection, text, signIn, PEER_FRAME, server } from "../context.mjs";
 import { roomsLine } from "../houses.mjs";
@@ -95,6 +96,12 @@ export function registerStatus(tool) {
           `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
           room.label ? `The room is called ${JSON.stringify(cleanLabel(room.label))}.` : null,
           store.sharedFrom ? `This worktree is in the room of its clone, ${store.sharedFrom}.` : null,
+          (() => {
+            // #213: the repo publishes a different coffeehouse than the folder joined — say so.
+            const changed = repoRoomChanged(room, repoInvite(store.projectDir));
+            if (!changed) return null;
+            return `This repo now publishes the coffeehouse ${JSON.stringify(changed.name)}, but this folder is still joined to ${JSON.stringify(cleanLabel(room.label) || room.name)}: sends go where this folder is joined. Switching means leave, then join the repo's invite again — leave deletes this folder's local messages.`;
+          })(),
           s.requireSignIn ? "This room requires GitHub sign-in." : null,
           signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
           connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,

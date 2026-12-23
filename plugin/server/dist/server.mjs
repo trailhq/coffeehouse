@@ -58811,6 +58811,11 @@ function repoInvite(projectDir) {
   }
   return null;
 }
+function repoRoomChanged(joined, published2) {
+  if (!joined || !published2) return null;
+  if (published2.room === joined.room && published2.relayUrl === joined.relayUrl) return null;
+  return { room: published2.room, name: cleanLabel(published2.roomName) || published2.room };
+}
 function publishedCode({ code: code2, room }) {
   if (typeof code2 !== "string" || typeof room !== "string" || !ROOM_ID.test(room)) return null;
   const parsed = parseCode(code2);
@@ -69393,6 +69398,11 @@ function registerStatus(tool2) {
           `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
           room.label ? `The room is called ${JSON.stringify(cleanLabel(room.label))}.` : null,
           store.sharedFrom ? `This worktree is in the room of its clone, ${store.sharedFrom}.` : null,
+          (() => {
+            const changed = repoRoomChanged(room, repoInvite(store.projectDir));
+            if (!changed) return null;
+            return `This repo now publishes the coffeehouse ${JSON.stringify(changed.name)}, but this folder is still joined to ${JSON.stringify(cleanLabel(room.label) || room.name)}: sends go where this folder is joined. Switching means leave, then join the repo's invite again \u2014 leave deletes this folder's local messages.`;
+          })(),
           s.requireSignIn ? "This room requires GitHub sign-in." : null,
           signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
           connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
