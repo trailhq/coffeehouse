@@ -13,7 +13,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderSurface, UiPressArgument } from 'claude-code'
 
-import type { AgentWaiting, CharacterLook, FaceStyle, Heard, HouseReply, ListedRoom, Move, OpenRoom, Place, RoomView, RoomsHere, SharedHere, VisitHere } from '../types'
+import type { AgentWaiting, CharacterLook, FaceStyle, Feed, FeedSource, Heard, HouseReply, ListedRoom, Move, OpenRoom, Place, RoomView, RoomsHere, SharedHere, VisitHere } from '../types'
 import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
@@ -25,10 +25,11 @@ import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
-import type { Actions, Errand, HouseData, SendBox, Target, WorkStarted } from './house-model'
+import type { Actions, Change, Errand, HouseData, SendBox, Target, WorkStarted } from './house-model'
 import { INVITE_HOURS, contextOf } from './house-model'
 import type { DecKeys } from './house-decisions'
-import { DECISION_KEYS, WORK_FOR_MS, decisionKey, decisionsHome, decisionsModel, freshErrands, hiddenAgent, ringAfter, todoKey, workOf } from './house-decisions'
+import { boardServer, openTodos, saveToBoard } from './house-board'
+import { DECISION_KEYS, GROUPS, WORK_FOR_MS, decisionKey, decisionsHome, decisionsModel, freshErrands, sourceOf, hiddenAgent, ringAfter, todoKey, workOf } from './house-decisions'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
 import { HOUSE_NAME_MAX, drawSetup, firstField } from './house-setup'
@@ -158,6 +159,8 @@ const WORK_KEY = 'houseWorkStarted'
 // Changes to the person's list made here, until the feed shows them.
 const errands = atom({ plugin: 'coffeehouse', key: 'houseErrands' } as const, [] as Errand[])
 const ERRANDS_KEY = 'houseErrands'
+// What is open in an opened todo: `move|`, `sub|` or `fin|` and its key.
+const todoParts = atom({ plugin: 'coffeehouse', key: 'houseTodoParts' } as const, [] as string[])
 const newTodo = atom({ plugin: 'coffeehouse', key: 'houseNewTodo' } as const, false)
 const DEC_LOG_KEY = 'houseDecLog'
 // Activity and Rooms beside Todos and Decisions: off unless the person
@@ -914,61 +917,149 @@ async function fill($: EngineInterface, text: string): Promise<void> {
 // A press that is the person's yes to these words: a turn in this chat, at
 // once or when the one under way ends. Where it can't start, the words are
 // left in the prompt box, so the press is never lost.
-async function runNow($: EngineInterface, text: string, pressed: string): Promise<void> {
+async function runNow($: EngineInterface, text: string, pressed: string): Promise<boolean> {
   try {
     const entered = await $.prompt.submit({ text, asUser: true, consent: `The user pressed ${pressed} in the Coffeehouse pane.` })
-    if (entered.drop === undefined) return
+    if (entered.drop === undefined) return true
   } catch {
     // An older Claude Code, or no turn can start now.
   }
   await fill($, text)
+  return false
 }
 
 async function setErrands($: EngineInterface, change: (list: Errand[]) => Errand[]): Promise<void> {
-  const next = change(freshErrands(await read($, errands))).slice(-50)
-  await update($, errands, () => next)
+  let next: Errand[] = []
+  await update($, errands, list => (next = change(freshErrands(list)).slice(-80)))
   await $.store.set(ERRANDS_KEY, next).catch(() => undefined)
 }
 
-// The person's own change to their own list: a todo they typed, one they
-// marked done. It shows at once, and an agent of its own carries it to
-// wherever the list lives; its report is taken here (agent.report, below), so
-// the chat never hears of it. Where no agent can start, it is a turn in this
-// chat.
+// The person's own change to their own list: a todo they typed or moved, a
+// subtask they ticked. It shows at once, and an agent of its own carries it
+// to wherever the list lives; its report is taken here (agent.report, below),
+// so the chat never hears of it. Where no agent can start, it is a turn in
+// this chat.
 const SAVED = 'SAVED'
 const saysSaved = (text: string) => /(^|\n)\W*SAVED\W*$/.test(text)
-async function saveTodo($: EngineInterface, s: { kind: Errand['kind']; title: string; key?: string; text: string }): Promise<void> {
-  const at = Date.now()
-  await update($, newTodo, () => false)
-  await setErrands($, list => [...list.filter(e => !(e.kind === 'add' && e.title === s.title)), { kind: s.kind, title: s.title, ...(s.key ? { key: s.key } : {}), at }])
+// What two changes are both about, so a second one, made before the first
+// has left, takes its place.
+const about = (e: Change) => [e.kind.startsWith('sub-') && e.kind !== 'sub-add' ? 'tick' : e.kind === 'moved' ? 'status' : e.kind, (e.key ?? '').replace(/^td:/, ''), e.sub ?? (e.kind === 'add' ? e.title : '')].join('|')
+const ERRAND_KINDS = new Set<string>(['add', 'done', 'moved', 'status', 'sub-add', 'sub-done', 'sub-undone'])
+const SAID: Partial<Record<Errand['kind'], string>> = { add: 'Added to your todos.', done: 'Marked done.', moved: 'Moved on.' }
+async function saveTodo($: EngineInterface, s: Change, quiet = false): Promise<void> {
+  if (s.kind === 'add') await update($, newTodo, () => false)
+  if (s.kind === 'status' || s.kind === 'sub-add') await update($, todoParts, l => l.filter(p => p !== `${s.kind === 'status' ? 'move' : 'sub'}|${s.key}`))
+  const next: Errand = { ...s, at: Date.now(), ...(quiet ? { quiet: true as const } : {}) }
+  await setErrands($, list => [...list.filter(e => about(e) !== about(s) || (e.kind !== 'add' && (e.saved || e.batch))), next])
   if (s.kind === 'done') await update($, todoOpen, o => (o === s.key ? null : o))
   if (s.kind === 'moved') await update($, decFocusAt, () => null)
-  $.ui.toast(s.kind === 'add' ? 'Added to your todos.' : s.kind === 'done' ? 'Marked done.' : 'Moved on.', { timeoutMs: 3000 })
+  const said = s.to ? `Moved to ${GROUPS[s.to]}.` : SAID[s.kind]
+  if (said && !quiet) $.ui.toast(said, { timeoutMs: 3000 })
+  await sendErrands($)
+}
+
+// One trip at a time, so two agents never write the same list at once: what
+// is changed while one is out goes together in the next. One not heard of in
+// ten minutes holds up nothing.
+const TRIP_MS = 10 * 60_000
+let trips = 0
+async function sendErrands($: EngineInterface): Promise<void> {
+  const now = Date.now()
+  const batch = `${now}-${++trips}`
+  let out: Errand[] = []
+  const direct = Boolean(await boardServer($))
+  const seen = (await read($, view)) as { feed?: Feed | null } | null
+  const listOf = (e: Errand) => (direct ? sourceOf(seen?.feed ?? null, e) : undefined)
+  await setErrands($, list => {
+    out = list.some(e => e.batch && !e.saved && now - (e.sentAt ?? 0) < TRIP_MS) ? [] : list.filter(e => !e.saved && !e.batch).slice(0, 20)
+    // One trip is to one list.
+    out = out.filter(e => listOf(e)?.id === listOf(out[0]!)?.id)
+    const sent = new Map(out.map(e => [e, { ...e, batch, sentAt: now }]))
+    out = [...sent.values()]
+    return list.map(e => sent.get(e) ?? e)
+  })
+  if (!out.length) return
+  const to = listOf(out[0]!)
+  if (to?.db) {
+    const said: Saved[] = []
+    for (const e of out) {
+      const num = seen?.feed?.todos.find(t => t.key === (e.key ?? '').replace(/^td:/, ''))?.num
+      said.push(await saveToBoard($, to.db, e, num).then(got => ({ e, ok: true, why: '', num: got }), err => ({ e, ok: false, why: oneLine(err instanceof Error ? err.message : String(err)) })))
+    }
+    await settle($, said)
+    if (!(await read($, errands)).some(e => !e.saved && !e.batch)) await readBoard($, to)
+    return void (await sendErrands($))
+  }
+  const one = out.length === 1
+  const what = one ? `${out[0]!.text}.` : `Make these changes to my todos, in this order:\n${out.map((e, i) => `${i + 1}. ${e.text}.`).join('\n')}`
   const started = await $.agent
     .spawn({
       description: 'Save a change to my todos',
       subagentType: 'general-purpose',
-      prompt: `${s.text}.\n\nMake only this change, with the title exactly as given, the way this list is already kept. If a file in ~/.coffeehouse/feed/ carries this list, make the same change there, in its own shape. Send nothing to anyone. End with the one word ${SAVED} if it is saved, or else one short line saying why not.`,
+      model: 'sonnet',
+      prompt: `${what}\n\nMake only ${one ? 'this change' : 'these changes'}, with the words exactly as given, the way this list is already kept. Others change it too: read it fresh right before you write, never put its subtasks in another order, and where it keeps versions, write against the one you read. If a file in ~/.coffeehouse/feed/ carries this list, make the same change there, in its own shape. Send nothing to anyone. ${one ? `End with the one word ${SAVED} if it is saved, or else one short line saying why not.` : `End with one line for each change: its number and ${SAVED}, or its number and in a few words why not.`}`,
     })
     .catch(() => null)
   // Started, whether or not it says its id: never a second time in the chat.
-  if (started && started.deny === undefined) {
+  if (started && started.deny === undefined && started.agentId) {
     const { agentId } = started
-    return void (await setErrands($, list => list.map(e => (e.at === at && e.title === s.title ? { ...e, ...(agentId ? { agentId } : { saved: true }) } : e))))
+    return void (await setErrands($, list => list.map(e => (e.batch === batch ? { ...e, agentId } : e))))
   }
-  await runNow($, s.text, s.kind === 'add' ? 'Add' : s.kind === 'done' ? 'Mark done' : 'Looks good')
-  await setErrands($, list => list.map(e => (e.at === at && e.title === s.title ? { ...e, saved: true } : e)))
+  // What followed from another press (Work on it) is worth no turn of its
+  // own, and nothing here says it was saved.
+  if (!started || started.deny !== undefined) {
+    const asked = out.filter(e => !e.quiet)
+    if (asked.length) await runNow($, asked.map(e => e.text).join('. Then: '), one ? 'Save' : 'Save them')
+    await setErrands($, list => list.filter(e => e.batch !== batch || !e.quiet))
+  }
+  await setErrands($, list => list.map(e => (e.batch === batch ? { ...e, saved: true, savedAt: Date.now() } : e)))
+  await sendErrands($)
 }
 
-// What the agent saving it said: saved, or the row goes back as it was, with
-// why.
-async function errandDone($: EngineInterface, errand: Errand, ok: boolean, why: string): Promise<void> {
-  if (ok) {
-    await setErrands($, list => list.map(e => (e.agentId === errand.agentId ? { ...e, saved: true } : e)))
-    return void (await poll($).catch(() => undefined))
+// What the agent saving them said of each: saved, or it goes back as it was,
+// with why.
+async function errandsDone($: EngineInterface, out: Errand[], completed: boolean, text: string): Promise<void> {
+  const lines = text.split('\n')
+  await settle($, out.map((e, i) => {
+    if (out.length === 1) return { e, ok: completed && saysSaved(text), why: oneLine(text) }
+    const line = lines.map(l => new RegExp(`^\\W*${i + 1}\\b\\W*(.*)$`).exec(l)?.[1]).filter(l => l !== undefined).at(-1) ?? ''
+    return { e, ok: completed && /^SAVED\W*$/.test(line), why: oneLine(line) }
+  }))
+  await sendErrands($)
+  await poll($).catch(() => undefined)
+}
+
+type Saved = { e: Errand; ok: boolean; why: string; num?: string }
+async function settle($: EngineInterface, said: Saved[]): Promise<void> {
+  const failed = said.filter(x => !x.ok)
+  await setErrands($, list => list.flatMap(e => {
+    const x = said.find(y => y.e.at === e.at && y.e.batch === e.batch && about(y.e) === about(e))
+    return !x ? [e] : x.ok ? [{ ...e, saved: true, savedAt: Date.now(), ...(x.num ? { num: x.num } : {}) }] : []
+  }))
+  const [first] = failed
+  if (first) $.ui.toast(`Couldn’t save “${cut(first.e.sub ?? first.e.title, 40)}”${failed.length > 1 ? ` and ${failed.length - 1} more` : ''}${first.why ? `: ${first.why}` : ''}`, { timeoutMs: 12000 })
+}
+
+// The list as its own database has it now, into the feed file that names it:
+// after a save, and as the pane opens.
+const BOARD_EVERY_MS = 60_000
+async function readBoard($: EngineInterface, from: FeedSource): Promise<void> {
+  if (!from.db) return
+  try {
+    const at = Date.now()
+    const docs = await openTodos($, from.db)
+    const script = `${$.plugin.root}/hooks/feed-todos.mjs`
+    const init = { stdin: JSON.stringify({ id: from.id, at, docs }), timeoutMs: 5000 }
+    await $.process.run(['sh', `${$.plugin.root}/scripts/node.sh`, script], init).catch(() => $.process.run(['node', script], init))
+    await poll($)
+  } catch {
+    // The feed stays as it was, and says how old it is.
   }
-  await setErrands($, list => list.filter(e => e.agentId !== errand.agentId))
-  $.ui.toast(`Couldn’t save “${cut(errand.title, 40)}”${why ? `: ${why}` : ''}`, { timeoutMs: 12000 })
+}
+async function readBoards($: EngineInterface): Promise<void> {
+  const seen = (await read($, view)) as { feed?: Feed | null } | null
+  const old = (seen?.feed?.sources ?? []).filter(s => s.db && Date.now() - s.updatedAt > BOARD_EVERY_MS)
+  if (old.length && (await boardServer($))) for (const s of old) await readBoard($, s)
 }
 
 // Work on it. The Claude desktop app can start a session: it gets the item's
@@ -977,7 +1068,7 @@ async function errandDone($: EngineInterface, errand: Errand, ok: boolean, why: 
 // where the app says no, it is a turn in this chat.
 const APP_SESSIONS = 'ccd_session'
 const starting = new Set<string>()
-async function startWork($: EngineInterface, w: { key: string; title: string; text: string }): Promise<void> {
+async function startWork($: EngineInterface, w: { key: string; title: string; text: string; move?: Change }): Promise<void> {
   if (starting.has(w.key)) return
   starting.add(w.key)
   try {
@@ -1001,13 +1092,14 @@ async function startWork($: EngineInterface, w: { key: string; title: string; te
         await update($, workStarted, () => next)
         await $.store.set(WORK_KEY, next).catch(() => undefined)
         $.ui.toast(`Your Claude started on “${cut(w.title, 50)}” in a new session.`, { timeoutMs: 5000 })
+        if (w.move) await saveTodo($, w.move, true)
         return
       }
       // It answered without an error but named no session: it may have
       // started one, so a second isn't started here.
       if (got && !got.isError) return void $.ui.toast(oneLine(said) || 'The app was asked to start it. Look in your sessions.', { timeoutMs: 8000 })
     }
-    await runNow($, w.text, 'Work on it')
+    if ((await runNow($, w.text, 'Work on it')) && w.move) await saveTodo($, w.move, true)
   } finally {
     starting.delete(w.key)
   }
@@ -1309,7 +1401,13 @@ async function loadDecisions($: EngineInterface): Promise<void> {
   }
   const today = new Date().toDateString()
   const saving = await $.store.get(ERRANDS_KEY).catch(() => undefined)
-  if (Array.isArray(saving)) await update($, errands, () => freshErrands(saving.filter((e): e is Errand => Boolean(e) && typeof e === 'object' && typeof (e as Errand).title === 'string' && typeof (e as Errand).at === 'number' && ['add', 'done', 'moved'].includes((e as Errand).kind))))
+  if (Array.isArray(saving)) {
+    // Another session's, or this one's before a reload (still in the atom).
+    // One never heard to be saved is dropped once its agent must be gone, so
+    // the list says what is so.
+    const fit = saving.filter((e): e is Errand => Boolean(e) && typeof e === 'object' && typeof (e as Errand).title === 'string' && typeof (e as Errand).at === 'number' && ERRAND_KINDS.has((e as Errand).kind))
+    await update($, errands, have => freshErrands([...fit.filter(e => (e.saved || Date.now() - (e.sentAt ?? e.at) < TRIP_MS) && !have.some(h => h.at === e.at && about(h) === about(e))).map(e => (e.batch ? e : { ...e, batch: 'elsewhere', sentAt: e.at })), ...have]))
+  }
   const work = await $.store.get(WORK_KEY).catch(() => undefined)
   if (Array.isArray(work)) await update($, workStarted, () => work.filter((w): w is WorkStarted => Boolean(w) && typeof w === 'object' && typeof (w as WorkStarted).key === 'string' && typeof (w as WorkStarted).chat === 'string' && typeof (w as WorkStarted).at === 'number'))
   const log = await $.store.get(DEC_LOG_KEY).catch(() => undefined)
@@ -1895,6 +1993,7 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   await update($, lastDone, () => null)
   await update($, originals, () => [])
   await poll($)
+  void readBoards($).catch(() => undefined)
   await refreshSetup($)
   // An invite pasted into the chat and not yet used: its seat, in a folder
   // still in no coffeehouse. Once the folder is in one, it is spent.
@@ -2061,15 +2160,19 @@ export const houseHooks: Hooks = on => {
   // The agent saving a change to the person's list reports here, not to the
   // chat.
   on('agent.report', async ($, e, next) => {
-    const errand = (await read($, errands)).find(x => x.agentId === e.agentId)
-    if (!errand) return next(e)
-    await errandDone($, errand, e.status === 'completed' && saysSaved(e.text), oneLine(e.text))
+    const out = (await read($, errands)).filter(x => x.agentId === e.agentId)
+    if (!out.length) return next(e)
+    await errandsDone($, out, e.status === 'completed', e.text)
     return { consumed: 'a change to your todos, shown in the Coffeehouse pane' }
   })
 
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
     if (await read($, newTodo)) {
       await update($, newTodo, () => false)
+      return {}
+    }
+    if ((await read($, todoParts)).some(p => !p.startsWith('fin|'))) {
+      await update($, todoParts, l => l.filter(p => p.startsWith('fin|')))
       return {}
     }
     // Esc puts away what's open, one thing a press: a reply box, then who
@@ -2335,6 +2438,7 @@ export const houseHooks: Hooks = on => {
         workStarted: await read($, workStarted),
         errands: await read($, errands),
         newTodo: await read($, newTodo),
+        todoParts: await read($, todoParts),
       }
     const actions: Actions = {
         go: s => void goTo($, s),
@@ -2455,6 +2559,7 @@ export const houseHooks: Hooks = on => {
         openChat: id => void openChat($, id),
         startWork: w => void startWork($, w),
         saveTodo: s => void saveTodo($, s),
+        toggleTodoPart: (part, key) => void update($, todoParts, l => (l.includes(`${part}|${key}`) ? l.filter(p => p !== `${part}|${key}`) : [...l, `${part}|${key}`])),
         toggleNewTodo: () => void update($, newTodo, o => !o),
         openMove: x =>
           void (async () => {
@@ -2481,7 +2586,10 @@ export const houseHooks: Hooks = on => {
         decHide: w => void decHide($, w),
         feedHide: (key, what, last) => void feedHide($, key, what, last),
         toTodo: key => void toTodo($, key),
-        openTodo: key => void update($, todoOpen, o => (o === key ? null : key)),
+        openTodo: key => {
+          void update($, todoParts, () => [])
+          void update($, todoOpen, o => (o === key ? null : key))
+        },
         openLink: url => void openLink($, url),
         setAllTabs: turnOn => void setAllTabs($, turnOn),
         alwaysAllow: name => void alwaysAllow($, name),

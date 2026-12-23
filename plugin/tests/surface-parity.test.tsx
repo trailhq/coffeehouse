@@ -131,6 +131,7 @@ const MANY = {
   __kept: { houseAllTabs: false },
 } as unknown as Status
 const TWO_TABS = { ...DECIDING, feed: FEED, __kept: { houseAllTabs: false } } as unknown as Status
+const SUBTASKS = { ...TWO_TABS, feed: { ...FEED, todos: FEED.todos.map(t => (t.key === 'board:61' ? { ...t, subtasks: [{ title: 'Write it', done: true }, { title: 'Ship it', done: false }] } : t)) } } as unknown as Status
 // A hand-over of the coffeehouse: offered to you, and your own offer waiting.
 const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
 const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status
@@ -292,6 +293,9 @@ const PANES: Pane[] = [
       { screen: 'todos', status: TWO_TABS, path: ['tab-todos'] },
       { screen: 'todos, typing a new one', status: TWO_TABS, path: ['tab-todos', 'todo-new'] },
       { screen: 'todos, one opened', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q'] },
+      { screen: 'todos, moving one', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q', 'td-board_61-move'] },
+      { screen: 'todos, adding a subtask', status: SUBTASKS, path: ['tab-todos', 'td-board_61-q', 'td-board_61-sub'] },
+      { screen: 'todos, the finished subtasks', status: SUBTASKS, path: ['tab-todos', 'td-board_61-q', 'td-board_61-fin'] },
       { screen: 'settings, two tabs', status: TWO_TABS, path: ['more-top', 'settings'], terminalPath: ['settings'] },
     ],
   },

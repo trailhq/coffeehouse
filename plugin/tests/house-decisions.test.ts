@@ -4,6 +4,7 @@ import type { Actions, HouseData } from '../hooks/house-model'
 import { contextOf } from '../hooks/house-model'
 import { answeredRows, collect, decisionKey, decisionsHome, decisionsModel, dueOf, feedPrompt, hiddenAgent, minutesOf, ringAfter, rulesModel, rulesOn, todosModel, openWords, fromOf } from '../hooks/house-decisions'
 import type { DecKeys, DecisionsModel } from '../hooks/house-decisions'
+import { docsIn, fieldsOf } from '../hooks/house-board'
 import { peopleOf } from '../hooks/house-scene'
 import type { InRoom, Screen } from '../hooks/house-scene'
 import { agentsWaitingOf, feedOf, roomView, rulesOf } from '../hooks/room-scene'
@@ -361,7 +362,7 @@ test('a decision says its todo, with how late it is and how many wait on it, and
   const loose = decisionsModel(contextOf(data(status, { decFocus: 'fd|mail:a' })), act, NOW).focused!
   expect(loose.todoLine).toBe(null)
   loose.options.find(o => o.act.name === 'Add to todos')!.act.run()
-  expect(did.at(-1)).toEqual(['saveTodo', { kind: 'add', title: 'Sign the order form', text: 'Add “Sign the order form” to Todo board as a todo, from Mail: https://example.com/a' }])
+  expect(did.at(-1)).toEqual(['saveTodo', { kind: 'add', title: 'Sign the order form', link: 'https://example.com/a', text: 'Add “Sign the order form” to Todo board as a todo, from Mail: https://example.com/a' }])
   // A todo hidden here, or that the feed doesn't list, is named and opens nothing.
   expect(decisionsModel(contextOf(data(status, { decFocus: 'fd|b:1', decHidden: ['td|board:3'] })), act, NOW).focused!.todoLine?.act).toBe(null)
   // With no list anywhere, there is nowhere to add it.
@@ -430,7 +431,7 @@ test("one from the feed is worked on with only its title, source and link, opens
   expect(did).toEqual([
     ['startWork', { key: 'fd|mail:a', title: 'Sign the order form', text: 'Work on “Sign the order form”, from Mail: https://example.com/a' }],
     ['openLink', 'https://example.com/a'],
-    ['saveTodo', { kind: 'add', title: 'Sign the order form', text: 'Add “Sign the order form” to Todo board as a todo, from Mail: https://example.com/a' }],
+    ['saveTodo', { kind: 'add', title: 'Sign the order form', link: 'https://example.com/a', text: 'Add “Sign the order form” to Todo board as a todo, from Mail: https://example.com/a' }],
     ['feedHide', 'mail:a', 'decision'],
   ])
   // The words someone wrote are there to read, never given to a session.
@@ -477,8 +478,8 @@ test('Todos groups the feed by where the work stands, due first, then by priorit
   const { did, act } = recorder()
   const m = todosModel(contextOf(data(FED)), act, NOW)
   expect(m.groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([
-    // One in review is work under way; that it waits on you is in Decisions.
-    ['Working on', ['Review the plan', 'Started']],
+    ['Needs your review', ['Review the plan']],
+    ['Working on', ['Started']],
     ['To do', ['Late', 'Due tomorrow', 'Later, low']],
     ['Waiting on others', ['Theirs, late']],
   ])
@@ -498,10 +499,10 @@ test('Todos groups the feed by where the work stands, due first, then by priorit
   expect(did.at(-1)).toEqual(['openTodo', 'board:3'])
   const open = todosModel(contextOf(data(FED, { todoOpen: 'board:3' })), act, NOW).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!
   expect(open.open).toBe(true)
-  expect(open.acts.map(a => a.name)).toEqual(['Work on it', 'Mark done', 'Hide'])
+  expect(open.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Mark done', 'Hide'])
   open.acts[0]!.run()
-  expect(did.at(-1)).toEqual(['startWork', { key: 'td|board:3', title: 'Late', text: 'Work on my todo #3 “Late”, from Todo board' }])
-  open.acts[2]!.run()
+  expect(did.at(-1)).toEqual(['startWork', { key: 'td|board:3', title: 'Late', text: 'Work on my todo #3 “Late”, from Todo board', move: { kind: 'status', title: 'Late', key: 'board:3', to: 'doing', text: 'Move my todo #3 “Late” to “Working on” (status doing) in Todo board' } }])
+  open.acts[3]!.run()
   expect(did.at(-1)).toEqual(['feedHide', 'board:3', 'todo'])
   // Hidden here, it is gone; with nothing at all, what fills it.
   expect(todosModel(contextOf(data(FED, { decHidden: ['td|board:3'] })), act, NOW).groups.flatMap(g => g.rows).map(r => r.title)).not.toContain('Late')
@@ -515,20 +516,20 @@ test('a todo says what comes next; opened, its subtasks left; marking it done is
   const five = Array.from({ length: 5 }, (_, i) => ({ key: `b:${i}`, source: 'Todo board', title: `Pick ${i}`, todo: '7', at: 1, ago: `${9 - i}h ago`, minutes: (9 - i) * 60 }))
   const status = { ...STATUS, feed: { ...FEED, todos: [plan, bare], decisions: five } } as unknown as Status
   const see = (over: Partial<HouseData> = {}) => todosModel(contextOf(data(status, over)), act, NOW)
-  // It waits on you, not on others, whatever its list says of it.
-  expect(see().groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([['Working on', ['Launch']], ['To do', ['Steps only']]])
-  const r = see().groups[0]!.rows[0]!
-  expect([r.next, r.sub]).toEqual(['Merge the page', '3 of 5 done'])
-  // So it is late for you, not for whoever it waited on.
-  expect([r.due, r.hot]).toEqual(['due yesterday', true])
-  expect(r.left).toEqual([])
-  expect(r.acts.map(a => a.name)).toEqual(['Work on it', 'Open example.com', 'Mark done', 'Hide'])
-  r.acts[2]!.run()
+  // It stands where its list says, though it waits on you in Decisions too.
+  expect(see().groups.map(g => [g.title, g.rows.map(r => r.title)])).toEqual([['To do', ['Steps only']], ['Waiting on others', ['Launch']]])
+  const r = see().groups[1]!.rows[0]!
+  expect([r.next, r.sub]).toEqual(['Merge the page', 'nobody named · 3 of 5 done'])
+  // So it is late for whoever it waits on, not for you.
+  expect([r.due, r.hot]).toEqual(['due yesterday', false])
+  expect(r.subs).toEqual([])
+  expect(r.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Open example.com', 'Mark done', 'Hide'])
+  r.acts[3]!.run()
   expect(did.at(-1)).toEqual(['saveTodo', { kind: 'done', title: 'Launch', key: 'board:7', text: 'Mark my todo #7 “Launch” done in Todo board (https://example.com/7)' }])
   // Without words of its own for it, the first step left is next.
-  expect(see().groups[1]!.rows[0]!.next).toBe('First')
-  const o = see({ todoOpen: 'board:7' }).groups[0]!.rows[0]!
-  expect(o.left).toEqual(['Write the post', 'Tell sales'])
+  expect(see().groups[0]!.rows[0]!.next).toBe('First')
+  const o = see({ todoOpen: 'board:7' }).groups[1]!.rows[0]!
+  expect(o.subs.map(x => x.title)).toEqual(['Write the post', 'Tell sales'])
 })
 
 test('due dates are said by the calendar day', () => {
@@ -600,26 +601,105 @@ test('a change made here shows before the feed has it: a new todo under To do, a
   expect(see().box).toBe(null)
   see({ newTodo: true }).box!.submit('  Plan the launch ')
   expect(did.at(-1)).toEqual(['saveTodo', { kind: 'add', title: 'Plan the launch', text: 'Add “Plan the launch” to Todo board as a todo of mine' }])
-  const added = see({ errands: [{ kind: 'add', title: 'Plan the launch', at }] })
-  expect(added.added).toEqual([{ k: 'todo-added-0', title: 'Plan the launch', saving: true }])
+  const added = see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at }] })
+  expect(added.added).toEqual([{ k: 'todo-added-0', title: 'Plan the launch', num: null, saving: false }])
   expect(added.groups.map(g => g.title)).toContain('To do')
+  // Its number once the list has given it one; and only a slow save says so.
+  expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at, num: '65', saved: true, savedAt: at }] }).added[0]!.num).toBe('65')
+  expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at: NOW - 20_000 }] }).added[0]!.saving).toBe(true)
   // The feed lists it now, whatever its case; or a day has gone.
-  expect(see({ errands: [{ kind: 'add', title: 'LATE', at }] }).added).toEqual([])
-  expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', at: NOW - 25 * 3600_000 }] }).added).toEqual([])
+  expect(see({ errands: [{ kind: 'add', title: 'LATE', text: '', at }] }).added).toEqual([])
+  expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at: NOW - 25 * 3600_000 }] }).added).toEqual([])
   const titles = (m: ReturnType<typeof see>) => m.groups.flatMap(g => g.rows).map(r => r.title)
   expect(titles(see())).toContain('Late')
-  expect(titles(see({ errands: [{ kind: 'done', title: 'Late', key: 'board:3', at }] }))).not.toContain('Late')
+  expect(titles(see({ errands: [{ kind: 'done', title: 'Late', text: '', key: 'board:3', at }] }))).not.toContain('Late')
   const waits = (over: Partial<HouseData> = {}) => collect(contextOf(data(FED, over)), act, NOW).map(d => d.title)
   expect(waits()).toContain('Review the plan')
-  expect(waits({ errands: [{ kind: 'moved', title: 'Review the plan', key: 'td:board:4', at: Date.now() }] })).not.toContain('Review the plan')
+  expect(waits({ errands: [{ kind: 'moved', title: 'Review the plan', text: '', key: 'td:board:4', at: NOW - 1000 }] })).not.toContain('Review the plan')
 })
 
-test('Waiting on others holds only what names someone else', () => {
+test('a todo is where its list or the person puts it; Waiting on others says who, or that nobody is named', () => {
   const todo = (id: string, owners: string[]) => ({ key: `board:${id}`, source: 'Todo board', num: id, title: `T${id}`, status: 'waiting', owners, mine: true })
   const status = { ...STATUS, feed: { ...FEED, decisions: [], todos: [todo('1', ['shrish']), todo('2', ['shrish', 'Prats'])] } } as unknown as Status
   const m = todosModel(contextOf(data(status)), recorder().act, NOW)
-  const waiting = m.groups.find(g => g.state === 'waiting')!
-  expect(waiting.rows.map(r => r.title)).toEqual(['T2'])
-  expect(waiting.rows[0]!.sub).toBe('waiting on Prats')
-  expect(m.groups.find(g => g.state === 'doing')!.rows.map(r => r.title)).toEqual(['T1'])
+  expect(m.groups.map(g => [g.title, g.rows.map(r => [r.title, r.sub])])).toEqual([['Waiting on others', [['T1', 'nobody named'], ['T2', 'waiting on Prats']]]])
+})
+
+test('an opened todo moves, and shows there at once, until its list says otherwise', () => {
+  const { did, act } = recorder()
+  const see = (over: Partial<HouseData> = {}) => todosModel(contextOf(data(FED, { todoOpen: 'board:3', ...over })), act, NOW)
+  const find = (m: ReturnType<typeof see>, t = 'Late') => m.groups.flatMap(g => g.rows.map(r => ({ g: g.title, r }))).find(x => x.r.title === t)!
+  const { r } = find(see())
+  expect(r.moves).toEqual([])
+  r.acts.find(a => a.name === 'Move to')!.run()
+  expect(did.at(-1)).toEqual(['toggleTodoPart', 'move', 'board:3'])
+  const moves = find(see({ todoParts: ['move|board:3'] })).r.moves
+  expect(moves.map(a => a.name)).toEqual(['Working on', 'Needs your review', 'Waiting on others'])
+  moves[0]!.run()
+  expect(did.at(-1)).toEqual(['saveTodo', { kind: 'status', title: 'Late', key: 'board:3', to: 'doing', text: 'Move my todo #3 “Late” to “Working on” (status doing) in Todo board' }])
+  const e = { kind: 'status', title: 'Late', text: '', key: 'board:3', to: 'review', at: NOW - 1000 } as const
+  const now = find(see({ errands: [e] }))
+  expect([now.g, now.r.state, now.r.saving]).toEqual(['Needs your review', 'review', false])
+  // To review is a decision too, and back out of it is none.
+  const waits = (errands: HouseData['errands']) => collect(contextOf(data(FED, { errands })), act, NOW).map(d => d.title)
+  expect(waits([e])).toContain('Late')
+  expect(waits([{ ...e, key: 'board:4', title: 'Review the plan', to: 'todo' }])).not.toContain('Review the plan')
+  // Saved, and its source written since: what the source says stands.
+  const wrote = FEED.sources[0]!.updatedAt
+  expect(find(see({ errands: [{ ...e, saved: true, savedAt: wrote + 1 }] })).g).toBe('Needs your review')
+  expect(find(see({ errands: [{ ...e, saved: true, savedAt: wrote - 1 }] })).g).toBe('To do')
+  // Someone else's isn't the person's to move.
+  const theirs = todosModel(contextOf(data(FED, { todoOpen: FEED.todos.find(t => t.title === 'Theirs, late')!.key })), act, NOW)
+  expect(find(theirs, 'Theirs, late').r.acts.map(a => a.name)).not.toContain('Move to')
+})
+
+test('subtasks are added, ticked and unticked by their place in the list, and the finished ones open under a count', () => {
+  const { did, act } = recorder()
+  const T = { key: 'board:9', source: 'Todo board', num: '9', title: 'Ship', status: 'doing', mine: true, next: 'Test it', steps: { done: 1, total: 3 }, left: ['Test it', 'Post it'], subtasks: [{ title: 'Write it', done: true }, { title: 'Test it', done: false }, { title: 'Post it', done: false }] }
+  const row = (t: object, over: Partial<HouseData> = {}) => todosModel(contextOf(data({ ...STATUS, feed: { ...FEED, decisions: [], todos: [t] } } as unknown as Status, { todoOpen: 'board:9', ...over })), act, NOW).groups[0]!.rows[0]!
+  const names = (xs: { title: string }[]) => xs.map(x => x.title)
+  const r = row(T)
+  expect(names(r.subs)).toEqual(['Test it', 'Post it'])
+  expect([r.finished!.toggle.name, r.finished!.rows]).toEqual(['Show 1 done', []])
+  r.finished!.toggle.run()
+  expect(did.at(-1)).toEqual(['toggleTodoPart', 'fin', 'board:9'])
+  r.subs[1]!.toggle.run()
+  expect(did.at(-1)).toEqual(['saveTodo', { kind: 'sub-done', title: 'Ship', key: 'board:9', sub: 'Post it', n: 3, text: 'Tick off the subtask 3, “Post it”, of my todo #9 “Ship” in Todo board' }])
+  const fin = row(T, { todoParts: ['fin|board:9'] })
+  expect([fin.finished!.toggle.name, names(fin.finished!.rows)]).toEqual(['Hide 1 done', ['Write it']])
+  fin.finished!.rows[0]!.toggle.run()
+  expect((did.at(-1)![1] as { kind: string }).kind).toBe('sub-undone')
+  row(T, { todoParts: ['sub|board:9'] }).subBox!.submit(' Tell sales ')
+  expect(did.at(-1)).toEqual(['saveTodo', { kind: 'sub-add', title: 'Ship', key: 'board:9', sub: 'Tell sales', text: 'Add the subtask “Tell sales” to my todo #9 “Ship” in Todo board, after its other subtasks' }])
+  // Shown at once: added last, ticked, and what comes next moves on.
+  const base = { title: 'Ship', text: '', key: 'board:9', at: NOW - 1000 }
+  const after = row(T, { errands: [{ ...base, kind: 'sub-add', sub: 'Tell sales' }, { ...base, kind: 'sub-done', sub: 'Test it', n: 2 }] })
+  expect([names(after.subs), after.steps]).toEqual([['Post it', 'Tell sales'], { done: 2, total: 4 }])
+  expect(row(T, { todoOpen: null, errands: [{ ...base, kind: 'sub-done', sub: 'Test it', n: 2 }] }).next).toBe('Post it')
+  // The feed has it already: nothing twice.
+  expect(row(T, { errands: [{ ...base, kind: 'sub-done', sub: 'Write it', n: 1 }, { ...base, kind: 'sub-add', sub: 'post it' }] }).steps).toEqual({ done: 1, total: 3 })
+  // A file with only counts and what's left: they tick, by name alone.
+  const { subtasks: _, ...older } = T
+  const o = row(older)
+  expect([names(o.subs), o.finished]).toEqual([['Test it', 'Post it'], null])
+  o.subs[0]!.toggle.run()
+  expect((did.at(-1)![1] as { text: string }).text).toBe('Tick off the subtask “Test it” of my todo #9 “Ship” in Todo board')
+  expect(row(older, { errands: [{ ...base, kind: 'sub-done', sub: 'Test it' }] }).steps).toEqual({ done: 2, total: 3 })
+})
+
+test('a change becomes the fields it writes on the list’s own document, and none where it is so already', () => {
+  const e = (x: object) => ({ kind: 'status', title: 'T', text: '', at: 0, ...x }) as Parameters<typeof fieldsOf>[0]
+  const doc = { title: 'T', status: 'todo', done: false, subtasks: [{ title: 'A', done: true, link: 'https://example.com' }, { title: 'B  long one', done: false }] }
+  expect(fieldsOf(e({ to: 'waiting' }), doc, NOW)).toEqual({ status: 'waiting' })
+  expect(fieldsOf(e({ to: 'todo' }), doc, NOW)).toBe(null)
+  expect(fieldsOf(e({ kind: 'done' }), doc, new Date(2026, 11, 2, 12).getTime())).toEqual({ done: true, doneAt: '2026-12-02', status: 'done' })
+  expect(fieldsOf(e({ kind: 'moved' }), { ...doc, status: 'review' }, NOW)).toEqual({ status: 'doing' })
+  // Added last, ticked in place, the rest of each as it was; a title the
+  // feed cut short still finds its own.
+  expect(fieldsOf(e({ kind: 'sub-add', sub: 'C' }), doc, NOW)).toEqual({ subtasks: [...doc.subtasks, { title: 'C', done: false }] })
+  expect(fieldsOf(e({ kind: 'sub-done', sub: 'b long…', n: 1 }), doc, NOW)).toEqual({ subtasks: [doc.subtasks[0], { title: 'B  long one', done: true }] })
+  expect(fieldsOf(e({ kind: 'sub-undone', sub: 'A', n: 1 }), doc, NOW)).toEqual({ subtasks: [{ ...doc.subtasks[0], done: false }, doc.subtasks[1]] })
+  expect(() => fieldsOf(e({ kind: 'sub-done', sub: 'Gone' }), doc, NOW)).toThrow('any more')
+  expect(() => fieldsOf(e({ to: 'doing' }), { ...doc, done: true }, NOW)).toThrow('already done')
+  expect(docsIn('{"count":1}\n<x>\n{"data":{"num":3},"id":"a","updatedAt":"x","version":2}\n{bad\n</x>')).toEqual([{ id: 'a', version: 2, data: { num: 3 } }])
 })

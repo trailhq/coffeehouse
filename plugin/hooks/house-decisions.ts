@@ -44,8 +44,8 @@
 // your sessions' chats, a claude:// link only the desktop app opens; the
 // terminal says where that session is instead.
 
-import type { AgentWaiting, FeedDecision, FeedTodo, Move } from '../types'
-import type { Action, Actions, Ctx, Errand, Faceable, HouseData, WorkStarted } from './house-model'
+import type { AgentWaiting, Feed, FeedDecision, FeedSource, FeedTodo, Move } from '../types'
+import type { Action, Actions, Ctx, Change, Errand, Faceable, HouseData, TodoPart, WorkStarted } from './house-model'
 import { action, backAction, keyOf, mainActOf } from './house-model'
 import { initialsOf, seatOf } from './house-scene'
 import { preview } from './room-scene'
@@ -334,7 +334,7 @@ function listOf(c: Ctx, source: string, or?: string): string {
 }
 // The list a new todo goes on: the first source with todos on it, or else an
 // empty list. Null where the feed has none, such as a mail digest alone.
-const boardOf = (c: Ctx): string | null => (c.d.view.feed?.sources.find(s => s.todos > 0) ?? c.d.view.feed?.sources.find(s => s.list))?.name ?? null
+const boardOf = (c: Ctx): string | null => sourceOf(c.d.view.feed ?? null, {})?.name ?? null
 
 // What starts in the person's prompt for an item from the feed: its title,
 // where it came from and its link. Never the rest of its words, which may
@@ -353,13 +353,14 @@ function feedDecision(c: Ctx, act: Actions, f: FeedDecision, now: number, last?:
   // Claude.
   const seat = f.from ? seatOf(c.d.people, f.from) : undefined
   const face: Faceable = { name: who, colour: seat?.colour, initials: seat?.initials ?? initialsOf(who), look: seat?.look }
+  const on = tieOf(c, f.todo, f.source)?.todo
   const choices: Choice[] = []
-  choices.push({ label: workWords(c, hiddenFeed(f)), reason: null, run: () => act.startWork({ key: hiddenFeed(f), title: f.title, text: feedPrompt(f) }) })
+  choices.push({ label: workWords(c, hiddenFeed(f)), reason: null, run: () => act.startWork({ key: hiddenFeed(f), title: f.title, text: feedPrompt(f), ...(on?.mine && on.status === 'todo' ? { move: moveOf(c, on, 'doing') } : {}) }) })
   // A thread or a mail is answered where it is. A pull request is for the
   // session to open, so it gets no button.
   if (f.link && !isGitHub(f.link)) choices.push({ label: openWords(f.link), reason: null, run: () => act.openLink(f.link!) })
   const board = f.todo ? null : boardOf(c)
-  if (board && !onList(c, f.title)) choices.push({ label: 'Add to todos', reason: null, run: () => act.saveTodo({ kind: 'add', title: f.title, text: `Add “${f.title}” to ${listOf(c, board)} as a todo, from ${f.where ?? f.source}${f.link ? `: ${f.link}` : ''}` }) })
+  if (board && !onList(c, f.title)) choices.push({ label: 'Add to todos', reason: null, run: () => act.saveTodo({ kind: 'add', title: f.title, ...(f.link ? { link: f.link } : {}), text: `Add “${f.title}” to ${listOf(c, board)} as a todo, from ${f.where ?? f.source}${f.link ? `: ${f.link}` : ''}` }) })
   choices.push({ label: 'Done', reason: null, run: () => (last ? act.feedHide(f.key, 'decision', last) : act.feedHide(f.key, 'decision')) })
   const due = dueOf(f.due, now)
   const wait = due?.text ?? (f.ago ? waited(f.ago) : '')
@@ -403,6 +404,66 @@ const workWords = (c: Ctx, key: string) => (workOf(c.d.workStarted, key) ? 'Open
 const DAY_MS = 24 * 3600_000
 export const freshErrands = (list: Errand[] | undefined, now = Date.now()) => (list ?? []).filter(e => now - e.at < DAY_MS)
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+// A todo's move to a group, and its name to whoever saves a change to it.
+const nameOf = (t: FeedTodo) => `${t.mine ? 'my ' : 'the '}todo${t.num ? ` #${t.num}` : ''} “${t.title}”`
+const moveOf = (c: Ctx, t: FeedTodo, to: TodoState): Change => ({ kind: 'status', title: t.title, key: t.key, to, text: `Move ${nameOf(t)} to “${GROUPS[to]}” (status ${to}) in ${listOf(c, t.source, t.link)}` })
+// A save this long out is said to be.
+const SLOW_MS = 15_000
+const slow = (e: Errand, now: number) => !e.saved && now - e.at > SLOW_MS
+
+// The source a change is for: its todo's own, or where a new one goes, the
+// feed's first list.
+export function sourceOf(feed: Feed | null, e: { key?: string }): FeedSource | undefined {
+  const id = (e.key ?? '').replace(/^td:/, '')
+  return feed?.sources.find(s => id.startsWith(`${s.id}:`)) ?? feed?.sources.find(s => s.todos > 0) ?? feed?.sources.find(s => s.list)
+}
+
+// Those still ahead of the feed: one saved before its source was last
+// written is in what that source says now.
+function liveErrands(c: Ctx, now = Date.now()): Errand[] {
+  return freshErrands(c.d.errands, now).filter(e => {
+    if (e.savedAt === undefined) return true
+    const from = sourceOf(c.d.view.feed ?? null, e)
+    return !from || from.updatedAt <= e.savedAt
+  })
+}
+
+const subsOf = (t: FeedTodo) => t.subtasks ?? (t.left ?? []).map(title => ({ title, done: false }))
+
+// A todo with one change of the person's made to it.
+function changed(t: FeedTodo, e: Errand): FeedTodo {
+  if (e.kind === 'status' && e.to) return { ...t, status: e.to }
+  // Looked at and good: no longer waiting on them, wherever its list puts it.
+  if (e.kind === 'moved') return t.status === 'review' ? { ...t, status: 'doing' } : t
+  if (!e.sub) return t
+  const sub = e.sub
+  const subs = subsOf(t)
+  const steps = t.steps ?? { done: subs.filter(s => s.done).length, total: subs.length }
+  const made = (next: typeof subs, done: number, total: number): FeedTodo => ({
+    ...t,
+    subtasks: next,
+    left: next.filter(s => !s.done).map(s => s.title),
+    next: t.next && next.some(s => s.done && same(s.title, t.next!)) ? undefined : t.next,
+    steps: { done: Math.max(0, done), total },
+  })
+  if (e.kind === 'sub-add') return subs.some(s => same(s.title, sub)) ? t : made([...subs, { title: sub, done: false }], steps.done, steps.total + 1)
+  const want = e.kind === 'sub-done'
+  const at = e.n && subs[e.n - 1] && same(subs[e.n - 1]!.title, sub) ? e.n - 1 : subs.findIndex(s => same(s.title, sub))
+  if (at < 0 || subs[at]!.done === want) return t
+  return made(subs.map((s, i) => (i === at ? { ...s, done: want } : s)), steps.done + (want ? 1 : -1), steps.total)
+}
+
+// The feed's todos as the person has them now: with what they changed here,
+// and without what they marked done.
+function todosOf(c: Ctx, now = Date.now()): FeedTodo[] {
+  const live = liveErrands(c, now)
+  return (c.d.view.feed?.todos ?? []).flatMap(t => {
+    const on = live.filter(e => e.key === t.key || e.key === reviewId(t))
+    return on.some(e => e.kind === 'done') ? [] : [on.reduce(changed, t)]
+  })
+}
+
 const onList = (c: Ctx, title: string) => (c.d.view.feed?.todos ?? []).some(t => same(t.title, title)) || freshErrands(c.d.errands).some(e => e.kind === 'add' && same(e.title, title))
 
 type Choice = { label: string; reason: string | null; run: () => void }
@@ -495,8 +556,7 @@ export function collect(c: Ctx, act: Actions, now = Date.now()): Decision[] {
   const count = new Map<string, number>()
   for (const num of [...asked.map(x => x.todo?.num), ...feed.map(f => f.todo)]) if (num) count.set(num, (count.get(num) ?? 0) + 1)
   // A todo to review is one more, unless what it waits on is already here.
-  const moved = new Set(freshErrands(d.errands).filter(e => e.kind !== 'add').map(e => (e.kind === 'done' ? `td:${e.key}` : e.key)))
-  const reviews = (d.view.feed?.todos ?? []).filter(t => !moved.has(reviewId(t)) && t.mine && t.status === 'review' && !(t.num && count.has(t.num)) && !hidden.has(`fd|${reviewId(t)}`) && !hidden.has(hiddenTodo(t)))
+  const reviews = todosOf(c, now).filter(t => t.mine && t.status === 'review' && !(t.num && count.has(t.num)) && !hidden.has(`fd|${reviewId(t)}`) && !hidden.has(hiddenTodo(t)))
   const agents = (d.view.agentsWaiting ?? []).filter(w => !hidden.has(hiddenAgent(w))).map(w => agentDecision(c, act, w))
   const all = [...asked, ...agents, ...feed.map(f => feedDecision(c, act, f, now, f.todo && count.get(f.todo) === 1 ? f.todo : undefined)), ...reviews.map(t => reviewDecision(c, act, t, now))]
   const due = new Map(feed.map(f => [hiddenFeed(f), dueOf(f.due, now)?.days]))
@@ -622,17 +682,29 @@ export type TodoRow = {
   hot: boolean
   open: boolean
   select: Action
-  // Opened: its subtasks left.
-  left: string[]
+  // A change to it is taking long to reach its list.
+  saving: boolean
+  // Opened: its subtasks left, the finished ones once asked for, and the box
+  // for a new one.
+  subs: SubRow[]
+  finished: { toggle: Action; rows: SubRow[] } | null
+  addSub: Action | null
+  subBox: { key: string; placeholder: string; submit: (title: string) => void } | null
   acts: Action[]
+  // Where it can be moved, once Move to is pressed.
+  moves: Action[]
 }
+export type SubRow = { k: string; title: string; done: boolean; toggle: Action }
 export type TodoState = 'todo' | 'doing' | 'review' | 'waiting'
 export type TodoGroup = { k: string; title: string; state: TodoState; rows: TodoRow[] }
 // `create`: a new todo, which starts in the prompt too. Null with no list to
 // put it on.
 // `box`: the box for a new todo is open, and what its Enter does. `added`:
 // new ones the feed doesn't list yet, first under To do.
-export type TodosModel = { create: Action | null; box: { placeholder: string; submit: (title: string) => void } | null; added: { k: string; title: string; saving: boolean }[]; groups: TodoGroup[]; empty: { title: string; line: string } | null; sources: string }
+export type TodosModel = { create: Action | null; box: { placeholder: string; submit: (title: string) => void } | null; added: { k: string; title: string; num: string | null; saving: boolean }[]; groups: TodoGroup[]; empty: { title: string; line: string } | null; sources: string }
+
+// Where a todo can stand, as its group's heading and Move to both say it.
+export const GROUPS: Record<TodoState, string> = { todo: 'To do', doing: 'Working on', review: 'Needs your review', waiting: 'Waiting on others' }
 
 export const todoKey = (t: { key: string }) => `td-${keyOf(t.key).slice(0, 64)}`
 export const hiddenTodo = (t: FeedTodo) => `td|${t.key}`
@@ -676,33 +748,46 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
   const { d } = c
   const feed = d.view.feed
   const hidden = new Set(d.decHidden ?? [])
-  const errands = freshErrands(d.errands, now)
-  const list = (feed?.todos ?? []).filter(t => !hidden.has(hiddenTodo(t)) && !errands.some(e => e.kind === 'done' && e.key === t.key))
-  const added = errands.filter(e => e.kind === 'add' && !(feed?.todos ?? []).some(t => same(t.title, e.title))).map((e, i) => ({ k: `todo-added-${i}`, title: e.title, saving: !e.saved }))
+  const errands = liveErrands(c, now)
+  const list = todosOf(c, now).filter(t => !hidden.has(hiddenTodo(t)))
+  const added = errands.filter(e => e.kind === 'add' && !(feed?.todos ?? []).some(t => same(t.title, e.title))).map((e, i) => ({ k: `todo-added-${i}`, title: e.title, num: e.num ?? null, saving: slow(e, now) }))
   // Whoever else is on it: never the person, however the list writes them.
   const othersOf = (t: FeedTodo) => (t.mine && (t.owners ?? []).length < 2 ? [] : (t.owners ?? []).filter(o => o && o.toLowerCase() !== c.me?.toLowerCase()))
   // What each waits on a decision about.
   const waits = collect(c, act, now)
   const tied = (t: FeedTodo) => waits.filter(({ todo }) => (todo?.todo ? todo.todo.key === t.key : Boolean(t.num) && todo?.num === t.num))
-  // In review is work under way. One that waits on a decision of the
-  // person's isn't waiting on others, whatever its list says; nor is one of
-  // theirs that names nobody else, as there is no one to wait for.
-  const groupOf = (t: FeedTodo): 'todo' | 'doing' | 'waiting' => ((!t.mine || (t.status === 'waiting' && othersOf(t).length)) && !tied(t).length ? 'waiting' : t.status === 'todo' ? 'todo' : 'doing')
+  // The person's own is where its list, or they, put it. Someone else's
+  // waits on them, unless it waits on a decision of the person's.
+  const groupOf = (t: FeedTodo): TodoState => (t.mine ? t.status : !tied(t).length ? 'waiting' : t.status === 'waiting' ? 'doing' : t.status)
   const row = (t: FeedTodo): TodoRow => {
     const k = todoKey(t)
     const due = dueOf(t.due, now)
     const open = d.todoOpen === t.key
     const acts: Action[] = []
-    acts.push(action(`${k}-work`, `Work on “${t.title}” with your Claude`, workWords(c, hiddenTodo(t)), undefined, () => act.startWork({ key: hiddenTodo(t), title: t.title, text: feedPrompt(t, true) })))
+    acts.push(action(`${k}-work`, `Work on “${t.title}” with your Claude`, workWords(c, hiddenTodo(t)), undefined, () => act.startWork({ key: hiddenTodo(t), title: t.title, text: feedPrompt(t, true), ...(t.mine && t.status !== 'doing' ? { move: moveOf(c, t, 'doing') } : {}) })))
     if (t.link && !isGitHub(t.link)) acts.push(action(`${k}-open`, `${openWords(t.link)}, for “${t.title}”`, openWords(t.link), undefined, () => act.openLink(t.link!)))
     acts.push(action(`${k}-done`, `Mark “${t.title}” done`, 'Mark done', undefined, () => act.saveTodo({ kind: 'done', title: t.title, key: t.key, text: `Mark my todo${t.num ? ` #${t.num}` : ''} “${t.title}” done in ${listOf(c, t.source, t.link)}` })))
     acts.push(action(`${k}-hide`, `Hide “${t.title}” here`, 'Hide', undefined, () => act.feedHide(t.key, 'todo')))
+    // Its name to the agent that saves a change to it.
+    const it = nameOf(t)
+    const at = listOf(c, t.source, t.link)
+    const has = (part: TodoPart) => open && (d.todoParts ?? []).includes(`${part}|${t.key}`)
+    if (t.mine) acts.splice(1, 0, action(`${k}-move`, `Move “${t.title}”`, 'Move to', undefined, () => act.toggleTodoPart('move', t.key)))
+    const moves = has('move') ? (Object.keys(GROUPS) as TodoState[]).filter(to => to !== t.status).map(to => action(`${k}-to-${to}`, `Move “${t.title}” to ${GROUPS[to]}`, GROUPS[to], undefined, () => act.saveTodo(moveOf(c, t, to)))) : []
+    const subs: SubRow[] = open ? subsOf(t).map((s, i) => ({
+      k: `${k}-s-${i + 1}`,
+      title: s.title,
+      done: s.done,
+      toggle: action(`${k}-s-${i + 1}`, `${s.done ? 'Untick' : 'Tick off'} “${s.title}”`, s.done ? 'Untick' : 'Tick off', undefined, () => act.saveTodo({ kind: s.done ? 'sub-undone' : 'sub-done', title: t.title, key: t.key, sub: s.title, ...(t.subtasks ? { n: i + 1 } : {}), text: `${s.done ? 'Untick' : 'Tick off'} the subtask${t.subtasks ? ` ${i + 1},` : ''} “${s.title}”${t.subtasks ? ',' : ''} of ${it} in ${at}` })),
+    })) : []
+    const finished = subs.filter(s => s.done)
     const others = othersOf(t)
     const xs = tied(t)
     const sub = [
       t.priority !== undefined && t.priority < 3 ? `P${t.priority}` : null,
       // Where it stands, unless its group or what it waits on says that already.
       t.status === groupOf(t) || (xs.length && t.status !== 'doing') ? null : t.status === 'doing' ? 'doing' : t.status === 'review' ? 'in review' : null,
+      groupOf(t) === 'waiting' && !others.length ? 'nobody named' : null,
       t.steps ? `${t.steps.done} of ${t.steps.total} done` : null,
       others.length ? `${groupOf(t) === 'waiting' ? 'waiting on' : 'with'} ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` +${others.length - 3}` : ''}` : null,
       open || nextOf(t) ? null : (t.note ?? null),
@@ -715,7 +800,7 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       // Opened, its first step left says it under Steps left.
       next: open && t.left?.length && nextOf(t) === t.left[0] ? null : nextOf(t),
       sub,
-      state: groupOf(t) === 'doing' && t.status === 'review' ? 'review' : groupOf(t),
+      state: groupOf(t),
       steps: t.steps ?? null,
       priority: t.priority !== undefined && t.priority < 3 ? t.priority : null,
       others: others.map(name => {
@@ -727,8 +812,13 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       hot: due !== null && due.days <= 0 && groupOf(t) !== 'waiting' && t.mine,
       open,
       select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}${xs.length ? `, ${waiting(xs.length)}` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
-      left: open ? (t.left ?? []) : [],
+      saving: errands.some(e => slow(e, now) && (e.key === t.key || e.key === reviewId(t))),
+      subs: subs.filter(s => !s.done),
+      finished: finished.length ? { toggle: action(`${k}-fin`, `${has('fin') ? 'Hide' : 'Show'} the ${finished.length} done on “${t.title}”`, `${has('fin') ? 'Hide' : 'Show'} ${finished.length} done`, undefined, () => act.toggleTodoPart('fin', t.key)), rows: has('fin') ? finished : [] } : null,
+      addSub: open ? action(`${k}-sub`, `Add a subtask to “${t.title}”`, 'Add subtask', undefined, () => act.toggleTodoPart('sub', t.key)) : null,
+      subBox: has('sub') ? { key: `${k}-sub-title`, placeholder: 'What’s the subtask?', submit: title => (title.trim() ? act.saveTodo({ kind: 'sub-add', title: t.title, key: t.key, sub: title.trim(), text: `Add the subtask “${title.trim()}” to ${it} in ${at}, after its other subtasks` }) : act.toggleTodoPart('sub', t.key)) } : null,
       acts,
+      moves,
     }
   }
   // Due first (late, today, soon), then by priority (0 first), then as the
@@ -739,12 +829,8 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     if (da !== db) return da - db
     return (a.priority ?? 3) - (b.priority ?? 3)
   }
-  const groups: TodoGroup[] = ([
-    { k: 'doing', title: 'Working on' },
-    { k: 'todo', title: 'To do' },
-    { k: 'waiting', title: 'Waiting on others' },
-  ] as const)
-    .map(g => ({ k: `td-g-${g.k}`, title: g.title, state: g.k, rows: list.filter(t => groupOf(t) === g.k).sort(order).map(row) }))
+  const groups: TodoGroup[] = (['review', 'doing', 'todo', 'waiting'] as const)
+    .map(g => ({ k: `td-g-${g}`, title: GROUPS[g], state: g, rows: list.filter(t => groupOf(t) === g).sort(order).map(row) }))
     .filter(g => g.rows.length > 0 || (g.state === 'todo' && added.length > 0))
   const names = (feed?.sources ?? []).map(s => `${s.name}, ${s.ago}`)
   const board = boardOf(c)

@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { newKey } from "../src/crypto.mjs";
-import { FEED_DIR, readFeed } from "../src/feed.mjs";
+import { FEED_DIR, readFeed, writeFeedTodos } from "../src/feed.mjs";
 import { Store } from "../src/store.mjs";
 
 const HOOK = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "hooks", "check-inbox.mjs");
@@ -48,6 +48,46 @@ test("each file is a source: its todos and decisions, keyed by the file and the 
   assert.deepEqual(f.todos[0], { key: "board:61", source: "Todo board", num: "61", title: "Ship the pane", note: "after review", due: "2026-12-22", priority: 1, status: "review", link: "https://example.com/61", owners: ["Sam"], mine: true, steps: { done: 2, total: 5 }, next: "Try it on a phone", left: ["Try it on a phone", "Ship it"] });
   assert.deepEqual(f.todos[1], { key: "board:No id, keyed by its title", source: "Todo board", title: "No id, keyed by its title", status: "todo", mine: true });
   assert.deepEqual(f.decisions, [{ key: "board:m-1", source: "Todo board", title: "Pick a date", text: "Thursday or Monday?", from: "Alex", where: "chat #launch", link: "https://example.com/m/1", at: Date.parse("2026-12-21T09:12:00Z"), todo: "61", due: "2026-12-22" }]);
+});
+
+test("a todo's subtasks give its steps and what's left; a file with only those still works", () => {
+  const home = tmp("feed-subtasks-");
+  write(home, "board.json", { source: "Board", todos: [
+    { id: "1", title: "New", steps: { done: 9, total: 9 }, left: ["stale"], subtasks: [{ title: "Write it", done: true }, { title: "  " }, { title: "Ship\nit", done: "yes" }, "no"] },
+    { id: "2", title: "Older", steps: { done: 1, total: 2 }, left: ["Ship it"] },
+    { id: "3", title: "Many", subtasks: Array.from({ length: 90 }, (_, i) => ({ title: `S${i}` })) },
+  ] });
+  const [a, b, c] = readFeed(home).todos;
+  assert.deepEqual([a.subtasks, a.steps, a.left], [[{ title: "Write it", done: true }, { title: "Ship it", done: false }], { done: 1, total: 2 }, ["Ship it"]]);
+  assert.deepEqual([b.subtasks, b.steps, b.left], [undefined, { done: 1, total: 2 }, ["Ship it"]]);
+  assert.equal(c.subtasks.length, 60);
+});
+
+test("a list's own database refills its todos, and nothing else in its file, only where the file names it", () => {
+  const home = tmp("feed-db-");
+  const db = { artifact: "00000000-0000-4000-8000-000000000001", collection: "todos", me: "sam" };
+  const T = Date.parse("2026-12-22T12:00:00Z");
+  write(home, "board.json", { source: "Board", db, updatedAt: "2026-12-22T10:00:00Z", decisions: [{ id: "d", title: "Keep me" }], todos: [{ id: "1", num: "1", title: "Old", status: "todo", next: "Call Alex" }, { id: "9", title: "Gone" }] });
+  write(home, "plain.json", { source: "Plain", todos: [] });
+  write(home, "bad.json", { source: "Bad", db: { ...db, artifact: "../../x" }, todos: [] });
+  assert.deepEqual(readFeed(home).sources.map((s) => [s.id, s.db]), [["bad", undefined], ["board", db], ["plain", undefined]]);
+  const doc = (data) => ({ id: "x", version: 1, data: { done: false, ...data } });
+  const docs = [
+    doc({ num: 3, title: "Watched", owners: ["kim"], watch: true }),
+    doc({ num: 1, title: "Renamed", owners: ["sam"], status: "todo", subtasks: [] }),
+    doc({ num: 2, title: "Agent on it", owners: ["sam", "kim"], agents: [{ status: "running" }], subtasks: [{ title: "A", done: true }, { title: "B" }] }),
+    doc({ num: 4, title: "Theirs", owners: ["kim"] }),
+    doc({ num: 5, title: "Done", owners: ["sam"], done: true }),
+  ];
+  assert.equal(writeFeedTodos(home, "board", docs, T), true);
+  const f = readFeed(home);
+  assert.deepEqual(f.todos.map((t) => [t.num, t.title, t.status, t.mine, t.next, t.steps]), [["1", "Renamed", "todo", true, "Call Alex", undefined], ["2", "Agent on it", "doing", true, undefined, { done: 1, total: 2 }], ["3", "Watched", "waiting", false, undefined, undefined]]);
+  assert.equal(f.decisions[0].title, "Keep me");
+  assert.equal(f.sources.find((s) => s.id === "board").updatedAt, T);
+  // Read before what is there now: left alone. So is a list that didn't ask.
+  assert.equal(writeFeedTodos(home, "board", [], T - 1), false);
+  assert.equal(writeFeedTodos(home, "plain", docs, T), false);
+  assert.equal(writeFeedTodos(home, "../plain", docs, T), false);
 });
 
 test("what a file says is taken plainly: short words, https links, known fields only", () => {

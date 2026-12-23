@@ -331,7 +331,10 @@ export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
     const updatedAt = num(x.updatedAt)
     if (!id || !name || updatedAt === null) return []
     const link = https(x.link)
-    return [{ id, name, ...(link ? { link } : {}), ...(x.list === true ? { list: true as const } : {}), updatedAt, ago: text(x.ago, 20) ?? '', minutes: Math.floor(num(x.minutes) ?? 0), todos: Math.floor(num(x.todos) ?? 0), decisions: Math.floor(num(x.decisions) ?? 0) }]
+    const at = x.db as { artifact?: unknown; collection?: unknown; me?: unknown } | undefined
+    const me = text(at?.me, 40)
+    const db = me && typeof at?.artifact === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(at.artifact) && typeof at.collection === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(at.collection) ? { artifact: at.artifact, collection: at.collection, me } : null
+    return [{ id, name, ...(db ? { db } : {}), ...(link ? { link } : {}), ...(x.list === true ? { list: true as const } : {}), updatedAt, ago: text(x.ago, 20) ?? '', minutes: Math.floor(num(x.minutes) ?? 0), todos: Math.floor(num(x.todos) ?? 0), decisions: Math.floor(num(x.decisions) ?? 0) }]
   })
   const todos: FeedTodo[] = list(f.todos, 400).flatMap(x => {
     const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null
@@ -349,7 +352,11 @@ export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
     const steps = st && num(st.done) !== null && num(st.total) ? { done: Math.floor(st.done as number), total: Math.floor(st.total as number) } : null
     const next = text(x.next, 200)
     const left = Array.isArray(x.left) ? x.left.slice(0, 20).map(o => text(o, 200)).filter((o): o is string => Boolean(o)) : []
-    return [{ key, source, title, status, mine: x.mine !== false, ...(next ? { next } : {}), ...(left.length ? { left } : {}), ...(num_ ? { num: num_ } : {}), ...(note ? { note } : {}), ...(due ? { due } : {}), ...(priority !== null ? { priority } : {}), ...(link ? { link } : {}), ...(owners.length ? { owners } : {}), ...(steps ? { steps } : {}) }]
+    const subtasks = list(x.subtasks, 60).flatMap(s => {
+      const name = text(s.title, 200)
+      return name ? [{ title: name, done: s.done === true }] : []
+    })
+    return [{ key, source, title, status, mine: x.mine !== false, ...(next ? { next } : {}), ...(left.length ? { left } : {}), ...(subtasks.length ? { subtasks } : {}), ...(num_ ? { num: num_ } : {}), ...(note ? { note } : {}), ...(due ? { due } : {}), ...(priority !== null ? { priority } : {}), ...(link ? { link } : {}), ...(owners.length ? { owners } : {}), ...(steps ? { steps } : {}) }]
   })
   const decisions: FeedDecision[] = list(f.decisions, 100).flatMap(x => {
     const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null

@@ -12,8 +12,9 @@ import type { RenderNode } from 'claude-code'
 import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
-import type { DecisionsModel, TodoRow, TodoState, TodosModel } from './house-decisions'
-import { CARD, CHIP, ROW_IN, RULE, TL_COL, stateSvg, toolSvg } from './house-pictures'
+import type { DecisionsModel, SubRow, TodoRow, TodoState, TodosModel } from './house-decisions'
+import { GROUPS } from './house-decisions'
+import { CARD, CHIP, ROW_IN, RULE, TL_COL, stateSvg, tickSvg, toolSvg } from './house-pictures'
 import type { Abilities } from './surface'
 
 // Activity: who's here as a grid of faces, then For you, what you wait on,
@@ -375,7 +376,7 @@ export function appDecisions(el: El, kit: Kit, can: Abilities, m: DecisionsModel
 // and at the right how far along it is, when it's due and who else is on
 // it. A press opens it in place: the whole title, its subtasks left (or,
 // with none, what comes next) and what can be done.
-const STATE_WORDS = { todo: 'To do', doing: 'Under way', review: 'In review', waiting: 'Waiting on others' } as const
+const STATE_WORDS = GROUPS
 // A row's own padding, in cells: the heading's and the opened card's too, so
 // all start at one edge.
 const TODO_X = 0.8
@@ -399,23 +400,40 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
     </Box>
   )
   const add = m.create ? press(m.create.id, m.create.label, m.create.run, <Text size="footnote" dimColor hover={{ color: 'text' }}>{`+ ${m.create.name}`}</Text>) : null
+  const quiet = (a: Action, words: string) => press(a.id, a.label, a.run, <Text size="footnote" dimColor hover={{ color: 'text' }}>{words}</Text>)
+  // A subtask: its circle is the press that ticks it off, or unticks it.
+  const sub = (s: SubRow) => (
+    <Box key={`${s.k}-row`} flexDirection="row" alignItems="flex-start" minWidth={0}>
+      <Box width={3} flexShrink={0}>
+        <Button key={pressedKey(s.toggle.id)} label={s.toggle.label} plain onPress={pressing(s.toggle.id, s.toggle.run)}>
+          <Box padding={0.2} {...round} hover={{ backgroundColor: CHIP }}>{Pic ? <Pic source={tickSvg(s.done)} alt={s.done ? 'Done' : 'Not done'} width={13} height={13} /> : <Text size="footnote" dimColor>{s.done ? '●' : '○'}</Text>}</Box>
+        </Button>
+      </Box>
+      <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" wrap="wrap" dimColor={s.done}>{s.title}</Text></Box>
+    </Box>
+  )
   const opened = (r: TodoRow) => (
     <Box key={`${r.k}-opened`} flexDirection="column" gap="md" paddingLeft={3} paddingBottom="xs" minWidth={0}>
-      {!r.left.length && (r.next || r.note) ? <Text key={`${r.k}-next`} size="footnote" dimColor wrap="wrap">{r.next ?? r.note}</Text> : null}
-      {r.left.length ? (
-        <Box key={`${r.k}-ll`} flexDirection="column" gap="xs">
-          {small(`${r.k}-lh`, `Subtasks${r.steps ? ` ${r.steps.done}/${r.steps.total}` : ''}`)}
-          {r.left.map((step, i) => (
-            <Box key={`${r.k}-step-${i}`} flexDirection="row" alignItems="flex-start" minWidth={0}>
-              <Box width={3} flexShrink={0} paddingTop={0.2}>{Pic ? <Pic source={stateSvg('todo')} alt="" width={12} height={12} /> : <Text size="footnote" dimColor>○</Text>}</Box>
-              <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" wrap="wrap">{step}</Text></Box>
-            </Box>
-          ))}
+      {!r.subs.length && (r.next || r.note) ? <Text key={`${r.k}-next`} size="footnote" dimColor wrap="wrap">{r.next ?? r.note}</Text> : null}
+      <Box key={`${r.k}-ll`} flexDirection="column" gap="xs">
+        {r.steps ? small(`${r.k}-lh`, `Subtasks ${r.steps.done}/${r.steps.total}`) : null}
+        {r.subs.map(sub)}
+        {r.subBox && Input ? <Input key={r.subBox.key} placeholder={r.subBox.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => r.subBox!.submit(value)} /> : null}
+        <Box key={`${r.k}-more`} flexDirection="row" gap="md">
+          {r.addSub && !r.subBox ? quiet(r.addSub, `+ ${r.addSub.name}`) : null}
+          {r.finished ? quiet(r.finished.toggle, r.finished.toggle.name) : null}
         </Box>
-      ) : null}
+        {r.finished?.rows.map(sub)}
+      </Box>
       <Box key={`${r.k}-tools`} flexDirection="row" flexWrap="wrap" gap="sm">
         {r.acts.map(a => chip(a, a.name, a.id === `${r.k}-work`))}
       </Box>
+      {r.moves.length ? (
+        <Box key={`${r.k}-moves`} flexDirection="row" flexWrap="wrap" alignItems="center" gap="sm">
+          <Text size="footnote" dimColor>Move to</Text>
+          {r.moves.map(a => chip(a, a.name))}
+        </Box>
+      ) : null}
     </Box>
   )
   // The line is one press from edge to edge, so what the app lights under
@@ -430,10 +448,12 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
             {r.num ? <Box flexShrink={0} width={4.5}><Text size="footnote" dimColor>{`#${r.num}`}</Text></Box> : null}
             <Box flexGrow={1} flexShrink={1} minWidth={0}><Text {...(r.open ? { weight: 'semibold' as const } : {})} wrap={r.open ? 'wrap' : 'truncate-end'}>{r.title}</Text></Box>
           </Box>
+          {r.saving ? <Box flexShrink={0}><Text size="footnote" dimColor>Still saving…</Text></Box> : null}
           {r.priority !== null ? <Box flexShrink={0}><Text size="footnote" dimColor>{`P${r.priority}`}</Text></Box> : null}
           {r.steps && !r.open ? <Box flexShrink={0}><Text size="footnote" dimColor>{`${r.steps.done}/${r.steps.total}`}</Text></Box> : null}
           {r.due ? <Box flexShrink={0}><Text size="footnote" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.due}</Text></Box> : null}
           {r.state === 'waiting' && r.others.length ? <Box flexShrink={0}><Text size="footnote" dimColor>{`on ${r.others[0]!.name}`}</Text></Box> : null}
+          {r.state === 'waiting' && !r.others.length ? <Box flexShrink={0}><Text size="footnote" dimColor>nobody named</Text></Box> : null}
           {r.others.slice(0, 2).map((o, i) => face(`${r.k}-with-${i}`, o, 18))}
           {r.others.length > 2 ? <Box flexShrink={0}><Text size="footnote" dimColor>{`+${r.others.length - 2}`}</Text></Box> : null}
         </Box>
@@ -452,9 +472,10 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
     <Box key={a.k} flexDirection="row" alignItems="center" gap="sm" minWidth={0} paddingX={TODO_X} paddingY={TODO_Y}>
       <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
         {ring(`${a.k}-state`, 'todo')}
+        {a.num ? <Box flexShrink={0} width={4.5}><Text size="footnote" dimColor>{`#${a.num}`}</Text></Box> : null}
         <Box flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">{a.title}</Text></Box>
       </Box>
-      {a.saving ? <Box flexShrink={0}><Text size="footnote" dimColor>Saving…</Text></Box> : null}
+      {a.saving ? <Box flexShrink={0}><Text size="footnote" dimColor>Still saving…</Text></Box> : null}
     </Box>
   )
   return (

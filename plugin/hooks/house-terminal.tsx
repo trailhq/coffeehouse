@@ -15,7 +15,7 @@ import type { RenderNode } from 'claude-code'
 import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomItem, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
-import type { DecisionsModel, TodoRow, TodosModel } from './house-decisions'
+import type { DecisionsModel, SubRow, TodoRow, TodosModel } from './house-decisions'
 import type { Abilities } from './surface'
 
 // Activity: For you, then who's here (For you first in a short pane, so
@@ -345,6 +345,8 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
     )
   }
   const label = (key: string, text: string) => <Text key={key} size="footnote" dimColor weight="semibold">{text}</Text>
+  // [ ] ticks it off, [x] unticks it.
+  const sub = (s: SubRow) => rowPress(s.toggle.id, s.toggle.label, s.toggle.run, <Text wrap="wrap" dimColor={s.done}>{`${s.done ? '[x]' : '[ ]'} ${s.title}`}</Text>)
   const row = (r: TodoRow) => (
     <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0}>
       {rowPress(r.select.id, r.select.label, r.select.run, <Text weight="semibold" wrap={can.short ? 'truncate-end' : 'wrap'} {...(r.open ? { color: 'claude' } : {})}>{r.title}</Text>)}
@@ -358,17 +360,17 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
         {r.num ? <Text size="footnote" dimColor>{`#${r.num}`}</Text> : null}
         {r.due ? <Text size="footnote" {...(r.hot ? { color: 'error', weight: 'semibold' as const } : { dimColor: true })}>{r.due}</Text> : null}
         {r.sub ? <Text size="footnote" dimColor>{r.sub}</Text> : null}
+        {r.saving ? <Text size="footnote" dimColor>Still saving…</Text> : null}
       </Box>
       {r.open ? (
         <Box key={`${r.k}-opened`} flexDirection="column">
-          {r.left.length ? label(`${r.k}-lh`, 'Subtasks') : null}
-          {r.left.map((step, i) => (
-            <Box key={`${r.k}-step-${i}`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
-              <Text dimColor>•</Text>
-              <Box flexShrink={1} minWidth={0}><Text wrap="wrap">{step}</Text></Box>
-            </Box>
-          ))}
+          {r.subs.length ? label(`${r.k}-lh`, 'Subtasks') : null}
+          {r.subs.map(sub)}
+          {r.subBox && Input ? <Input key={r.subBox.key} placeholder={r.subBox.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => r.subBox!.submit(value)} /> : null}
+          {toolWords(`${r.k}-more`, [r.subBox ? null : r.addSub, r.finished?.toggle ?? null])}
+          {r.finished?.rows.map(sub)}
           {toolWords(`${r.k}-tools`, r.acts)}
+          {toolWords(`${r.k}-moves`, r.moves)}
         </Box>
       ) : null}
     </Box>
@@ -395,7 +397,7 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
       {m.groups.map(g => (
         <Box key={g.k} flexDirection="column" gap={can.short ? 0 : 1} flexShrink={0}>
           {groupHead(`${g.k}-h`, g.title, g.rows.length + (g.state === 'todo' ? m.added.length : 0))}
-          {g.state === 'todo' ? m.added.map(a => <Text key={a.k} weight="semibold" wrap="truncate-end">{a.title}{a.saving ? <Text dimColor>{'  Saving…'}</Text> : null}</Text>) : null}
+          {g.state === 'todo' ? m.added.map(a => <Text key={a.k} weight="semibold" wrap="truncate-end">{a.title}{a.num ? <Text dimColor>{`  #${a.num}`}</Text> : null}{a.saving ? <Text dimColor>{'  Still saving…'}</Text> : null}</Text>) : null}
           {g.rows.map(row)}
         </Box>
       ))}

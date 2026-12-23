@@ -3,7 +3,7 @@
 // of the person's writes them as JSON files in the feed folder of
 // Coffeehouse's home (~/.coffeehouse/feed/*.json), and the pane reads them.
 // Coffeehouse writes nothing there, fetches nothing and sends nothing for
-// them: what fills the folder is the person's own choice (a todo board, a
+// them, but for a list that says where it is kept (`db`, below): what fills the folder is the person's own choice (a todo board, a
 // mail or chat digest), and any number of sources can.
 //
 // One file is one source:
@@ -15,16 +15,28 @@
 //     "todos": [{ "id": "61", "title": "...", "note": "...", "due": "2026-12-22",
 //                 "priority": 1, "status": "review", "link": "https://...",
 //                 "owners": ["sam"], "mine": true, "steps": { "done": 2, "total": 5 },
-//                 "next": "Try it on a phone", "left": ["Try it on a phone", "Ship it"] }],
+//                 "next": "Try it on a phone",
+//                 "subtasks": [{ "title": "Write it", "done": true }, { "title": "Ship it" }] }],
 //     "decisions": [{ "id": "msg-1042", "title": "...", "text": "...", "from": "Alex",
 //                     "where": "chat #design", "link": "https://...", "at": "2026-12-21T09:12:00Z",
 //                     "todo": "61", "due": "2026-12-22" }]
 //   }
 //
-// A todo's `next` is what comes next on it and `left` its steps not done. A
+// A todo's `next` is what comes next on it. `subtasks` is all of them, in the
+// list's own order; `steps` and `left` follow from it. A file that says only
+// how many are done (`steps`) and which aren't (`left`) still works: the pane
+// then can't show the finished ones. A
 // decision's `todo` is the number (`num`) of the todo it belongs to, in this
 // file or another. A file with `todos`, even an empty one, is a list a new
 // todo can go on (`list` in what this returns).
+//
+// A list kept in a claude.ai artifact's database can say so:
+//
+//     "db": { "artifact": "<its id>", "collection": "todos", "me": "sam" }
+//
+// The pane then saves the person's changes there itself, and writes `todos`
+// here from what it reads back (writeFeedTodos). `me` is the person, as the
+// list's `owners` names them.
 //
 // What a file says was written by others as often as by the person (a
 // message in Slack, a mail): it is read as data, cut to short lengths, and
@@ -41,6 +53,7 @@ const MAX_BYTES = 512 * 1024;
 const MAX_TODOS = 200;
 const MAX_DECISIONS = 50;
 const MAX_LEFT = 10;
+const MAX_SUBTASKS = 60;
 const STATUS = new Set(["todo", "doing", "review", "waiting"]);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -85,9 +98,13 @@ function todoOf(file, source, t) {
   if (!title) return null;
   const priority = Number.isInteger(t.priority) && t.priority >= 0 && t.priority <= 3 ? t.priority : null;
   const owners = (Array.isArray(t.owners) ? t.owners : []).map((o) => line(o, 40)).filter(Boolean).slice(0, 8);
-  const done = Number.isInteger(t.steps?.done) ? t.steps.done : null;
-  const total = Number.isInteger(t.steps?.total) ? t.steps.total : null;
-  const left = (Array.isArray(t.left) ? t.left : []).map((o) => line(o, 160)).filter(Boolean).slice(0, MAX_LEFT);
+  const subtasks = (Array.isArray(t.subtasks) ? t.subtasks : [])
+    .slice(0, MAX_SUBTASKS)
+    .map((s) => ({ title: line(s?.title, 160), done: s?.done === true }))
+    .filter((s) => s.title);
+  const done = subtasks.length ? subtasks.filter((s) => s.done).length : Number.isInteger(t.steps?.done) ? t.steps.done : null;
+  const total = subtasks.length || (Number.isInteger(t.steps?.total) ? t.steps.total : null);
+  const left = (subtasks.length ? subtasks.filter((s) => !s.done).map((s) => s.title) : (Array.isArray(t.left) ? t.left : []).map((o) => line(o, 160)).filter(Boolean)).slice(0, MAX_LEFT);
   return {
     key: keyOf(file, t.id ?? t.num, title),
     source,
@@ -103,6 +120,7 @@ function todoOf(file, source, t) {
     ...(done !== null && total !== null && total > 0 && done >= 0 && done <= total && { steps: { done, total } }),
     ...(line(t.next, 160) && { next: line(t.next, 160) }),
     ...(left.length && { left }),
+    ...(subtasks.length && { subtasks }),
   };
 }
 
@@ -123,6 +141,58 @@ function decisionOf(file, source, x) {
     ...(numberOf(x.todo) && { todo: numberOf(x.todo) }),
     ...(typeof x.due === "string" && DAY.test(x.due) && { due: x.due }),
   };
+}
+
+function dbOf(v) {
+  if (!v || typeof v !== "object") return null;
+  const { artifact, collection } = v;
+  const me = line(v.me, 40);
+  if (typeof artifact !== "string" || !/^[A-Za-z0-9-]{16,64}$/.test(artifact)) return null;
+  if (typeof collection !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(collection)) return null;
+  return me ? { artifact, collection, me } : null;
+}
+
+// A database's documents as the feed's todos: the person's own and those
+// they watch, not done. `next`, which only the feed's own writer words, stays
+// while nothing on the todo has moved.
+function todosFromDocs(docs, me, before) {
+  const was = new Map((Array.isArray(before) ? before : []).map((t) => [numberOf(t?.num), t]));
+  return docs
+    .map((x) => x?.data)
+    .filter((t) => t && typeof t === "object" && line(t.title, 200) && t.done !== true && t.status !== "done")
+    .flatMap((t) => {
+      const owners = Array.isArray(t.owners) ? t.owners.filter((o) => typeof o === "string") : [];
+      const mine = owners.includes(me);
+      if (!mine && t.watch !== true) return [];
+      const running = (s) => Array.isArray(t.agents) && t.agents.some((a) => a?.status === s);
+      const status = STATUS.has(t.status) ? t.status : running("needs you") ? "review" : running("running") ? "doing" : mine ? "todo" : "waiting";
+      const subtasks = (Array.isArray(t.subtasks) ? t.subtasks : []).map((s) => ({ title: line(s?.title, 160), done: s?.done === true }));
+      const old = was.get(numberOf(t.num));
+      const same = old?.next && old.status === status && JSON.stringify(old.subtasks ?? []) === JSON.stringify(subtasks);
+      return [{ id: numberOf(t.num), num: numberOf(t.num), title: t.title, status, owners, mine, ...(t.note && { note: line(t.note, 200) }), ...(t.due && { due: t.due }), ...(Number.isInteger(t.priority) && { priority: t.priority }), ...(t.link && { link: t.link }), ...(subtasks.length && { subtasks }), ...(same && { next: old.next }) }];
+    })
+    .sort((a, b) => Number(a.num) - Number(b.num));
+}
+
+// Whether it was written. `at` is when the documents were read. A file that
+// is a link stays one: what it points at is written, whole or not at all.
+export function writeFeedTodos(home, id, docs, at) {
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(id) || !Array.isArray(docs) || !Number.isFinite(at)) return false;
+  let file;
+  let got;
+  try {
+    file = fs.realpathSync(path.join(home, FEED_DIR, `${id}.json`));
+    got = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return false;
+  }
+  const db = dbOf(got?.db);
+  // Written since by someone who read the list later.
+  if (!db || (when(got.updatedAt) ?? 0) > at) return false;
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ ...got, updatedAt: new Date(at).toISOString(), todos: todosFromDocs(docs, db.me, got.todos) }, null, 1)}\n`);
+  fs.renameSync(tmp, file);
+  return true;
 }
 
 // Every source in the feed folder, by its file's name. Absent or unreadable
@@ -158,7 +228,7 @@ export function readFeed(home) {
     const source = line(got.source, 40) || id;
     const t = (Array.isArray(got.todos) ? got.todos : []).slice(0, MAX_TODOS).map((x) => todoOf(id, source, x)).filter(Boolean);
     const d = (Array.isArray(got.decisions) ? got.decisions : []).slice(0, MAX_DECISIONS).map((x) => decisionOf(id, source, x)).filter(Boolean);
-    sources.push({ id, name: source, ...(https(got.link) && { link: https(got.link) }), ...(Array.isArray(got.todos) && { list: true }), updatedAt: when(got.updatedAt) ?? mtime, todos: t.length, decisions: d.length });
+    sources.push({ id, name: source, ...(https(got.link) && { link: https(got.link) }), ...(Array.isArray(got.todos) && { list: true }), ...(dbOf(got.db) && { db: dbOf(got.db) }), updatedAt: when(got.updatedAt) ?? mtime, todos: t.length, decisions: d.length });
     // An item listed twice is one item.
     todos.push(...t.filter((x) => !seenTodos.has(x.key) && seenTodos.add(x.key)));
     decisions.push(...d.filter((x) => !seenDecisions.has(x.key) && seenDecisions.add(x.key)));

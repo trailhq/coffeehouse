@@ -110,6 +110,10 @@ export const stateSvg = (state: 'todo' | 'doing' | 'review' | 'waiting') => {
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">${drawn[state]}</svg>`
 }
+// A subtask's circle: empty, or filled with a tick.
+export const tickSvg = (on: boolean) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">${on ? '<circle cx="8" cy="8" r="7" fill="#2EA043"/><path d="M4.9 8.3 7.1 10.4 11.1 6" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' : '<circle cx="8" cy="8" r="6.25" fill="none" stroke="#8a877f" stroke-width="1.5"/>'}</svg>`
+
 // A checkbox: a rounded square, filled in the accent colour with a tick
 // when it's on.
 export const checkSvg = (on: boolean) =>
