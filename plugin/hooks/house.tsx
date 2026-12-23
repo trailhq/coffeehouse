@@ -159,7 +159,7 @@ const WORK_KEY = 'houseWorkStarted'
 // Changes to the person's list made here, until the feed shows them.
 const errands = atom({ plugin: 'coffeehouse', key: 'houseErrands' } as const, [] as Errand[])
 const ERRANDS_KEY = 'houseErrands'
-// What is open in an opened todo: `move|`, `sub|` or `fin|` and its key.
+// What is open in an opened todo: `move|` or `sub|` and its key.
 const todoParts = atom({ plugin: 'coffeehouse', key: 'houseTodoParts' } as const, [] as string[])
 const newTodo = atom({ plugin: 'coffeehouse', key: 'houseNewTodo' } as const, false)
 const DEC_LOG_KEY = 'houseDecLog'
@@ -2171,8 +2171,8 @@ export const houseHooks: Hooks = on => {
       await update($, newTodo, () => false)
       return {}
     }
-    if ((await read($, todoParts)).some(p => !p.startsWith('fin|'))) {
-      await update($, todoParts, l => l.filter(p => p.startsWith('fin|')))
+    if ((await read($, todoParts)).length) {
+      await update($, todoParts, () => [])
       return {}
     }
     // Esc puts away what's open, one thing a press: a reply box, then who

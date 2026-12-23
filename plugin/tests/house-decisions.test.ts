@@ -653,35 +653,42 @@ test('an opened todo moves, and shows there at once, until its list says otherwi
   expect(find(theirs, 'Theirs, late').r.acts.map(a => a.name)).not.toContain('Move to')
 })
 
-test('subtasks are added, ticked and unticked by their place in the list, and the finished ones open under a count', () => {
+test('an opened todo in review says what it waits on the person for', () => {
+  const { act } = recorder()
+  const T = { key: 'board:9', source: 'Todo board', num: '9', title: 'Ship', status: 'review', mine: true, note: 'Draft is up', subtasks: [{ title: 'Write it', done: false }], left: ['Write it'], steps: { done: 0, total: 1 } }
+  const asks = (t: object, decisions: object[] = [], over: Partial<HouseData> = {}) => todosModel(contextOf(data({ ...STATUS, feed: { ...FEED, decisions, todos: [t] } } as unknown as Status, { todoOpen: 'board:9', ...over })), act, NOW).groups[0]!.rows[0]!.asks
+  expect(asks(T, [{ key: 'board:ask', source: 'Todo board', title: 'OK the spend', todo: '9' }])).toBe('OK the spend')
+  expect(asks({ ...T, next: 'Look over the page' })).toBe('Look over the page')
+  // Only its first subtask, which is listed under it: its note says more.
+  expect(asks(T)).toBe('Draft is up')
+  expect(asks({ ...T, status: 'doing' })).toBe(null)
+  expect(asks(T, [], { todoOpen: null })).toBe(null)
+})
+
+test('subtasks are added, ticked and unticked by their place in the list, where the done ones stay', () => {
   const { did, act } = recorder()
   const T = { key: 'board:9', source: 'Todo board', num: '9', title: 'Ship', status: 'doing', mine: true, next: 'Test it', steps: { done: 1, total: 3 }, left: ['Test it', 'Post it'], subtasks: [{ title: 'Write it', done: true }, { title: 'Test it', done: false }, { title: 'Post it', done: false }] }
   const row = (t: object, over: Partial<HouseData> = {}) => todosModel(contextOf(data({ ...STATUS, feed: { ...FEED, decisions: [], todos: [t] } } as unknown as Status, { todoOpen: 'board:9', ...over })), act, NOW).groups[0]!.rows[0]!
   const names = (xs: { title: string }[]) => xs.map(x => x.title)
   const r = row(T)
-  expect(names(r.subs)).toEqual(['Test it', 'Post it'])
-  expect([r.finished!.toggle.name, r.finished!.rows]).toEqual(['Show 1 done', []])
-  r.finished!.toggle.run()
-  expect(did.at(-1)).toEqual(['toggleTodoPart', 'fin', 'board:9'])
-  r.subs[1]!.toggle.run()
+  expect(r.subs.map(s => [s.title, s.done])).toEqual([['Write it', true], ['Test it', false], ['Post it', false]])
+  r.subs[2]!.toggle.run()
   expect(did.at(-1)).toEqual(['saveTodo', { kind: 'sub-done', title: 'Ship', key: 'board:9', sub: 'Post it', n: 3, text: 'Tick off the subtask 3, “Post it”, of my todo #9 “Ship” in Todo board' }])
-  const fin = row(T, { todoParts: ['fin|board:9'] })
-  expect([fin.finished!.toggle.name, names(fin.finished!.rows)]).toEqual(['Hide 1 done', ['Write it']])
-  fin.finished!.rows[0]!.toggle.run()
+  r.subs[0]!.toggle.run()
   expect((did.at(-1)![1] as { kind: string }).kind).toBe('sub-undone')
   row(T, { todoParts: ['sub|board:9'] }).subBox!.submit(' Tell sales ')
   expect(did.at(-1)).toEqual(['saveTodo', { kind: 'sub-add', title: 'Ship', key: 'board:9', sub: 'Tell sales', text: 'Add the subtask “Tell sales” to my todo #9 “Ship” in Todo board, after its other subtasks' }])
   // Shown at once: added last, ticked, and what comes next moves on.
   const base = { title: 'Ship', text: '', key: 'board:9', at: NOW - 1000 }
   const after = row(T, { errands: [{ ...base, kind: 'sub-add', sub: 'Tell sales' }, { ...base, kind: 'sub-done', sub: 'Test it', n: 2 }] })
-  expect([names(after.subs), after.steps]).toEqual([['Post it', 'Tell sales'], { done: 2, total: 4 }])
+  expect([names(after.subs), after.steps]).toEqual([['Write it', 'Test it', 'Post it', 'Tell sales'], { done: 2, total: 4 }])
   expect(row(T, { todoOpen: null, errands: [{ ...base, kind: 'sub-done', sub: 'Test it', n: 2 }] }).next).toBe('Post it')
   // The feed has it already: nothing twice.
   expect(row(T, { errands: [{ ...base, kind: 'sub-done', sub: 'Write it', n: 1 }, { ...base, kind: 'sub-add', sub: 'post it' }] }).steps).toEqual({ done: 1, total: 3 })
   // A file with only counts and what's left: they tick, by name alone.
   const { subtasks: _, ...older } = T
   const o = row(older)
-  expect([names(o.subs), o.finished]).toEqual([['Test it', 'Post it'], null])
+  expect(names(o.subs)).toEqual(['Test it', 'Post it'])
   o.subs[0]!.toggle.run()
   expect((did.at(-1)![1] as { text: string }).text).toBe('Tick off the subtask “Test it” of my todo #9 “Ship” in Todo board')
   expect(row(older, { errands: [{ ...base, kind: 'sub-done', sub: 'Test it' }] }).steps).toEqual({ done: 2, total: 3 })

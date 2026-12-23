@@ -414,16 +414,13 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
   )
   const opened = (r: TodoRow) => (
     <Box key={`${r.k}-opened`} flexDirection="column" gap="md" paddingLeft={3} paddingBottom="xs" minWidth={0}>
-      {!r.subs.length && (r.next || r.note) ? <Text key={`${r.k}-next`} size="footnote" dimColor wrap="wrap">{r.next ?? r.note}</Text> : null}
+      {r.asks ? <Text key={`${r.k}-asks`} size="footnote" wrap="wrap">{`Waiting on you: ${r.asks}`}</Text> : null}
+      {!r.asks && !r.subs.length && (r.next || r.note) ? <Text key={`${r.k}-next`} size="footnote" dimColor wrap="wrap">{r.next ?? r.note}</Text> : null}
       <Box key={`${r.k}-ll`} flexDirection="column" gap="xs">
         {r.steps ? small(`${r.k}-lh`, `Subtasks ${r.steps.done}/${r.steps.total}`) : null}
         {r.subs.map(sub)}
         {r.subBox && Input ? <Input key={r.subBox.key} placeholder={r.subBox.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => r.subBox!.submit(value)} /> : null}
-        <Box key={`${r.k}-more`} flexDirection="row" gap="md">
-          {r.addSub && !r.subBox ? quiet(r.addSub, `+ ${r.addSub.name}`) : null}
-          {r.finished ? quiet(r.finished.toggle, r.finished.toggle.name) : null}
-        </Box>
-        {r.finished?.rows.map(sub)}
+        {r.addSub && !r.subBox ? <Box key={`${r.k}-more`} flexDirection="row">{quiet(r.addSub, `+ ${r.addSub.name}`)}</Box> : null}
       </Box>
       <Box key={`${r.k}-tools`} flexDirection="row" flexWrap="wrap" gap="sm">
         {r.acts.map(a => chip(a, a.name, a.id === `${r.k}-work`))}

@@ -295,7 +295,7 @@ const PANES: Pane[] = [
       { screen: 'todos, one opened', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q'] },
       { screen: 'todos, moving one', status: TWO_TABS, path: ['tab-todos', 'td-board_61-q', 'td-board_61-move'] },
       { screen: 'todos, adding a subtask', status: SUBTASKS, path: ['tab-todos', 'td-board_61-q', 'td-board_61-sub'] },
-      { screen: 'todos, the finished subtasks', status: SUBTASKS, path: ['tab-todos', 'td-board_61-q', 'td-board_61-fin'] },
+      { screen: 'todos, a subtask done and one left', status: SUBTASKS, path: ['tab-todos', 'td-board_61-q'] },
       { screen: 'settings, two tabs', status: TWO_TABS, path: ['more-top', 'settings'], terminalPath: ['settings'] },
     ],
   },

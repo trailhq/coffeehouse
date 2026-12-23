@@ -350,7 +350,8 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
   const row = (r: TodoRow) => (
     <Box key={`${r.k}-row`} flexDirection="column" minWidth={0} flexShrink={0}>
       {rowPress(r.select.id, r.select.label, r.select.run, <Text weight="semibold" wrap={can.short ? 'truncate-end' : 'wrap'} {...(r.open ? { color: 'claude' } : {})}>{r.title}</Text>)}
-      {r.next && !can.short ? (
+      {r.asks ? <Text key={`${r.k}-asks`} wrap="wrap">{`Waiting on you: ${r.asks}`}</Text> : null}
+      {r.next && !r.asks && !can.short ? (
         <Text key={`${r.k}-next`} wrap="wrap">
           <Text dimColor>{'Next  '}</Text>
           <Text>{r.next}</Text>
@@ -367,8 +368,7 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
           {r.subs.length ? label(`${r.k}-lh`, 'Subtasks') : null}
           {r.subs.map(sub)}
           {r.subBox && Input ? <Input key={r.subBox.key} placeholder={r.subBox.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => r.subBox!.submit(value)} /> : null}
-          {toolWords(`${r.k}-more`, [r.subBox ? null : r.addSub, r.finished?.toggle ?? null])}
-          {r.finished?.rows.map(sub)}
+          {toolWords(`${r.k}-more`, [r.subBox ? null : r.addSub])}
           {toolWords(`${r.k}-tools`, r.acts)}
           {toolWords(`${r.k}-moves`, r.moves)}
         </Box>

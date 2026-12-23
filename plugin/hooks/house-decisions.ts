@@ -684,10 +684,11 @@ export type TodoRow = {
   select: Action
   // A change to it is taking long to reach its list.
   saving: boolean
-  // Opened: its subtasks left, the finished ones once asked for, and the box
-  // for a new one.
+  // Opened: its subtasks, done ones too, in the list's order, and the box for
+  // a new one.
   subs: SubRow[]
-  finished: { toggle: Action; rows: SubRow[] } | null
+  // Opened, in review: what it waits on the person for, in its own words.
+  asks: string | null
   addSub: Action | null
   subBox: { key: string; placeholder: string; submit: (title: string) => void } | null
   acts: Action[]
@@ -780,7 +781,6 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       done: s.done,
       toggle: action(`${k}-s-${i + 1}`, `${s.done ? 'Untick' : 'Tick off'} “${s.title}”`, s.done ? 'Untick' : 'Tick off', undefined, () => act.saveTodo({ kind: s.done ? 'sub-undone' : 'sub-done', title: t.title, key: t.key, sub: s.title, ...(t.subtasks ? { n: i + 1 } : {}), text: `${s.done ? 'Untick' : 'Tick off'} the subtask${t.subtasks ? ` ${i + 1},` : ''} “${s.title}”${t.subtasks ? ',' : ''} of ${it} in ${at}` })),
     })) : []
-    const finished = subs.filter(s => s.done)
     const others = othersOf(t)
     const xs = tied(t)
     const sub = [
@@ -813,8 +813,8 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
       open,
       select: action(`${k}-q`, `${t.title}${due ? `, ${due.text}` : ''}${xs.length ? `, ${waiting(xs.length)}` : ''}`, open ? 'Close' : 'Open', undefined, () => act.openTodo(t.key)),
       saving: errands.some(e => slow(e, now) && (e.key === t.key || e.key === reviewId(t))),
-      subs: subs.filter(s => !s.done),
-      finished: finished.length ? { toggle: action(`${k}-fin`, `${has('fin') ? 'Hide' : 'Show'} the ${finished.length} done on “${t.title}”`, `${has('fin') ? 'Hide' : 'Show'} ${finished.length} done`, undefined, () => act.toggleTodoPart('fin', t.key)), rows: has('fin') ? finished : [] } : null,
+      subs,
+      asks: open && groupOf(t) === 'review' ? (xs.map(x => x.title).find(x => x !== t.title && !subs.some(s => s.title === x)) ?? t.note ?? null) : null,
       addSub: open ? action(`${k}-sub`, `Add a subtask to “${t.title}”`, 'Add subtask', undefined, () => act.toggleTodoPart('sub', t.key)) : null,
       subBox: has('sub') ? { key: `${k}-sub-title`, placeholder: 'What’s the subtask?', submit: title => (title.trim() ? act.saveTodo({ kind: 'sub-add', title: t.title, key: t.key, sub: title.trim(), text: `Add the subtask “${title.trim()}” to ${it} in ${at}, after its other subtasks` }) : act.toggleTodoPart('sub', t.key)) } : null,
       acts,

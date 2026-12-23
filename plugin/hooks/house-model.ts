@@ -105,8 +105,7 @@ export type Actions = {
   // A change to the person's own list, saved out of sight of this chat and
   // shown here at once.
   saveTodo: (s: Change) => void
-  // Part of an opened todo: where to move it, the box for a new subtask, or
-  // its finished ones.
+  // Part of an opened todo: where to move it, or the box for a new subtask.
   toggleTodoPart: (part: TodoPart, key: string) => void
   // The box for a new todo, opened or put away.
   toggleNewTodo: () => void
@@ -182,7 +181,7 @@ export type Change = { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | '
 // `batch` is the one trip it goes to the list in, from `sentAt`; `num` the
 // number a new todo got there.
 export type Errand = Change & { quiet?: true; num?: string; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }
-export type TodoPart = 'move' | 'sub' | 'fin'
+export type TodoPart = 'move' | 'sub'
 export type WorkStarted = { key: string; chat: string; at: number }
 export type HouseData = {
   // What the surface can do (surface.ts): pictures, hover, a claude:// link,
