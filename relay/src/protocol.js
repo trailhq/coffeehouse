@@ -60,6 +60,8 @@
 //                                   of whoever made the share, who answers with
 //                                   { type: "owner_answer", id, ok, reason? }
 //                                   (share-owner.js)
+//   { type: "may_change", names }   from whoever made such a share: who may
+//                                   make changes now, for presence to show
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -90,7 +92,8 @@
 //   { type: "owner", id, action, name, at }, { type: "owner_result", ... },
 //   { type: "owner_answer", ... }   what a share's owner asks (share-owner.js).
 //                                   In a share that can have one, presence also
-//                                   carries owner: { name, web }, and a msg from
+//                                   carries owner: { name, web }, mayChange: [names]
+//                                   once the maker has said, and a msg from
 //                                   their browser owner: true
 //   { type: "keys", name, keys: [{ kid, pub }], member }
 //                                   the answer to "keys": that member's

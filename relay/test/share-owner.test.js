@@ -427,3 +427,100 @@ test("rotating the link leaves an owner who came without it managing the share",
   assert.equal((await asks(s, ws, "remove", "Priya")).ok, true);
   assert.deepEqual([...new Set(kinds(ws))].sort(), ["owner_result", "pass", "presence"]);
 });
+
+// ---- Who may make changes now ----
+
+const says = (s, names, ws = s.host) => s.say(ws, { type: "may_change", names });
+const shown = (ws) => last(ws, "presence").mayChange;
+
+test("whoever made the share says who may make changes, and everyone on the page sees it, one just opened too", opts, async (t) => {
+  for (const more of [open, {}]) {
+    const s = await share(t, { more });
+    const visitor = more === open ? (await s.member("Priya", BOB)).ws : await s.visit();
+    const owner = await s.visit(OWNER);
+    const { ws: apart } = await s.upgrade();
+    await s.say(apart, { type: "pass", pass: s.pass(OWNER) });
+    assert.equal("mayChange" in last(visitor, "presence"), false);
+    await says(s, ["priya", "Priya"]);
+    for (const ws of [visitor, owner, apart, s.host]) assert.deepEqual(shown(ws), ["Priya"]);
+    assert.deepEqual(shown(await s.visit(OWNER)), ["Priya"]);
+    // Still there once the relay has slept, and with the maker away.
+    const awake = new Room(s.room.ctx, s.env);
+    s.host.attachment = { ...s.host.attachment, gone: true };
+    awake.broadcastPresence();
+    assert.deepEqual(shown(visitor), ["Priya"]);
+    const { ws: back } = await s.member("Anay", HOST);
+    await says(s, [], back);
+    assert.deepEqual(shown(visitor), []);
+    t.mock.timers.reset();
+  }
+});
+
+test("nobody but whoever made the share can say who may make changes", opts, async (t) => {
+  const s = await share(t);
+  const visitor = await s.visit();
+  const owner = await s.visit(OWNER);
+  for (const ws of [visitor, owner]) {
+    await says(s, ["Priya"], ws);
+    assert.equal(ws.sent.at(-1).error, "only whoever made this share can say who may make changes");
+  }
+  await asks(s, owner, "allow_changes", "Priya");
+  await s.visit({ sub: "lee-1", name: "Lee" });
+  assert.equal("mayChange" in last(visitor, "presence"), false);
+});
+
+test("the list takes only people of this share, and a bad one changes nothing", opts, async (t) => {
+  const s = await share(t);
+  const visitor = await s.visit();
+  await says(s, ["Priya", "Nobody", "Anay"]);
+  assert.deepEqual(shown(visitor), ["Priya"]);
+  for (const names of [undefined, "Priya", { 0: "Priya" }, [7], ["\u0000"], Array(201).fill("Priya")]) {
+    await says(s, names);
+    assert.equal(s.host.sent.at(-1).error, "may_change needs names, a list of up to 200 names");
+  }
+  assert.deepEqual(shown(visitor), ["Priya"]);
+});
+
+test("being on the list grants nothing", opts, async (t) => {
+  const s = await share(t);
+  const visitor = await s.visit();
+  await says(s, ["Priya"]);
+  await s.say(visitor, { type: "owner", id: "x", action: "close" });
+  assert.equal(last(visitor, "error").error, "only this share's owner can ask that, with an owner's pass");
+  await says(s, [], visitor);
+  assert.deepEqual(shown(visitor), ["Priya"]);
+});
+
+test("someone removed is off the list under every name of theirs, and isn't back on it when let back in", opts, async (t) => {
+  const s = await share(t);
+  await s.visit();
+  await s.visit({ name: "Priya S" });
+  const lee = await s.visit({ sub: "lee-1", name: "Lee" });
+  const owner = await s.visit(OWNER);
+  await says(s, ["Priya", "Priya S", "Lee"]);
+  assert.deepEqual(shown(lee), ["Lee", "Priya", "Priya S"]);
+  await asks(s, owner, "remove", "Priya");
+  assert.deepEqual(shown(lee), ["Lee"]);
+  // A list sent before the maker heard of it.
+  await says(s, ["Priya", "Lee"]);
+  assert.deepEqual(shown(lee), ["Lee"]);
+  await asks(s, owner, "readmit", "Priya");
+  await s.visit();
+  assert.deepEqual(shown(lee), ["Lee"]);
+});
+
+test("closing the share forgets who may make changes", opts, async (t) => {
+  const s = await share(t);
+  await s.visit();
+  await says(s, ["Priya"]);
+  await asks(s, await s.visit(OWNER), "close");
+  assert.equal(s.room.meta("may_change"), null);
+});
+
+test("a share that can't have an owner has no such list", opts, async (t) => {
+  const s = await share(t, { more: { passes: undefined } });
+  await s.member("Bob", BOB);
+  await says(s, ["Bob"]);
+  assert.equal(last(s.host, "error").error, 'unknown frame type "may_change"');
+  assert.equal("mayChange" in last(s.host, "presence"), false);
+});

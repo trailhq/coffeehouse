@@ -23,6 +23,10 @@
 //   { type: "owner_answer", id, ok, reason? }
 //                                           what the maker made of it, from
 //                                           the maker, to the owner's browsers
+//   { type: "may_change", names }           from the maker: who may make changes
+//                                           now, all of them each time. Told to
+//                                           everyone as presence's mayChange,
+//                                           and grants nothing
 // An `owner` frame is made here and only for a connection holding an owner's
 // pass. Everything a visitor sends reaches others as `msg`, whatever is in it.
 // The relay carries out remove, readmit and close itself. What letting someone
@@ -114,6 +118,37 @@ export const isRemoved = (room, person) => Object.hasOwn(removedPeople(room), pe
 
 export const removedNames = (room) => Object.values(removedPeople(room));
 
+// ---- Who may make changes now ----
+
+// What the maker last said, for pages to show. Nothing here goes by it.
+const MAX_MAY_CHANGE = 200;
+
+function setMayChange(room, ws, names) {
+  let skeletons;
+  try {
+    if (!Array.isArray(names) || names.length > MAX_MAY_CHANGE) throw new Error("not a list");
+    skeletons = [...new Set(names.map((name) => nameSkeleton(validateName(name))))];
+  } catch {
+    return say(ws, { type: "error", error: `may_change needs names, a list of up to ${MAX_MAY_CHANGE} names` });
+  }
+  keep(room, "may_change", skeletons.filter((skeleton) => {
+    const row = hostNames(room).includes(skeleton) ? null : room.memberRow(skeleton);
+    return row && !isRemoved(room, row.secret_hash);
+  }));
+  room.broadcastPresence();
+}
+
+const dropMayChange = (room, person) => {
+  const listed = room.metaJson("may_change");
+  if (listed) keep(room, "may_change", listed.filter((skeleton) => room.memberRow(skeleton)?.secret_hash !== person));
+};
+
+// For presence: nothing until the maker has said.
+export function mayChange(room) {
+  const listed = hasOwner(room) ? room.metaJson("may_change") : null;
+  return listed ? { mayChange: listed.map((skeleton) => room.memberRow(skeleton)?.display ?? skeleton).sort() } : {};
+}
+
 // ---- What the owner asks ----
 
 const say = (ws, frame) => {
@@ -137,6 +172,11 @@ export async function ownerFrames(room, ws, raw) {
   if (frame?.type === "owner_answer") {
     if (!room.isCreator(a.secretHash)) say(ws, { type: "error", error: "only whoever made this share can answer its owner" });
     else answer(room, ws, frame);
+    return true;
+  }
+  if (frame?.type === "may_change") {
+    if (!room.isCreator(a.secretHash)) say(ws, { type: "error", error: "only whoever made this share can say who may make changes" });
+    else setMayChange(room, ws, frame.names);
     return true;
   }
   if (frame?.type === "owner") {
@@ -199,6 +239,7 @@ async function ask(room, ws, { id, action, name: typed }) {
     if (action === "remove") people[person] = shown;
     else delete people[person];
     keep(room, "removed_people", people);
+    if (action === "remove") dropMayChange(room, person);
   } else if (out && action === "allow_changes") {
     return refuse("removed");
   }

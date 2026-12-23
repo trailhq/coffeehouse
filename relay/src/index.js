@@ -34,7 +34,7 @@ import { Metrics, installFrom, metricsResponse, prResponse } from "./metrics.js"
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import { leave } from "./members.js";
 import { PASS_HEADER, dropForPass, guard, isIn, passDue, passFrame, passesConfig, passesOn, readRefusal, trustsKey } from "./passes.js";
-import { hasOwner, nameRefusal, noteHost, ownerFrames, ownerHere, removedNames } from "./share-owner.js";
+import { hasOwner, mayChange, nameRefusal, noteHost, ownerFrames, ownerHere, removedNames } from "./share-owner.js";
 import { createKeyTables, dropDevice, dropFromRoom, dropName, hasKey, keysOf, publishKey, storeWrapped, wrappedFor } from "./room-keys.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import { installTag, roomCounts } from "./room-counts.js";
@@ -880,6 +880,7 @@ export class Room extends DurableObject {
       dropArtifacts(this.sql);
       this.sql.exec(`DELETE FROM messages`);
       this.sql.exec(`DELETE FROM room_messages`);
+      this.sql.exec(`DELETE FROM meta WHERE key = 'may_change'`);
     }
     const why = this.closedReason();
     for (const ws of this.open()) this.drop(ws, 4003, why);
@@ -2110,7 +2111,7 @@ export class Room extends DurableObject {
       const look = this.memberRow(nameSkeleton(m))?.look;
       if (look) looks[m] = look;
     }
-    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn(), active, ...(Object.keys(looks).length && { looks }), ...ownerHere(this, sockets.map((s) => s.deserializeAttachment())) });
+    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn(), active, ...(Object.keys(looks).length && { looks }), ...ownerHere(this, sockets.map((s) => s.deserializeAttachment())), ...mayChange(this) });
     for (const s of sockets) {
       try {
         s.send(wire);
