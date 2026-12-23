@@ -119,7 +119,7 @@ const r = await session(repo);
 // Started as the pane starts it (share_with_repo left out): open to anyone
 // sent the code, and listed under the repo with only whom to ask.
 const rStarted = await r.call("start", { name: "Rhea", visibility: "public" });
-assert.match(rStarted, /Only people you send the code to can join; teammates who start Coffeehouse in a clone of this repo are told to ask you for it\./);
+assert.match(rStarted, /Teammates who start Coffeehouse in a clone of this repo are told to ask you for an invite\./);
 const rCode = inviteIn(rStarted);
 const repoRooms = async () => (await (await fetch(`${relay}/repos/${repoKeyOf(rootCommits(repo)[0])}/rooms`)).json()).rooms;
 await until("the room listed to ask", () => (new Store(r.home, repo).room()?.asked ?? []).length > 0);
