@@ -12,7 +12,7 @@ import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
 import { sessionQuestions } from "../../server/src/questions.mjs";
 import { waitingSessions } from "../../server/src/waiting.mjs";
-import { readFeed } from "../../server/src/feed.mjs";
+import { FEED_DIR, readFeed } from "../../server/src/feed.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, settings, shares } from "../../server/src/store.mjs";
 import { anyLinks } from "../../server/src/session-links.mjs";
 import { wakeSince } from "./checks.mjs";
@@ -117,7 +117,7 @@ function feedFor(now = Date.now()) {
     const since = (t) => ({ ago: ago(Math.max(0, now - t)), minutes: Math.max(0, Math.round((now - t) / 60000)) });
     return {
       feed: {
-        sources: f.sources.map((s) => ({ ...s, ...since(s.updatedAt) })),
+        sources: f.sources.map((s) => ({ ...s, ...since(s.updatedAt), file: path.join(homeDir(), FEED_DIR, `${s.id}.json`) })),
         todos: f.todos,
         decisions: f.decisions.map((d) => (d.at ? { ...d, ...since(d.at) } : d)),
       },

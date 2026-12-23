@@ -7,7 +7,9 @@
 //
 // The document's shape is the guide's: title, status, done, doneAt, num,
 // owners, subtasks. A write names the version it read, so a change someone
-// made in between is never written over: it is read again, once.
+// made in between is never written over: it is read again, once. A delete isn't
+// tried again, and no write lands on a todo by its number alone: two people who
+// add at one moment can have given two todos the same one.
 
 import type { EngineInterface } from 'claude-code'
 import type { FeedSource } from '../types'
@@ -45,11 +47,34 @@ export function docsIn(text: string): Doc[] {
   })
 }
 
-async function query($: EngineInterface, b: Board, more: Record<string, unknown>): Promise<Doc[]> {
-  return docsIn(await call($, 'db_query', { slug: b.artifact, collection: b.collection, ...more }))
+// Whether `docs` is everything the reply says there is: its first line counts
+// them, and names a next page where there is one. A document too large to come
+// with its data counts too, so it is missed here rather than taken for gone.
+export function wholeReply(text: string, docs: number): boolean {
+  for (const l of text.split('\n')) {
+    if (!l.startsWith('{')) continue
+    try {
+      const o = JSON.parse(l) as { count?: unknown; docs?: unknown; nextCursor?: unknown; id?: unknown }
+      if (o.id !== undefined) continue
+      const count = typeof o.count === 'number' ? o.count : Array.isArray(o.docs) ? o.docs.length : null
+      if (count !== null) return count === docs && !o.nextCursor
+    } catch {
+      // Not the summary.
+    }
+  }
+  return false
 }
+
+async function query($: EngineInterface, b: Board, more: Record<string, unknown>): Promise<{ docs: Doc[]; whole: boolean }> {
+  const text = await call($, 'db_query', { slug: b.artifact, collection: b.collection, ...more })
+  const docs = docsIn(text)
+  return { docs, whole: wholeReply(text, docs.length) }
+}
+// Throws where some may be missing: what this returns replaces the list.
 export async function openTodos($: EngineInterface, b: Board): Promise<Doc[]> {
-  return query($, b, { where: [{ field: 'done', op: '==', value: false }], limit: 500 })
+  const { docs, whole } = await query($, b, { where: [{ field: 'done', op: '==', value: false }], limit: 500 })
+  if (!whole) throw new Error('the board’s reply was incomplete')
+  return docs
 }
 
 const plain = (v: unknown) => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim().toLowerCase()
@@ -85,32 +110,86 @@ export function fieldsOf(e: Errand, data: Record<string, unknown>, now: number):
   return (subs[at]!.done === true) === want ? null : { subtasks: subs.map((s, i) => (i === at ? { ...s, done: want } : s)) }
 }
 
-const slugOf = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '')
+// Why a change isn't made, in the pane's words: never tried again.
+class Refused extends Error {}
+
+// The one document a change is for: the number the pane shows, and the title and
+// owner the person saw with it. Undefined where the board says it is gone.
+type Seen = { num?: string; mine?: boolean }
+async function find($: EngineInterface, b: Board, e: Errand, seen: Seen): Promise<Doc | undefined> {
+  const n = Number(seen.num)
+  if (!Number.isInteger(n) || n < 1) throw new Refused('it has no number to find it by on the board')
+  const { docs, whole } = await query($, b, { where: [{ field: 'num', op: '==', value: n }], limit: 10 })
+  if (docs.length > 1) throw new Refused(`two todos on the board are #${n}, so nothing was changed`)
+  const [doc] = docs
+  if (!doc) {
+    if (!whole) throw new Refused('the board’s reply was incomplete')
+    return undefined
+  }
+  if (!sameTitle(doc.data.title, e.title)) throw new Refused(`#${n} has another title on the board now, so nothing was changed`)
+  if (seen.mine && !(Array.isArray(doc.data.owners) && doc.data.owners.includes(b.me))) throw new Refused(`#${n} isn’t yours on the board now, so nothing was changed`)
+  return doc
+}
+
+// The highest number seen on each board, kept on this computer, so one freed
+// by a delete isn't given to another todo.
+const TOP_KEY = 'houseBoardTop'
+const boardKey = (b: Board) => `${b.artifact}/${b.collection}`
+async function topSeen($: EngineInterface, b: Board): Promise<number> {
+  const got = (await $.store.get(TOP_KEY).catch(() => undefined)) as Record<string, unknown> | undefined
+  const n = got && typeof got === 'object' ? got[boardKey(b)] : undefined
+  return typeof n === 'number' && Number.isInteger(n) ? n : 0
+}
+async function noteTop($: EngineInterface, b: Board, n: number): Promise<void> {
+  if (!Number.isInteger(n) || n <= (await topSeen($, b))) return
+  const got = await $.store.get(TOP_KEY).catch(() => undefined)
+  await $.store.set(TOP_KEY, { ...(got && typeof got === 'object' ? got : {}), [boardKey(b)]: n }).catch(() => undefined)
+}
+
+const ADD_TRIES = 5
+const movedOn = (err: unknown) => /version|exist|conflict|changed/i.test(err instanceof Error ? err.message : '')
 
 // One change, written. Resolves with a new todo's number.
-export async function saveToBoard($: EngineInterface, b: Board, e: Errand, num: string | undefined): Promise<string | undefined> {
+export async function saveToBoard($: EngineInterface, b: Board, e: Errand, seen: Seen): Promise<string | undefined> {
   const write = (op: Record<string, unknown>) => call($, 'db_write', { slug: b.artifact, ops: [op] })
-  const attempt = async (): Promise<string | undefined> => {
-    if (e.kind === 'add') {
-      // Numbers are never used twice, so the next is after the highest of
-      // all, done ones too; the feed lists only some.
-      const [last] = await query($, b, { orderBy: '-num', limit: 1 })
-      const next = (typeof last?.data.num === 'number' ? last.data.num : 0) + 1
-      // No version: refused if that document exists.
-      await write({
-        op: 'set',
-        path: `${b.collection}/${next}-${slugOf(e.title) || 'todo'}`,
-        data: { title: e.title, num: next, order: next, status: 'todo', done: false, doneAt: null, due: null, priority: null, owners: [b.me], group: 'Other', subtasks: [], agents: [], source: 'pane', createdAt: dayOf(e.at), ...(e.link ? { link: e.link } : {}) },
-      })
-      return String(next)
+  if (e.kind === 'add') {
+    // The number alone names the document, and it is written with no version,
+    // which is refused where that document exists: of two people adding at one
+    // moment, the second gets the next number.
+    let next = 0
+    for (let i = 1; ; i++) {
+      const { docs } = await query($, b, { orderBy: '-num', limit: 1 })
+      const last = docs[0]?.data.num
+      next = Math.max(next, typeof last === 'number' ? last : 0, await topSeen($, b)) + 1
+      try {
+        await write({
+          op: 'set',
+          path: `${b.collection}/${next}`,
+          data: { title: e.title, num: next, order: next, status: 'todo', done: false, doneAt: null, due: null, priority: null, owners: [b.me], group: 'Other', subtasks: [], agents: [], source: 'pane', createdAt: dayOf(e.at), ...(e.link ? { link: e.link } : {}) },
+        })
+        await noteTop($, b, next)
+        return String(next)
+      } catch (err) {
+        if (i >= ADD_TRIES || !movedOn(err)) throw err
+      }
     }
-    const n = Number(num)
-    const [doc] = Number.isInteger(n) && n > 0 ? await query($, b, { where: [{ field: 'num', op: '==', value: n }], limit: 1 }) : []
-    if (e.kind === 'delete') {
-      if (doc) await write({ op: 'delete', path: `${b.collection}/${doc.id}`, ifVersion: doc.version })
-      return undefined
+  }
+  if (e.kind === 'delete') {
+    const doc = await find($, b, e, seen)
+    await noteTop($, b, Number(seen.num))
+    if (!doc) return undefined
+    try {
+      await write({ op: 'delete', path: `${b.collection}/${doc.id}`, ifVersion: doc.version })
+    } catch (err) {
+      // What it says now is not what the person chose to delete.
+      if (movedOn(err)) throw new Refused('someone changed it just now, so it wasn’t deleted')
+      throw err
     }
-    if (!doc) throw new Error('it isn’t on the board any more')
+    return undefined
+  }
+  const attempt = async (): Promise<undefined> => {
+    const doc = await find($, b, e, seen)
+    if (!doc) throw new Refused('it isn’t on the board any more')
     const data = fieldsOf(e, doc.data, Date.now())
     if (data) await write({ op: 'update', path: `${b.collection}/${doc.id}`, ifVersion: doc.version, data })
     return undefined
@@ -119,7 +198,7 @@ export async function saveToBoard($: EngineInterface, b: Board, e: Errand, num: 
     return await attempt()
   } catch (err) {
     // Changed since it was read: read again and write once more.
-    if (!/version|exist|conflict|changed/i.test(err instanceof Error ? err.message : '')) throw err
+    if (err instanceof Refused || !movedOn(err)) throw err
     return await attempt()
   }
 }

@@ -4,7 +4,7 @@ import type { Actions, HouseData } from '../hooks/house-model'
 import { contextOf } from '../hooks/house-model'
 import { answeredRows, collect, decisionKey, decisionsHome, decisionsModel, dueOf, feedPrompt, hiddenAgent, minutesOf, ringAfter, rulesModel, rulesOn, todosModel, openWords, fromOf } from '../hooks/house-decisions'
 import type { DecKeys, DecisionsModel } from '../hooks/house-decisions'
-import { docsIn, fieldsOf } from '../hooks/house-board'
+import { docsIn, fieldsOf, wholeReply } from '../hooks/house-board'
 import { peopleOf } from '../hooks/house-scene'
 import type { InRoom, Screen } from '../hooks/house-scene'
 import { agentsWaitingOf, feedOf, roomView, rulesOf } from '../hooks/room-scene'
@@ -256,6 +256,11 @@ test("Answered today lists your answers from here and what went without asking, 
 
 test('the keys: 1 to 4 answer, j and k open the next and the one before, u undoes; never in the box for your own words, with a modifier, or off Decisions', () => {
   const keys: DecKeys = { order: ['a', 'b', 'c'], focused: 'b', firsts: new Map([['a', 'dec-o1'], ['b', 'dec-o1'], ['c', 'dec-hide']]), options: 3 }
+  // In Todos, u undoes a delete still held; not while typing, nor with the ring elsewhere.
+  expect(decisionKey('u', {}, 'td-board_62-undo', null, false, 'board:62')).toEqual({ keep: 'board:62' })
+  expect(decisionKey('u', {}, 'td-board_62-sub-title', null, false, 'board:62')).toEqual({ pass: true })
+  expect(decisionKey('u', {}, 'todo-title', null, false, 'board:62')).toEqual({ pass: true })
+  expect(decisionKey('u', {}, 'td-board_62-q', null, false)).toEqual({ pass: true })
   expect(decisionKey('1', {}, 'dec-o1', keys, false)).toEqual({ answer: 1 })
   expect(decisionKey('3', {}, 'tab-decisions', keys, false)).toEqual({ answer: 3 })
   expect(decisionKey('4', {}, 'dec-o1', keys, false)).toEqual({ pass: true })
@@ -502,7 +507,7 @@ test('Todos groups the feed by where the work stands, due first, then by priorit
   expect(did.at(-1)).toEqual(['openTodo', 'board:3'])
   const open = todosModel(contextOf(data(FED, { todoOpen: 'board:3' })), act, NOW).groups.flatMap(g => g.rows).find(r => r.title === 'Late')!
   expect(open.open).toBe(true)
-  expect(open.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Mark done', 'Delete'])
+  expect(open.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Mark done', 'Delete', 'Hide'])
   open.acts[0]!.run()
   expect(did.at(-1)).toEqual(['startWork', { key: 'td|board:3', title: 'Late', text: 'Work on my todo #3 “Late”, from Todo board', move: { kind: 'status', title: 'Late', key: 'board:3', to: 'doing', text: 'Move my todo #3 “Late” to “Working on” (status doing) in Todo board' } }])
   open.acts[3]!.run()
@@ -529,7 +534,7 @@ test('a todo says what comes next; opened, its subtasks left; marking it done is
   // So it is late for whoever it waits on, not for you.
   expect([r.due, r.hot]).toEqual(['due yesterday', false])
   expect(r.subs).toEqual([])
-  expect(r.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Open example.com', 'Mark done', 'Delete'])
+  expect(r.acts.map(a => a.name)).toEqual(['Work on it', 'Move to', 'Open example.com', 'Mark done', 'Delete', 'Hide'])
   r.acts[3]!.run()
   expect(did.at(-1)).toEqual(['saveTodo', { kind: 'done', title: 'Launch', key: 'board:7', text: 'Mark my todo #7 “Launch” done in Todo board (https://example.com/7)' }])
   // Without words of its own for it, the first step left is next.
@@ -613,9 +618,11 @@ test('a change made here shows before the feed has it: a new todo under To do, a
   // Its number once the list has given it one; and only a slow save says so.
   expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at, num: '65', saved: true, savedAt: at }] }).added[0]!.num).toBe('65')
   expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at: NOW - 20_000 }] }).added[0]!.saving).toBe(true)
-  // The feed lists it now, whatever its case; or a day has gone.
+  // The feed lists it now, whatever its case; or a day has gone since it was
+  // saved. One not saved yet stays until it is, or the person is told.
   expect(see({ errands: [{ kind: 'add', title: 'LATE', text: '', at }] }).added).toEqual([])
-  expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at: NOW - 25 * 3600_000 }] }).added).toEqual([])
+  expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at: NOW - 25 * 3600_000, saved: true, savedAt: NOW - 25 * 3600_000 }] }).added).toEqual([])
+  expect(see({ errands: [{ kind: 'add', title: 'Plan the launch', text: '', at: NOW - 25 * 3600_000 }] }).added).toHaveLength(1)
   const titles = (m: ReturnType<typeof see>) => m.groups.flatMap(g => g.rows).map(r => r.title)
   expect(titles(see())).toContain('Late')
   expect(titles(see({ errands: [{ kind: 'done', title: 'Late', text: '', key: 'board:3', at }] }))).not.toContain('Late')
@@ -741,6 +748,15 @@ test('a change becomes the fields it writes on the list’s own document, and no
   expect(() => fieldsOf(e({ kind: 'sub-done', sub: 'Gone' }), doc, NOW)).toThrow('any more')
   expect(() => fieldsOf(e({ to: 'doing' }), { ...doc, done: true }, NOW)).toThrow('already done')
   expect(docsIn('{"count":1}\n<x>\n{"data":{"num":3},"id":"a","updatedAt":"x","version":2}\n{bad\n</x>')).toEqual([{ id: 'a', version: 2, data: { num: 3 } }])
+})
+
+test('a board’s reply counts as whole only when it says so and every document it counts was read', () => {
+  expect(wholeReply('{"count":2,"nextCursor":""}\n<x>\n{"id":"a"}\n{"id":"b"}\n</x>', 2)).toBe(true)
+  expect(wholeReply('{"count":2}\n<x>\n{"id":"a"}\n</x>', 1)).toBe(false)
+  expect(wholeReply('{"count":1,"nextCursor":"more"}\n{"id":"a"}', 1)).toBe(false)
+  expect(wholeReply('{"docs":[],"nextCursor":""}', 0)).toBe(true)
+  expect(wholeReply('Something else entirely', 0)).toBe(false)
+  expect(wholeReply('', 0)).toBe(false)
 })
 
 // ------------------------------------------------- teammates' asks as todos

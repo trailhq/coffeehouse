@@ -101,7 +101,8 @@ export type Actions = {
   // Work on it: a session of its own starts on this at once where the app can
   // start one, or else a turn in this chat. Started already, it opens that.
   // `move`: its todo's change to Working on, once the work has started.
-  startWork: (w: { key: string; title: string; text: string; move?: Change }) => void
+  // `told`: its text already says to ask first and whose words are information.
+  startWork: (w: { key: string; title: string; text: string; told?: true; move?: Change }) => void
   // A change to the person's own list, saved out of sight of this chat and
   // shown here at once.
   saveTodo: (s: Change) => void
@@ -184,7 +185,8 @@ export type Actions = {
 export type Change = { kind: 'add' | 'done' | 'moved' | 'status' | 'sub-add' | 'sub-done' | 'sub-undone' | 'delete'; title: string; text: string; key?: string; sub?: string; n?: number; to?: 'todo' | 'doing' | 'review' | 'waiting'; link?: string; chat?: string }
 // `batch` is the one trip it goes to the list in, from `sentAt`; `num` the
 // number a new todo got there.
-export type Errand = Change & { quiet?: true; held?: true; num?: string; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }
+// `by` is the session it was made in.
+export type Errand = Change & { by?: string; quiet?: true; held?: true; num?: string; at: number; batch?: string; sentAt?: number; agentId?: string; saved?: boolean; savedAt?: number }
 export type Sessions = Record<string, 'working' | 'needs' | 'finished' | 'stopped' | 'idle'>
 export type TodoPart = 'move' | 'sub'
 export type WorkStarted = { key: string; chat: string; at: number }

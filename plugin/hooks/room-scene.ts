@@ -345,10 +345,11 @@ export function feedOf(s: Pick<Status, 'feed'>): Feed | null {
     const updatedAt = num(x.updatedAt)
     if (!id || !name || updatedAt === null) return []
     const link = https(x.link)
+    const file = text(x.file, 1000)
     const at = x.db as { artifact?: unknown; collection?: unknown; me?: unknown } | undefined
     const me = text(at?.me, 40)
     const db = me && typeof at?.artifact === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(at.artifact) && typeof at.collection === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(at.collection) ? { artifact: at.artifact, collection: at.collection, me } : null
-    return [{ id, name, ...(db ? { db } : {}), ...(link ? { link } : {}), ...(x.list === true ? { list: true as const } : {}), updatedAt, ago: text(x.ago, 20) ?? '', minutes: Math.floor(num(x.minutes) ?? 0), todos: Math.floor(num(x.todos) ?? 0), decisions: Math.floor(num(x.decisions) ?? 0) }]
+    return [{ id, name, ...(db ? { db } : {}), ...(link ? { link } : {}), ...(file ? { file } : {}), ...(x.list === true ? { list: true as const } : {}), updatedAt, ago: text(x.ago, 20) ?? '', minutes: Math.floor(num(x.minutes) ?? 0), todos: Math.floor(num(x.todos) ?? 0), decisions: Math.floor(num(x.decisions) ?? 0) }]
   })
   const todos: FeedTodo[] = list(f.todos, 400).flatMap(x => {
     const key = typeof x.key === 'string' && FEED_KEY.test(x.key) ? x.key : null
