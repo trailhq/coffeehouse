@@ -34,7 +34,7 @@
 // split it there rather than add another `graphic`.
 
 import type { RenderElement, RenderNode } from 'claude-code'
-import type { CharacterLook, FaceStyle } from '../types'
+import type { CharacterLook, FaceStyle, MadeInvite } from '../types'
 import { LOOK_CHOICES, lookOf } from './face-art'
 import { agentWord } from './room-scene'
 import { pressing } from './pressed'
@@ -44,10 +44,12 @@ import type { CafeSeat } from './cafe-scene'
 import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
-import { INVITE_HOURS, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
+import { INVITE_HOURS, arrivalOf, inviteUsed, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
 import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
 import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
 import { kitOf } from './house-kit'
+import { PLAN_COLUMNS, PLAN_MATE, planNames, planRows } from './plan-scene'
+import { planEdge, planPress, planView } from './plan-view'
 import { drawSessions, drawVisit, leaveSession, sessionsLine, visitModel } from './house-sessions'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, SURFACE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
 
@@ -59,6 +61,13 @@ const WIDE_PRESS_Y = 0.6
 const OUTLINE = 'rgba(128,128,128,0.55)'
 // The longest "<name> is open" drawn on one line, in letters.
 const OPEN_TITLE_LINE = 30
+// The rows a coffeehouse of one needs under the floor plan in a terminal:
+// what happened, its name, the invite's code and the presses. A pane with
+// fewer draws the words alone, as before.
+export const PLAN_ROWS_UNDER_ALONE = 16
+// And the rows the arrival screen and the joiner's need under it: who did
+// what, the heading, the invite press, the questions to try and the box.
+export const PLAN_ROWS_UNDER_TWO = 18
 
 // The data and actions a screen is drawn from, for house.tsx.
 export type { Actions, El, HouseData, SendBox, Target } from './house-model'
@@ -83,7 +92,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // in others from other folders; on the right, Visit your coffeehouse (the
   // café, in the browser) and Invite, always in reach.
   // Pressed again, a sheet's own button closes it, as Esc does.
-  const invite = () => (screen.kind === 'invite' ? act.back() : act.go({ kind: 'invite' }))
+  const invite = (press: Parameters<Actions['inviteNow']>[0]) => (screen.kind === 'invite' ? act.back() : act.inviteNow(press))
   // The person's other coffeehouses, and what is for them there in all.
   // While another one is on screen (`looking`), this folder's own is among
   // them (`home`), and what acts on this folder's coffeehouse alone is
@@ -310,6 +319,34 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key={key} marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'group', seats: full.seats, more: full.more })} alt={cafeSeatsAlt(full.seats, full.more)} /></Box>
     ) : null
   }
+  // A terminal with the room for it draws the floor plan (plan-scene.ts)
+  // where the app draws the café: `under` is the rows the screen needs
+  // below the plan. Two people are drawn as twoPlan does; more, as a group.
+  const fitsPlan = (under: number) => !graphic && !short && !looking && (can.columns ?? 0) >= PLAN_COLUMNS && (can.rows === undefined || planRows('two').length + under <= can.rows)
+  // The room with you and one teammate, and under it who did what, in the
+  // teammate's colour or yours.
+  // Three or more in: the same room with everyone seated (plan-scene.ts's
+  // group), and a line of names under it, each in their colour.
+  const groupPlan = (key: string, names: readonly string[], floor: string, who: string, did: string, mine: boolean) => (
+    <Box key={key} flexDirection="column">
+      {planView(el, `${key}-room`, [...planRows('group', { people: names, floor }), planNames(names)])}
+      <Text key={`${key}-log`} wrap="clip">
+        <Text>{' '}</Text>
+        <Text color={mine ? 'claude' : PLAN_MATE}>{` ${who} `}</Text>
+        <Text>{`   ${did}`}</Text>
+      </Text>
+    </Box>
+  )
+  const twoPlan = (key: string, mate: string, floor: string, who: string, did: string, mine: boolean) => (
+    <Box key={key} flexDirection="column">
+      {planView(el, `${key}-room`, planRows('two', { mate, floor }))}
+      <Text key={`${key}-log`} wrap="clip">
+        <Text>{' '}</Text>
+        <Text color={mine ? 'claude' : PLAN_MATE}>{` ${who} `}</Text>
+        <Text>{`   ${did}`}</Text>
+      </Text>
+    </Box>
+  )
   const arrivalBlock = (names: string[]) => {
     const first = names[0]!
     const one = names.length === 1
@@ -320,8 +357,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const cols = Math.max(24, (can.columns ?? 52) + 2 * CAFE_BLEED)
     return (
       <Box key="arrival" flexDirection="column" gap={short ? 'sm' : 'md'}>
+        {one && fitsPlan(PLAN_ROWS_UNDER_TWO) ? twoPlan('arrival-plan', first, `${first} just came in`, first, 'joined', false) : null}
+        {!one && fitsPlan(PLAN_ROWS_UNDER_TWO + 1) ? groupPlan('arrival-plan', names, `${names.length} people just came in`, said, 'joined', false) : null}
         {fullCafe('arrival-cafe', names, cols) ?? (Pic && !short ? <Box key="arrival-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'arriving', right: first })} alt={cafeAlt('arriving', first)} /></Box> : null)}
-        <Box key="arrival-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+        <Box key="arrival-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge} {...planEdge(fitsPlan(PLAN_ROWS_UNDER_TWO + (one ? 0 : 1)))}>
           {/* That they sat down is the screen's first word, as "You're in" is the joiner's. */}
           <Box key="arrival-words" flexDirection="column" gap="xs">
             {bigTitle('arrival-title', `${said} sat down`, `${said}\nsat down`)}
@@ -366,8 +405,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const cols = Math.max(24, (can.columns ?? 52) + 2 * CAFE_BLEED)
     return (
       <Box key="joined" flexDirection="column" gap={short ? 'sm' : 'md'}>
+        {one && fitsPlan(PLAN_ROWS_UNDER_TWO) ? twoPlan('joined-plan', first, 'you just came in', 'you', `joined ${(view.title ?? '').trim() || 'the coffeehouse'}`, true) : null}
+        {!one && fitsPlan(PLAN_ROWS_UNDER_TWO + 1) ? groupPlan('joined-plan', names, 'you just came in', 'you', `joined ${(view.title ?? '').trim() || 'the coffeehouse'}`, true) : null}
         {fullCafe('joined-cafe', names, cols) ?? (Pic && !short ? <Box key="joined-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'joined', seatLabel: first })} alt={`A pixel café. ${first} sits at their table and you sit at yours.`} /></Box> : null)}
-        <Box key="joined-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+        <Box key="joined-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge} {...planEdge(fitsPlan(PLAN_ROWS_UNDER_TWO + (one ? 0 : 1)))}>
           {/* That they are in is the screen's first word, as "is open" is the owner's. */}
           <Box key="joined-words" flexDirection="column" gap="xs">
             {openTitle()}
@@ -438,6 +479,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const open = made && !(once && made.madeAt !== undefined && now - made.madeAt >= INVITE_HOURS * 60 * 60 * 1000) ? made : null
     const n = open?.n ?? 1
     const sent = once && !short ? (open?.sent ?? []).filter(s => now - s.madeAt < INVITE_HOURS * 60 * 60 * 1000) : []
+    // A terminal with the room for it draws the floor plan (plan-scene.ts)
+    // with you in it, where the app draws the café: the same screen, the
+    // same presses. Under the room the invite is its code alone, as in a
+    // short pane, and each press is a line the room's width (plan-view.tsx),
+    // Copy with its key at the right.
+    const plan = planRows('alone')
+    const planned = !graphic && !short && !looking && (can.columns ?? 0) >= PLAN_COLUMNS && (can.rows === undefined || plan.length + PLAN_ROWS_UNDER_ALONE <= can.rows)
+    const mainPress: typeof widePress = (key, label, words, onPress, filled, icon, y) =>
+      planned ? planPress(el, can.columns, { key, label, words, onPress, main: true }) : widePress(key, label, words, onPress, filled, icon, y)
     // The café across the pane's whole width, past its margin at the sides,
     // as on the start screen (house-setup.tsx). It is shorter while the
     // earlier invites are listed, which Show asks for.
@@ -466,15 +516,24 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           {small('alone-code-how', once ? 'For one person · 12h' : 'Anyone can use it')}
         </Box>
         {/* A short terminal pane has rows for the code alone; Copy still copies the whole message. */}
-        {inviteWords(short ? (inviteCode(open.join) ?? open.join) : inviteToPaste(open))}
+        {inviteWords(short || planned ? (inviteCode(open.join) ?? open.join) : inviteToPaste(open))}
         {/* Every invite keeps a Copy of its own: once this one is copied, the wide press under it makes the next, so its Copy is here. */}
-        {once && d.copied ? <Box key="alone-card-foot" flexDirection="row" justifyContent="flex-end">{smallCopy('alone-copy', `Copy invite ${n} again`, act.copyInvite)}</Box> : null}
+        {once && d.copied && !planned ? <Box key="alone-card-foot" flexDirection="row" justifyContent="flex-end">{smallCopy('alone-copy', `Copy invite ${n} again`, act.copyInvite)}</Box> : null}
       </Box>
     ) : null
     return (
       <Box key="alone" flexDirection="column" gap={short ? 'sm' : 'md'}>
         {Pic && !short ? <Box key="alone-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'alone', ...(listed ? { ratio: 0.42 } : {}) })} alt={cafeAlt('alone')} /></Box> : null}
-        <Box key="alone-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+        {planned ? planView(el, 'alone-plan', plan) : null}
+        {/* What happened here, newest last. Not said to someone who joined: it wasn't theirs to open. */}
+        {planned && !joined ? (
+          <Text key="alone-log" wrap="clip">
+            <Text>{' '}</Text>
+            <Text color="claude">{' you '}</Text>
+            <Text>{'   opened the coffeehouse'}</Text>
+          </Text>
+        ) : null}
+        <Box key="alone-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge} {...planEdge(planned)}>
           {short ? null : (
             <Box key="alone-words" flexDirection="column" gap="xs">
               {openTitle()}
@@ -495,25 +554,29 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             // invite on hand (the pane opened again later), Generate an
             // invite makes one.
             <Box key="alone-code" flexDirection="column" gap="sm">
-              {card}
+              {/* The code shows once it is copied: before that the one thing to do is invite someone. */}
+              {d.copied || d.copyFailed ? card : null}
               {status ? <Text key="alone-copy-how" wrap="wrap">{status}</Text> : null}
               {!open
-                ? widePress('alone-generate', 'Generate an invite: it is copied as it is made', 'Generate an invite', act.generateInvite, true)
+                ? mainPress('alone-generate', 'Invite a teammate: an invite is made and copied', 'Invite a teammate', act.generateInvite, true)
                 : !d.copied
-                  ? widePress('alone-copy', `Copy invite ${n}`, 'Copy invite', act.copyInvite, true, Pic ? <Pic key="alone-copy-icon" source={COPY_SVG} alt="" width={17} height={17} /> : null)
-                  : widePress('alone-generate', 'Generate another invite: it is copied as it is made', graphic ? '+  Generate another' : 'Generate another', act.generateInvite, false)}
+                  ? mainPress('alone-copy', `Invite a teammate: copies invite ${n}`, 'Invite a teammate', act.copyInvite, true)
+                  : mainPress('alone-generate', 'Invite another: the next invite is made and copied', graphic ? '+  Invite another' : 'Invite another', act.generateInvite, false)}
+              {!d.copied ? small('alone-once', 'Pressing copies an invite for you to send. It works once, for one person, for 12 hours.') : null}
+              {/* The card's own Copy, as a line under the main press. */}
+              {planned && open && d.copied ? planPress(el, can.columns, { key: 'alone-copy', label: `Copy invite ${n} again`, onPress: act.copyInvite, mark: 'c' }) : null}
               {open && d.copied && n === 1 && !sent.length && !short ? small('alone-each', 'Each one has its own code. Earlier ones keep working.') : null}
             </Box>
           ) : open ? (
             <Box key="alone-code" flexDirection="column" gap="sm">
-              {card}
+              {d.copied || d.copyFailed ? card : null}
               {d.copied
-                ? widePress('alone-copy', 'Copied. Copy the invite again', graphic ? 'Copied' : '✓ Copied', act.copyInvite, false, <Text key="alone-copied-mark" color="success" weight="bold">✓</Text>)
-                : widePress('alone-copy', 'Copy invite', 'Copy invite', act.copyInvite, true, Pic ? <Pic key="alone-copy-icon" source={COPY_SVG} alt="" width={17} height={17} /> : null)}
+                ? mainPress('alone-copy', 'Copied. Copy the invite again', graphic ? 'Copied' : '✓ Copied', act.copyInvite, false, <Text key="alone-copied-mark" color="success" weight="bold">✓</Text>)
+                : mainPress('alone-copy', 'Invite a teammate: copies the invite', 'Invite a teammate', act.copyInvite, true)}
               {d.copied ? <Text key="alone-copy-how" dimColor size="footnote" wrap="wrap">It keeps working. We'll tell you when someone joins.</Text> : null}
             </Box>
           ) : (
-            widePress('alone-invite', 'Make an invite for a teammate', 'Invite a teammate', () => act.makeInvite(), true)
+            mainPress('alone-invite', 'Invite a teammate: an invite is made and copied', 'Invite a teammate', act.generateInvite, true)
           )}
           {sent.length ? (
             <Box key="alone-sent" flexDirection="column" gap="xs">
@@ -1266,6 +1329,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Someone already in the coffeehouse is added by name; someone new gets
   // an invite. Main has everyone, so it only invites.
   const byName = room !== 'main' && Input
+  // A one-time invite someone has used (more are in than when it was made)
+  // is no use to the next person: Add people makes a new one instead.
+  const spent = (i: MadeInvite | null): boolean => inviteUsed(i, view.memberCount)
   const addSheet = () =>
     sheet('add', `Add people to #${room}`, [
       byName ? (
@@ -1280,7 +1346,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         </Box>
       ) : null,
       byName ? small('new-h', 'New to it') : null,
-      d.invite ? (
+      d.invite && !spent(d.invite) ? (
         <Box key="code" flexDirection="column" gap="xs">
           <Box key="code-box" {...(graphic ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
             <Text mono wrap="wrap">{d.invite.join}</Text>
@@ -1289,13 +1355,20 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Button key="copy" label={d.copied ? '✓ Copied' : 'Copy invite'} variant="primary" onPress={act.copyInvite} />
             {small('once', d.invite.oneTime ? 'Works once, for one person' : 'Works for anyone you send it to')}
           </Box>
+          {/* A one-time invite goes to one person: the next one is a press
+              away, without closing the sheet first. */}
+          {d.invite.oneTime ? (
+            <Box key="another-row" flexDirection="row">
+              <Button key="another-invite" label="Make a new invite" variant="secondary" onPress={act.generateInvite} />
+            </Box>
+          ) : null}
         </Box>
       ) : (
         <Box key="make" flexDirection="column" gap="xs">
           <Box flexDirection="row">
-            <Button key="make-invite" label="Make an invite link" variant={byName ? 'secondary' : 'primary'} onPress={act.makeInvite} />
+            <Button key="make-invite" label={d.invite ? 'Make a new invite' : 'Make an invite link'} variant={byName ? 'secondary' : 'primary'} onPress={act.generateInvite} />
           </Box>
-          {small('how', 'Send it by DM. They paste it into their Claude.')}
+          {small('how', d.invite ? `Someone joined since the last one was made, so it may be used. Send a new one by DM.` : 'Send it by DM. They paste it into their Claude.')}
         </Box>
       ),
       unlistLine(),

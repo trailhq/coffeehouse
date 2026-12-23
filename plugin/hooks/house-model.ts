@@ -76,6 +76,9 @@ export type Actions = {
   // Generate an invite, and Generate another: shows the next invite and
   // copies it, in one press.
   generateInvite: (press: UiPressArgument) => void
+  // + Invite and Invite another teammate: Add people opens with an invite
+  // already made and copied, one press in all.
+  inviteNow: (press: UiPressArgument) => void
   // Done on a message to the whole room: it leaves the person's For you,
   // and nothing is sent (no reaction, so nobody else's list changes).
   clearRoom: (x: Move) => void
@@ -144,6 +147,8 @@ export type HouseData = {
   making: boolean
   invite: MadeInvite | null
   copied: boolean
+  // The last copy was refused: the code is shown to select instead.
+  copyFailed?: boolean
   // Show was pressed on the earlier invites still open.
   earlierOpen?: boolean
   moreOpen?: boolean
@@ -532,6 +537,13 @@ export function arrivalOf(arrived: readonly string[] | undefined, people: People
 // once it has been a while, or anything is for the person or waiting on
 // someone: home says those as it always does. Decided here, once, for
 // every surface.
+// A one-time invite someone may have used: more are in than when it was
+// made. Any join counts, through this invite or an earlier one, so it
+// says "may". Decided here for the pane's presses and its screens.
+export function inviteUsed(i: { oneTime?: boolean; members?: number } | null, memberCount: number | null | undefined): boolean {
+  return i !== null && i.oneTime === true && i.members !== undefined && typeof memberCount === 'number' && memberCount > i.members
+}
+
 export const JOINED_HOURS = 8
 export function joinedOf(
   joinedAt: number | null | undefined,
@@ -542,8 +554,9 @@ export function joinedOf(
   heard: readonly { at?: number }[] = [],
 ): string[] | null {
   if (!joinedAt || now - joinedAt > JOINED_HOURS * 60 * 60 * 1000 || !moves || theirOwn(moves)) return null
-  // Any message in the room since they joined, whoever said it: home takes over.
-  if (saidSince(heard, joinedAt)) return null
+  // A room that has been spoken in, before they came or since: they land
+  // on its Activity, where the messages are. The welcome is for a quiet room.
+  if (heard.length) return null
   const names = [...new Set([...people.others, ...people.offline].filter(o => !o.isAgent && !o.ghost).map(o => o.name))]
   const host = invitedBy && invitedBy !== people.me?.name && names.includes(invitedBy) ? invitedBy : null
   return host ? [host, ...names.filter(n => n !== host)] : names
