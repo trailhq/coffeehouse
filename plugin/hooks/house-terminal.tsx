@@ -392,6 +392,12 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
   )
   return (
     <Box key="todos" flexDirection="column" gap="md" overflowY="scroll" flexGrow={1} minHeight={0}>
+      {m.board ? (
+        <Box key="todos-board" flexDirection="column" flexShrink={0} gap="xs">
+          <Text size="footnote" wrap="wrap">{m.board.ask}</Text>
+          {toolWords('todos-board-tools', m.board.acts)}
+        </Box>
+      ) : null}
       {m.create ? (
         <Box key="todos-new" flexDirection="row" flexShrink={0}>
           {press(m.create.id, m.create.label, m.create.run, (
@@ -417,6 +423,7 @@ export function terminalTodos(el: El, kit: Kit, can: Abilities, m: TodosModel): 
         </Box>
       ))}
       {m.sources ? <Text key="todos-from" size="footnote" dimColor wrap="wrap">{m.sources}</Text> : null}
+      {m.boards.length ? toolWords('todos-boards', m.boards) : null}
     </Box>
   )
 }

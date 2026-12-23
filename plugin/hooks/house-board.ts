@@ -134,7 +134,7 @@ async function find($: EngineInterface, b: Board, e: Errand, seen: Seen): Promis
 // The highest number seen on each board, kept on this computer, so one freed
 // by a delete isn't given to another todo.
 const TOP_KEY = 'houseBoardTop'
-const boardKey = (b: Board) => `${b.artifact}/${b.collection}`
+export const boardKey = (b: Board) => `${b.artifact}/${b.collection}`
 async function topSeen($: EngineInterface, b: Board): Promise<number> {
   const got = (await $.store.get(TOP_KEY).catch(() => undefined)) as Record<string, unknown> | undefined
   const n = got && typeof got === 'object' ? got[boardKey(b)] : undefined

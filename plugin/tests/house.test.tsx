@@ -221,6 +221,8 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   // These tests were written for the pane with Activity and Rooms beside
   // Decisions: they have it unless a test keeps a choice of its own.
   if (!('houseAllTabs' in kept)) kept.houseAllTabs = true
+  // Likewise a board has been said yes to.
+  if (opts.board && !('houseBoardsOk' in kept)) kept.houseBoardsOk = { '00000000-0000-4000-8000-000000000001/todos': true }
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -3471,6 +3473,27 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(toasts.some(t => t.includes('Couldn’t save “Half way”: no word came back'))).toBe(true)
     const shown = (await texts(ui)).join(' ')
     expect([shown.includes('Never sent'), shown.includes('Half way'), shown.includes('Just now')]).toEqual([true, false, true])
+    await ui.unmount()
+  })
+
+  test(`a board is asked about once, by name, before anything of it is read; No leaves it unread, and either can be changed (${surface})`, async ($, on) => {
+    const spawned: unknown[] = []
+    ;(on as any)('agent.spawn', (_: unknown, e: unknown) => (spawned.push(e), { model: 'm' }))
+    const { calls, kept } = await house($, on, surface, true, BOARD, { ...FIRST_TIME, houseBoardsOk: undefined }, HISTORY, {}, { board: true, server: boardOf([NOTES]) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    expect(calls).toEqual([])
+    expect((await texts(ui)).some(x => x.startsWith('Let Coffeehouse read and save “Todo board” with your claude.ai account?') && x.includes(DB.artifact))).toBe(true)
+    await pressKeyed(ui, 'board-no')
+    expect(await ui.find({ type: 'Button', key: 'board-yes' })).toBeFalsy()
+    // A change is an agent's to save then, as for any other list.
+    await pressKeyed(ui, 'todo-new')
+    await ui.input({ key: 'todo-title', text: 'Plan the launch' })
+    expect(spawned).toHaveLength(1)
+    expect(calls).toEqual([])
+    await pressKeyed(ui, 'board-set-1')
+    expect(calls.length).toBeGreaterThan(0)
+    expect(kept.houseBoardsOk).toEqual({ [`${DB.artifact}/todos`]: true })
     await ui.unmount()
   })
 

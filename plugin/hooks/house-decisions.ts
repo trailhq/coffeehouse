@@ -44,6 +44,7 @@
 // your sessions' chats, a claude:// link only the desktop app opens; the
 // terminal says where that session is instead.
 
+import { boardKey } from './house-board'
 import type { AgentWaiting, Feed, FeedDecision, FeedSource, FeedTodo, Move } from '../types'
 import type { Action, Actions, Ctx, Change, Errand, Faceable, HouseData, Sessions, TodoPart, WorkStarted } from './house-model'
 import { action, backAction, keyOf, mainActOf } from './house-model'
@@ -761,7 +762,7 @@ export type TodoGroup = { k: string; title: string; state: TodoState; rows: Todo
 // put it on.
 // `box`: the box for a new todo is open, and what its Enter does. `added`:
 // new ones the feed doesn't list yet, first under To do.
-export type TodosModel = { create: Action | null; box: { placeholder: string; submit: (title: string) => void } | null; added: { k: string; title: string; num: string | null; saving: boolean }[]; groups: TodoGroup[]; empty: { title: string; line: string } | null; sources: string }
+export type TodosModel = { create: Action | null; box: { placeholder: string; submit: (title: string) => void } | null; added: { k: string; title: string; num: string | null; saving: boolean }[]; groups: TodoGroup[]; empty: { title: string; line: string } | null; sources: string; board: { ask: string; acts: Action[] } | null; boards: Action[] }
 
 // Where a todo can stand, as its group's heading and Move to both say it.
 export const GROUPS: Record<TodoState, string> = { todo: 'To do', doing: 'Working on', review: 'Needs your review', waiting: 'Waiting on others' }
@@ -886,6 +887,25 @@ function askRow(c: Ctx, act: Actions, x: Move, waits: Decision[]): TodoRow {
   }
 }
 
+// A list kept in a claude.ai artifact is read and saved to with the person's
+// own account, so each is asked about once, by name, before anything is read.
+// The feed file that names it may be any tool's. What they said stays at the
+// foot, to change.
+function boardsOf(c: Ctx, act: Actions): Pick<TodosModel, 'board' | 'boards'> {
+  const { d } = c
+  if (!d.boardsHere) return { board: null, boards: [] }
+  const all = (d.view.feed?.sources ?? []).flatMap(s => (s.db ? [{ name: s.name, db: s.db, key: boardKey(s.db) }] : []))
+  const said = d.boardsOk ?? {}
+  const next = all.find(b => said[b.key] === undefined)
+  return {
+    board: next ? {
+      ask: `Let Coffeehouse read and save “${next.name}” with your claude.ai account? It is the collection ${next.db.collection} in artifact ${next.db.artifact}, and nothing else there is touched. Without it, the list is as your feed left it, and an agent of yours saves your changes.`,
+      acts: [action('board-yes', `Use your claude.ai account for ${next.name}`, 'Yes, use my account', undefined, () => act.allowBoard(next.key, true)), action('board-no', `Don't use your claude.ai account for ${next.name}`, 'No', undefined, () => act.allowBoard(next.key, false))],
+    } : null,
+    boards: all.flatMap((b, i) => (said[b.key] === undefined ? [] : [action(`board-set-${i + 1}`, `${said[b.key] ? 'Stop using' : 'Use'} your claude.ai account for ${b.name}`, `${said[b.key] ? 'Stop using' : 'Use'} my account for ${b.name}`, undefined, () => act.allowBoard(b.key, !said[b.key]))])),
+  }
+}
+
 export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
   const { d } = c
   const feed = d.view.feed
@@ -1003,6 +1023,7 @@ export function todosModel(c: Ctx, act: Actions, now = Date.now()): TodosModel {
     groups,
     empty: groups.length ? null : feed?.sources.length ? { title: 'Nothing on your list.', line: 'Everything your feed lists is done or hidden here.' } : { title: 'No list here yet.', line: 'Todos come from your own tools: anything that writes a list into Coffeehouse’s feed folder (see the guide).' },
     sources: names.length ? `From ${names.join(' · ')}` : '',
+    ...boardsOf(c, act),
   }
 }
 

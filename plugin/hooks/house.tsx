@@ -28,7 +28,7 @@ import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './ho
 import type { Actions, Change, Errand, Sessions, HouseData, SendBox, Target, WorkStarted } from './house-model'
 import { INVITE_HOURS, contextOf } from './house-model'
 import type { DecKeys } from './house-decisions'
-import { boardServer, openTodos, saveToBoard } from './house-board'
+import { boardKey, boardServer, openTodos, saveToBoard } from './house-board'
 import { DECISION_KEYS, GROUPS, WORK_FOR_MS, decisionKey, decisionsHome, decisionsModel, freshErrands, sourceOf, hiddenAgent, ringAfter, todoKey, workOf } from './house-decisions'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
@@ -162,6 +162,11 @@ const errands = atom({ plugin: 'coffeehouse', key: 'houseErrands' } as const, []
 const ERRANDS_KEY = 'houseErrands'
 // What is open in an opened todo: `move|` or `sub|` and its key.
 const todoParts = atom({ plugin: 'coffeehouse', key: 'houseTodoParts' } as const, [] as string[])
+// The person's yes or no to each board (house-board.ts), kept across sessions:
+// none is read or written before a yes.
+const boardsOk = atom({ plugin: 'coffeehouse', key: 'houseBoardsOk' } as const, {} as Record<string, boolean>)
+const boardsHere = atom({ plugin: 'coffeehouse', key: 'houseBoardsHere' } as const, false)
+const BOARDS_KEY = 'houseBoardsOk'
 const newTodo = atom({ plugin: 'coffeehouse', key: 'houseNewTodo' } as const, false)
 const DEC_LOG_KEY = 'houseDecLog'
 // Activity and Rooms beside Todos and Decisions: off unless the person
@@ -1077,7 +1082,7 @@ async function sendErrands($: EngineInterface): Promise<void> {
   })
   if (!out.length) return
   const to = listOf(out[0]!)
-  if (direct && to?.db) {
+  if (direct && to?.db && (await boardAllowed($, to))) {
     const said: Saved[] = []
     for (const e of out) {
       const t = seen?.feed?.todos.find(x => x.key === (e.key ?? '').replace(/^td:/, ''))
@@ -1159,10 +1164,25 @@ async function readBoard($: EngineInterface, from: FeedSource): Promise<void> {
     // The feed stays as it was, and says how old it is.
   }
 }
+async function boardAllowed($: EngineInterface, s: FeedSource | undefined): Promise<boolean> {
+  return Boolean(s?.db) && (await read($, boardsOk))[boardKey(s!.db!)] === true
+}
+async function allowBoard($: EngineInterface, board: string, yes: boolean): Promise<void> {
+  const next = { ...(await read($, boardsOk)), [board]: yes }
+  await update($, boardsOk, () => next)
+  await $.store.set(BOARDS_KEY, next).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
+  void focusFirst($, ['board-yes', 'todo-new', 'tab-todos'])
+  if (!yes) return
+  const seen = (await read($, view)) as { feed?: Feed | null } | null
+  const to = seen?.feed?.sources.find(s => s.db && boardKey(s.db) === board)
+  if (to) await readBoard($, to)
+}
 async function readBoards($: EngineInterface): Promise<void> {
   const seen = (await read($, view)) as { feed?: Feed | null } | null
   const old = (seen?.feed?.sources ?? []).filter(s => s.db && Date.now() - s.updatedAt > BOARD_EVERY_MS)
-  if (old.length && (await boardServer($))) for (const s of old) await readBoard($, s)
+  const here = Boolean((seen?.feed?.sources ?? []).some(s => s.db) && (await boardServer($)))
+  if ((await read($, boardsHere)) !== here) await update($, boardsHere, () => here)
+  if (here) for (const s of old) if (await boardAllowed($, s)) await readBoard($, s)
 }
 
 // Work on it. The Claude desktop app can start a session: it gets the item's
@@ -1540,6 +1560,8 @@ async function setRule($: EngineInterface, name: string | null, turnOn: boolean)
 async function loadDecisions($: EngineInterface): Promise<void> {
   const all = await $.store.get(ALL_TABS_KEY).catch(() => undefined)
   await update($, allTabs, () => all === true)
+  const boards = await $.store.get(BOARDS_KEY).catch(() => undefined)
+  if (boards && typeof boards === 'object') await update($, boardsOk, () => Object.fromEntries(Object.entries(boards).filter((x): x is [string, boolean] => typeof x[1] === 'boolean')))
   const hidden = await $.store.get(DEC_HIDDEN_KEY).catch(() => undefined)
   const stillHidden = Array.isArray(hidden) ? hidden.filter((k): k is string => typeof k === 'string') : []
   const now = await read($, decHidden)
@@ -2591,6 +2613,8 @@ export const houseHooks: Hooks = on => {
         workStarted: await read($, workStarted),
         errands: await read($, errands),
         newTodo: await read($, newTodo),
+        boardsOk: await read($, boardsOk),
+        boardsHere: await read($, boardsHere),
         todoParts: await read($, todoParts),
         sessions: await read($, sessions),
       }
@@ -2764,6 +2788,7 @@ export const houseHooks: Hooks = on => {
         },
         openLink: url => void openLink($, url),
         setAllTabs: turnOn => void setAllTabs($, turnOn),
+        allowBoard: (board, yes) => void allowBoard($, board, yes),
         alwaysAllow: name => void alwaysAllow($, name),
         setRule: (name, turnOn) => void setRule($, name, turnOn),
       }

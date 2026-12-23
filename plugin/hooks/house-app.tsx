@@ -383,7 +383,7 @@ const TODO_X = 0.8
 const TODO_Y = 0.35
 export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
   const { Box, Text, Button, Input } = el
-  const { Pic, edge, round, face, small, press, pressedKey, pressing } = kit
+  const { Pic, edge, round, face, small, press, pressedKey, pressing, toolWords } = kit
   const ring = (key: string, state: TodoState, top = false) => (
     <Box key={key} width={3} flexShrink={0} alignItems="center" {...(top ? { paddingTop: 0.15 } : {})}>
       {Pic ? <Pic source={stateSvg(state)} alt={STATE_WORDS[state]} width={14} height={14} /> : <Text dimColor>○</Text>}
@@ -506,6 +506,12 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
   )
   return (
     <Box key="todos" flexDirection="column" gap="md" paddingTop="xs" {...edge}>
+      {m.board ? (
+        <Box key="todos-board" flexDirection="column" flexShrink={0} gap="xs" paddingX={TODO_X}>
+          <Text size="footnote" wrap="wrap">{m.board.ask}</Text>
+          {toolWords('todos-board-tools', m.board.acts)}
+        </Box>
+      ) : null}
       {m.box && Input ? <Input key="todo-title" placeholder={m.box.placeholder} autoFocus rows={1} submitLabel="Add" onSubmit={value => m.box!.submit(value)} /> : null}
       {m.empty ? (
         <Box key="todos-empty" flexDirection="column" gap="xs" flexShrink={0} paddingY="md" alignItems="center">
@@ -527,6 +533,7 @@ export function appTodos(el: El, kit: Kit, m: TodosModel): RenderNode {
         </Box>
       ))}
       {m.sources ? small('todos-from', m.sources) : null}
+      {m.boards.length ? toolWords('todos-boards', m.boards) : null}
     </Box>
   )
 }

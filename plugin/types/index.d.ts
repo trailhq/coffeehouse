@@ -510,6 +510,10 @@ declare module 'claude-code' {
       // What is open in an opened todo: `move|` or `sub|` and its key.
       houseTodoParts: string[]
       houseNewTodo: boolean
+      // Whether each board may be read and written with the person's claude.ai
+      // account, by artifact and collection; and whether that account is here.
+      houseBoardsOk: Record<string, boolean>
+      houseBoardsHere: boolean
       // Sessions started from Work on it: the item, the chat, and when.
       // How the person's sessions in the desktop app are doing, by id; null
       // where the app can't be asked.
