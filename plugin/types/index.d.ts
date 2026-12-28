@@ -325,7 +325,9 @@ export type SentInvite = { n: number; madeAt: number; install: string; join: str
 // n and madeAt as above, for the invite on show; sent: the earlier ones,
 // newest first. shown: false for the one made as a private coffeehouse
 // opens, which waits out of sight until Generate an invite is pressed.
-export type MadeInvite = { install: string; join: string; oneTime: boolean; n?: number; madeAt?: number; sent?: SentInvite[]; shown?: boolean }
+// `members`: how many were in the coffeehouse as it was made. A one-time
+// invite is used once there are more (someone joined with it, or another).
+export type MadeInvite = { install: string; join: string; oneTime: boolean; n?: number; madeAt?: number; sent?: SentInvite[]; shown?: boolean; members?: number }
 // The message a reply in the new pane's message box answers.
 export type HouseReply = { seq: number; from: string; kind: string }
 // A screen of the new room pane (house.tsx), with what it shows: the room,
@@ -376,6 +378,8 @@ declare module 'claude-code' {
       houseMaking: boolean
       houseInvite: Shaped<MadeInvite | null>
       houseCopied: boolean
+      // The clipboard refused the last copy: the invite's code is on show to select.
+      houseCopyFailed: boolean
       // The message box at the pane's foot: what is typed, who it asks,
       // what it answers, whether it is going; and For you shown alone.
       houseDraft: string
@@ -422,6 +426,8 @@ declare module 'claude-code' {
       houseJoining: Shaped<OpenRoom | null>
       houseSetupName: string | null
       houseStartError: string | null
+      // The name a saved seat is being entered as, while the join runs.
+      houseEnteringAs: string | null
       // The start screen's steps: Set up open, the coffeehouse's name as
       // typed (null: its repo's), the relay older than private coffeehouses
       // (so this one will be public), the invite field open, and every other

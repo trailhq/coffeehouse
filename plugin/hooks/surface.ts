@@ -112,6 +112,9 @@ export const hasDesktop = (surfaces: readonly RenderSurface[]): boolean => surfa
 
 // Where a press came from, for $.ui.copy: the copy lands on that surface.
 export const pressedOn = (press: UiPressArgument): RenderSurface => press.surface
+// A key that stands for a press (`ui.key`): the engine raises it in a
+// terminal alone, so what it copies lands there.
+export const KEYED: UiPressArgument = { surface: 'terminal' } as UiPressArgument
 
 // A pane's width in cells, held steady against a scrollbar: a change of
 // `slack` cells or fewer keeps the narrower of the two, so a drawing sized

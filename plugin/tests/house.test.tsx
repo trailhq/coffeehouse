@@ -1,9 +1,12 @@
 import { expect, test } from 'claude-code/testing'
+declare function setTimeout(callback: (value?: unknown) => void, ms: number): unknown
 
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
 import { arrivalOf, joinedOf } from '../hooks/house-model'
 import { cafeSeatsAlt, cafeSvg } from '../hooks/cafe-scene'
+import { PLAN_COLUMNS, planNames, planRows, planText } from '../hooks/plan-scene'
+import { START_SUGGESTION, inviteSuggestion } from '../hooks/house'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
 import type { Heard } from '../types'
@@ -214,7 +217,11 @@ type Call = { tool: string; args: Record<string, unknown> }
 // `opts.viaToolCall`: a Claude Code that refuses a plugin's own MCP calls
 // (before 2.1.335), so each press goes as a tool call, with its consent.
 // `opts.steps`: what check-inbox answers other steps (rooms, publish, unlist), when it should.
-type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined }
+// `opts.measure`: what the terminal's first drawing after the start says of
+// its window (the line above the prompt), which is when a terminal learns
+// whether a pane docks beside the chat. `opts.heldBack`: the engine places
+// no pane opened unasked (a terminal it finds too narrow for one).
+type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined; measure?: { columns: number; rows: number; isFullscreen: boolean }; heldBack?: boolean }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
@@ -297,6 +304,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     opened.push(id)
     opens.push(e as unknown as { id: string; focus?: true; rows?: number })
     if (!up.includes(id)) up.push(id)
+    if (opts.heldBack && !(e as unknown as { focus?: true }).focus) return { value: { isPlaced: false, reason: 'under 144 columns' } }
     return { value: { isPlaced: true } }
   })
   on('ui.close', (_, e) => {
@@ -335,6 +343,12 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   on('clock.sleep', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
+  if (opts.measure) {
+    const band = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { isShortcutsShown: false, hasSurvey: false, hasAsk: false, queueCount: 0, bodyColumns: opts.measure.columns }, viewport: opts.measure } as unknown as Parameters<typeof $.ui.mount>[0])
+    await band.unmount()
+    // What waited for the measure runs by itself: given a moment.
+    for (let i = 0; i < 20 && opened.length === 0; i++) await new Promise(r => setTimeout(r, 5))
+  }
   const auto = [...opened]
   const timersAtStart = timers.length
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
@@ -853,10 +867,32 @@ test('a new room is made from its sheet; a bad name is refused before the server
   await ui.unmount()
 })
 
+// + Invite is one press: Add people opens with an invite made and copied.
+for (const surface of ['desktop', 'terminal'] as const)
+test(`+ Invite makes an invite and copies it in one press (${surface})`, async ($, on) => {
+  on('ui.copy', () => ({ value: { isCopied: true as const } }))
+  // A private coffeehouse, whose invites work once.
+  // In main, where Add people only invites.
+  const { calls } = await house($, on, surface, true, { ...STATUS, room: 'main', visibility: 'private' } as unknown as Status, {}, HISTORY, {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await pressKeyed(ui, 'invite-top')
+  expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
+  const t = await texts(ui)
+  expect(t).toContain('Add people to #main')
+  expect(String((await ui.find({ type: 'Button', key: 'copy' }))?.props.label)).toBe('✓ Copied')
+  // A one-time invite is for one person: the next is a press away, made and
+  // copied without closing the sheet.
+  await ui.press({ key: 'another-invite' })
+  expect(calls.filter(c => c.tool === 'invite')).toHaveLength(2)
+  expect(String((await ui.find({ type: 'Button', key: 'copy' }))?.props.label)).toBe('✓ Copied')
+  await ui.unmount()
+})
 test('Add people adds a teammate by name, and main only invites', async ($, on) => {
   const { calls } = await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pressKeyed(ui, 'invite-top')
+  // In a side room it leads with adding by name: no invite is made.
+  expect(calls.filter(c => c.tool === 'invite')).toHaveLength(0)
   await ui.input({ key: 'add-name', text: 'Prats, Anay' })
   expect(calls.at(-1)).toMatchObject({ tool: 'room', args: { action: 'add', name: 'general', people: ['Prats', 'Anay'] } })
   await ui.unmount()
@@ -1512,6 +1548,220 @@ test('a terminal with a phone attached opens the pane only with /house', async (
   expect(phone.auto).toEqual([])
   expect(phone.opened).toEqual(['house-next'])
 })
+// A terminal's fullscreen layout docks a pane beside the chat from 110
+// columns: there the pane opens by itself as it does in an app, and never
+// takes the keyboard. Narrower, or off that layout, it would sit over the
+// chat, so only /house opens it.
+const WIDE = { columns: 160, rows: 50, isFullscreen: true }
+test('a wide terminal opens the pane by itself in a room, beside the chat, without the keyboard', async ($, on) => {
+  const wide = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { measure: WIDE })
+  expect(wide.auto).toEqual(['house-next'])
+  expect(wide.opens[0]?.focus).toBeUndefined()
+})
+for (const [why, measure] of [
+  ['narrow', { ...WIDE, columns: 100 }],
+  ['off the fullscreen layout', { ...WIDE, isFullscreen: false }],
+] as const) {
+  test(`a terminal where the pane would sit over the chat opens it only with /house (${why})`, async ($, on) => {
+    const term = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { measure })
+    expect(term.auto).toEqual([])
+    expect(term.opened).toEqual(['house-next'])
+  })
+}
+test('a pane the person closed stays shut at the next start in a wide terminal too', async ($, on) => {
+  const shut = await house($, on, 'terminal', true, STATUS, { roomClosed: true }, HISTORY, {}, { measure: WIDE })
+  expect(shut.auto).toEqual([])
+})
+test('a pane the engine holds back in a terminal is put away, and /house opens it', async ($, on) => {
+  const held = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { measure: WIDE, heldBack: true })
+  expect(held.auto).toEqual(['house-next'])
+  expect(held.closed).toEqual(['house-next'])
+  expect(held.up).toEqual(['house-next'])
+  expect(held.opens.at(-1)?.focus).toBe(true)
+})
+// Someone who has just installed Coffeehouse (no name kept, in no
+// coffeehouse) gets the Start screen without finding /house first, where
+// the pane sits beside the chat. Anyone else's folder with no coffeehouse
+// opens nothing, as before.
+const NOBODY = (argv: readonly string[]) => (argv.includes('rooms') ? { ...REPO(), name: null } : undefined)
+const SOMEBODY = (argv: readonly string[]) => (argv.includes('rooms') ? REPO() : undefined)
+test('someone new to Coffeehouse gets the Start screen by itself: the app', async ($, on) => {
+  const fresh = await house($, on, 'desktop', false, { inRoom: false } as unknown as Status, {}, [], {}, { steps: NOBODY })
+  expect(fresh.auto).toEqual(['house-next'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'start' })).toBeTruthy()
+  await ui.unmount()
+})
+test('someone new to Coffeehouse gets the Start screen by itself: a wide terminal', async ($, on) => {
+  const fresh = await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: NOBODY, measure: WIDE })
+  expect(fresh.auto).toEqual(['house-next'])
+  expect(fresh.opens[0]?.focus).toBeUndefined()
+})
+test('someone new in a narrow terminal, and anyone who has used Coffeehouse before, open it with /house', async ($, on) => {
+  const narrow = await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: NOBODY, measure: { ...WIDE, columns: 100 } })
+  expect(narrow.auto).toEqual([])
+})
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`a folder with no coffeehouse opens nothing by itself for someone who has a name here (${surface})`, async ($, on) => {
+    const known = await house($, on, surface, surface === 'terminal', { inRoom: false } as unknown as Status, {}, [], {}, { steps: SOMEBODY, ...(surface === 'terminal' ? { measure: WIDE } : {}) })
+    expect(known.auto).toEqual([])
+  })
+}
+// Someone new finds the first step in the prompt box too, as its dim
+// suggestion, whatever the terminal's width; anyone else gets none from us.
+const suggested = (on: unknown): string[] => {
+  const seen: string[] = []
+  ;(on as (event: string, hook: (_$: unknown, e: { origin: { kind: string }; text: string }) => unknown) => void)('prompt.suggest', (_$, e) => {
+    if (e.origin.kind === 'plugin') seen.push(e.text)
+    return { isShown: true }
+  })
+  return seen
+}
+test('someone new gets Start a coffeehouse as the prompt suggestion, in a narrow terminal too', async ($, on) => {
+  const seen = suggested(on)
+  await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: NOBODY, measure: { ...WIDE, columns: 100 } })
+  expect(seen).toEqual([START_SUGGESTION])
+})
+// Once they are in, the suggestion is the next step: a plugin can't take
+// one back, so Start a coffeehouse would stay in the box otherwise.
+for (const surface of ['desktop', 'terminal'] as const)
+test(`starting a coffeehouse from the pane swaps the suggestion for Invite a teammate (${surface})`, async ($, on) => {
+  const seen = suggested(on)
+  let status: object = { inRoom: false }
+  await house($, on, surface, true, { inRoom: false } as unknown as Status, {}, [], {}, {
+    server: c => {
+      if (c.tool !== 'start') return { text: 'Sent.' }
+      status = { ...ONE, visibility: 'private' }
+      return { text: `Coffeehouse started, with its first room, main. ${INVITE_SAID}` }
+    },
+    steps: argv => (argv.includes('rooms') ? { ...REPO({ github: true }), name: null } : argv.includes('status') ? status : undefined),
+  })
+  expect(seen).toEqual([START_SUGGESTION])
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await ui.press({ key: 'start' })
+  await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
+  await ui.press({ key: 'setup-open' })
+  expect(seen).toEqual([START_SUGGESTION, inviteSuggestion])
+  await ui.unmount()
+})
+test('someone who has used Coffeehouse before gets no prompt suggestion from it', async ($, on) => {
+  const seen = suggested(on)
+  await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: SOMEBODY, measure: WIDE })
+  expect(seen).toEqual([])
+})
+test('someone new who closed the pane is not shown it again', async ($, on) => {
+  const shut = await house($, on, 'desktop', false, { inRoom: false } as unknown as Status, { roomClosed: true }, [], {}, { steps: NOBODY })
+  expect(shut.auto).toEqual([])
+})
+
+// The terminal's café is a floor plan in characters (plan-scene.ts). Its
+// rows must line up: a row a cell short or long breaks the walls.
+test('the floor plan lines up: every row inside the walls is the same width, and nothing is wider than the plan', () => {
+  const rows = planText('empty')
+  const walled = rows.filter(r => r.startsWith(' ▌'))
+  expect(walled.length).toBeGreaterThan(10)
+  for (const r of walled) expect([...r].length).toBe(PLAN_COLUMNS - 1)
+  for (const r of rows) expect([...r].length).toBeLessThanOrEqual(PLAN_COLUMNS - 1)
+  // The room says where it stands, top right and on its floor.
+  expect(rows[0]).toContain('not open yet')
+  expect(rows.join('\n')).toContain('nobody here yet')
+  // Everything on the floor carries the floor's colour, so the room is one block.
+  for (const r of planRows('empty').filter(r => r[1]?.text === '▌')) expect(r.slice(2, -1).every(x => x.backgroundColor !== undefined)).toBe(true)
+})
+test('a terminal wide enough draws the empty room on Start, over the same words and presses; a narrower one and the app draw no plan', async ($, on) => {
+  await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : undefined) })
+  const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'terminal' })
+  const said = await texts(wide)
+  expect(said.some(t => t.includes('nobody here yet'))).toBe(true)
+  expect(said).toContain('The tables are set. Start one and your agents come in with you.')
+  expect(said).toContain('Let your agents talk')
+  expect(await wide.find({ type: 'Button', key: 'start' })).toBeTruthy()
+  await wide.unmount()
+  const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await texts(narrow)).some(t => t.includes('nobody here yet'))).toBe(false)
+  expect(await narrow.find({ type: 'Button', key: 'start' })).toBeTruthy()
+  await narrow.unmount()
+  const app = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'desktop' })
+  expect((await texts(app)).some(t => t.includes('nobody here yet'))).toBe(false)
+  await app.unmount()
+})
+
+test('a terminal wide enough draws you in the room once your coffeehouse is open, with the same presses; a narrower one and the app draw no plan', async ($, on) => {
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+  await house($, on, 'terminal', true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+  const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'terminal' })
+  const said = await texts(wide)
+  // You, by the first table, and what the room says of itself.
+  expect(said.some(t => t.includes('• •'))).toBe(true)
+  expect(said).toContain('you')
+  expect(said).toContain('1 person')
+  expect(said.some(t => t.includes('table 2 is free'))).toBe(true)
+  expect(said.some(t => t.includes('opened the coffeehouse'))).toBe(true)
+  // Invite a teammate is the one press, and the code shows once it copies it.
+  expect(said.join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
+  expect(said).toContain('Invite a teammate')
+  expect(said).toContain('▸ ')
+  await wide.press({ key: 'alone-copy' })
+  expect((await texts(wide)).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
+  await wide.unmount()
+  const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await texts(narrow)).some(t => t.includes('table 2 is free'))).toBe(false)
+  expect(await narrow.find({ type: 'Button', key: 'alone-copy' })).toBeTruthy()
+  await narrow.unmount()
+  const app = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'desktop' })
+  expect((await texts(app)).some(t => t.includes('table 2 is free'))).toBe(false)
+  await app.unmount()
+})
+test('a terminal wide enough draws the teammate who sat down in the room beside you, over the same presses', async ($, on) => {
+  await house($, on, 'terminal', true, ARRIVED, {}, [])
+  const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 57 }, surface: 'terminal' })
+  const said = await texts(wide)
+  expect(said).toContain('2 people')
+  expect(said).toContain('you')
+  expect(said).toContain('Priya')
+  expect(said.some(t => t.includes('Priya just came in'))).toBe(true)
+  expect(await wide.find({ type: 'Button', key: 'arrival-try-0' })).toBeTruthy()
+  await wide.unmount()
+  const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await texts(narrow)).some(t => t.includes('just came in'))).toBe(false)
+  expect(await narrow.find({ type: 'Button', key: 'arrival-try-0' })).toBeTruthy()
+  await narrow.unmount()
+})
+test('every room scene lines up, a long name is cut, and a saved seat is marked', () => {
+  const scenes = [planText('seat'), planText('two', { mate: 'Priya', floor: 'Priya just came in' }), planText('two', { mate: 'A very long name indeed', floor: 'you just came in' })]
+  for (const rows of scenes) {
+    for (const r of rows.filter(r => r.startsWith(' ▌'))) expect([...r].length).toBe(PLAN_COLUMNS - 1)
+    expect(rows).toHaveLength(planText('empty').length)
+  }
+  expect(scenes[0]!.join('\n')).toContain('your seat')
+  expect(scenes[2]!.join('\n')).toContain('A very long…')
+})
+// Three to six people sit at the tables' stools; anyone after stands at
+// the counter, four drawn and the rest on a tag; the room is never taller.
+test('a group room seats six, stands the rest at the counter, and lines up', () => {
+  const many = ['Hal', 'pop', 'Ann', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hu', 'Ivy']
+  for (const n of [2, 5, 11]) {
+    const rows = planText('group', { people: many.slice(0, n), floor: 'you just came in' })
+    for (const r of rows.filter(r => r.startsWith(' ▌'))) expect([...r].length).toBe(PLAN_COLUMNS - 1)
+    expect(rows).toHaveLength(planText('empty').length)
+    expect(rows[0]).toContain(`${n + 1} people`)
+    // A face for each seated person: two at the lower stools, the rest at the ends.
+    expect(rows.join('\n').split('• •').length - 1).toBe(Math.min(n + 1, 6) + Math.min(Math.max(0, n - 5), 4))
+  }
+  expect(planText('group', { people: many }).join('\n')).toContain('+2')
+  expect(planText('group', { people: many.slice(0, 5) }).join('\n')).not.toContain('+')
+  // The names under the room, you first, the rest counted when they don't fit.
+  expect(planNames(many.slice(0, 2)).map(r => r.text).join('')).toBe('  you  Hal  pop')
+  const all = planNames(many).map(r => r.text).join('')
+  expect([...all].length).toBeLessThanOrEqual(PLAN_COLUMNS - 2)
+  expect(all).toMatch(/\+\d+$/)
+})
+test('the room with you in it lines up as the empty one does', () => {
+  const rows = planText('alone')
+  for (const r of rows.filter(r => r.startsWith(' ▌'))) expect([...r].length).toBe(PLAN_COLUMNS - 1)
+  expect(rows).toHaveLength(planText('empty').length)
+})
+
 test('VS Code opens the pane by itself in a room', async ($, on) => {
   const code = await house($, on, 'desktop', false, STATUS, {}, HISTORY, {}, { surfaces: ['vscode'] })
   expect(code.auto).toEqual(['house-next'])
@@ -1885,11 +2135,12 @@ test('the joined screen names who is in: whoever invited you first, unless they 
   // when a member leaves, so they aren't named as in.
   expect(joinedOf(now, 'Vidushi', people([]), moves)).toEqual([])
   expect(joinedOf(now, 'Vidushi', people(['Kavya']), moves)).toEqual(['Kavya'])
-  // Any message in the room since you joined, whoever said it, and home
-  // takes over. What was said before you joined doesn't count, nor does a
-  // message with no time on it (an older script's).
+  // Any message in the room, said before you joined or since, whoever said
+  // it, and home takes over: a room that has been spoken in opens on its
+  // Activity.
   const joinedAt = now - 60_000
-  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{ at: joinedAt - 5_000 }, {}])).toEqual(['Vidushi'])
+  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{ at: joinedAt - 5_000 }])).toBeNull()
+  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{}])).toBeNull()
   expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{ at: joinedAt + 5_000 }])).toBeNull()
   // A coffeehouse that was talking before you joined: the day of room
   // messages For you lists aren't yours alone, so the welcome still shows.
@@ -2067,7 +2318,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
 // "You're in" is a hello, not a place: once the person types in their
 // chat, they have moved on, and home is there the next time they look.
 for (const surface of ['desktop', 'terminal'] as const) {
-test(`typing in the chat ends You're in, as it ends the arrival; a command doesn't (${surface})`, async ($, on) => {
+test(`typing in the chat leaves You're in up, as /house does: only a message in the coffeehouse ends it (${surface})`, async ($, on) => {
   ;(on as any)('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
   let status: object = { inRoom: false }
   const IN = {
@@ -2100,11 +2351,44 @@ test(`typing in the chat ends You're in, as it ends the arrival; a command doesn
   ui = await $.ui.mount({ ...PANE, surface })
   expect(await ui.find({ type: 'Button', key: 'joined-invite' })).toBeTruthy()
   await ui.unmount()
-  // Anything typed to the agent does.
+  // Nor does anything typed to the agent: it isn't a message in the
+  // coffeehouse, which is what ends it (house-model.ts's joinedOf).
   await $.prompt.submit({ text: 'fix the failing test', wait: false, origin: { kind: 'composer' } })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   ui = await $.ui.mount({ ...PANE, surface })
+  expect(await ui.find({ type: 'Button', key: 'joined-invite' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test(`joining a room that has been spoken in lands on its Activity, with no You're in (${surface})`, async ($, on) => {
+  let status: object = { inRoom: false }
+  const IN = {
+    ...ONE,
+    roomName: 'pane-test-i',
+    moves: { yours: [], waiting: [], closed: [], github: 'off' },
+    members: [{ name: 'Priya', me: true, state: 'active' }, { name: 'Vidushi', state: 'active' }],
+    people: [{ name: 'You', me: true, online: true, said: '', ago: '' }, { name: 'Vidushi', online: true, said: '', ago: '' }],
+    others: ['Vidushi'],
+    memberCount: 2,
+    invitedBy: 'Vidushi',
+  }
+  const before = [msg(3, 'Vidushi', 'tell', [], 'Pricing copy is in review'), msg(2, 'Vidushi', 'tell', [], 'Morning all'), msg(1, 'Vidushi', 'tell', [], 'First one')]
+  await house($, on, surface, true, { inRoom: false } as unknown as Status, {}, before, {}, {
+    server: c => {
+      if (c.tool !== 'join') return { text: 'Sent.' }
+      status = IN
+      return { text: 'Joined the coffeehouse.' }
+    },
+    steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : argv.includes('status') ? status : undefined),
+  })
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await ui.press({ key: 'start-have' })
+  await ui.input({ key: 'invite', text: PASTED })
+  await ui.input({ key: 'seat-name', text: 'Priya', kind: 'change' })
+  await ui.press({ key: 'seat-enter' })
+  // No welcome: the messages are what to see.
   expect(await ui.find({ type: 'Button', key: 'joined-invite' })).toBeFalsy()
+  expect((await texts(ui)).join('\n')).not.toContain("You're in the room #main.")
   await ui.unmount()
 })
 }
@@ -2249,12 +2533,16 @@ for (const surface of ['desktop', 'terminal'] as const) {
 }
 
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`alone in a coffeehouse anyone invited can join, its code is there to copy as the pane opens (${surface})`, async ($, on) => {
+  test(`alone in a coffeehouse anyone invited can join, Invite a teammate copies its code and shows it (${surface})`, async ($, on) => {
+  on('ui.copy', () => ({ value: { isCopied: true } }))
     const { calls } = await house($, on, surface, true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
     expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
     const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await texts(ui)).join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
+    await ui.press({ key: 'alone-copy' })
     expect((await texts(ui)).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
-    expect(await ui.find({ type: 'Button', key: 'alone-copy' })).toBeTruthy()
+    // Nothing more is made: it copies the invite the coffeehouse opened with.
+    expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
     await ui.unmount()
   })
 
@@ -2396,20 +2684,20 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.press({ key: 'setup-open' })
     expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'private', house_name: 'Infra team' } })
     expect(logs.at(-1)).toBe('Started a coffeehouse here as Asha. Its first room is main. Next: invite a teammate (its code is in the pane).')
-    // A private coffeehouse opens with its first invite on show, and Copy
-    // invite under it: nothing is on the clipboard yet, and nothing to press
-    // before the invite is there.
+    // A private coffeehouse opens with Invite a teammate as its one press:
+    // its first invite is made, but not shown or copied until it is pressed.
     const opened = await texts(ui)
-    expect(opened.join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
+    expect(opened.join('\n')).not.toContain('K7QM-4XPA-9RTW-HD3F')
     expect(opened).toContain("You're in the room #main.")
-    expect(opened).toContain('Invite 1')
+    expect(opened).not.toContain('Invite 1')
+    expect(opened).toContain('Pressing copies an invite for you to send. It works once, for one person, for 12 hours.')
     expect(opened).not.toContain('✓ Copied')
     expect(opened).not.toContain('Teammates see this next to your agent.')
     expect(up).toEqual(['house-next'])
     expect(await ui.find({ type: 'Button', key: 'alone-generate' })).toBeFalsy()
     const generate = async () => String((await ui.find({ type: 'Button', key: 'alone-generate' }))?.props.label)
-    // Copy invite copies that one; no second one is made, and the press
-    // under the card is then Generate another.
+    // Invite a teammate copies that one; no second one is made, the code
+    // shows, and the press under it is then Invite another.
     await ui.press({ key: 'alone-copy' })
     const first = await texts(ui)
     expect(first.join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
@@ -2418,12 +2706,12 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(calls.filter(c => c.tool === 'invite')).toHaveLength(0)
     // Every invite keeps a Copy: the card's own, now the wide press makes the next.
     expect(String((await ui.find({ type: 'Button', key: 'alone-copy' }))?.props.label)).toBe('Copy invite 1 again')
-    expect(await generate()).toContain('Generate another')
+    expect(await generate()).toContain('Invite another')
     // What the press did is said under the card, and the first time, that
     // each invite has its own code.
     expect(first).toContain('Copied. Paste it to them in Slack or an email.')
     expect(first).toContain('Each one has its own code. Earlier ones keep working.')
-    // Generate another: Invite 2 takes the card, copied, and the line under
+    // Invite another: Invite 2 takes the card, copied, and the line under
     // it says Invite 1 still works, and for how long.
     await ui.press({ key: 'alone-generate' })
     const again = await texts(ui)
@@ -2503,11 +2791,35 @@ for (const surface of ['desktop', 'terminal'] as const) {
   })
 }
 
+// The clipboard can refuse: then the code is on show to select, as the
+// toast says, and one press still makes and copies an invite where none
+// is on hand (the quiet one at the start failed).
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`a refused copy shows the invite's code to select, and with none on hand Invite a teammate makes and copies one in a press (${surface})`, async ($, on) => {
+    let copies = 0
+    on('ui.copy', () => ({ value: copies++ > 0 ? { isCopied: true as const } : { isCopied: false as const, reason: 'refused' as const } }))
+    let made = 0
+    const { calls } = await house($, on, surface, true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? (made++ === 0 ? { text: 'The relay is busy.', isError: true } : { text: INVITE_SAID }) : { text: 'Sent.' }) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // No invite on hand (the app tries again as its pane opens, so it has
+    // one): one press makes it, and the clipboard refuses it.
+    const none = (await ui.findAll({ type: 'Button' })).some(x => String(x.key) === 'alone-invite')
+    expect(none).toBe(surface === 'terminal')
+    await ui.press({ key: none ? 'alone-invite' : 'alone-copy' })
+    expect(calls.filter(c => c.tool === 'invite')).toHaveLength(2)
+    expect((await texts(ui)).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
+    await ui.unmount()
+  })
+}
+
 // In a short terminal pane, alone with nothing for you, the invite code is
 // what to see first, and an empty For you isn't drawn under it.
 test('a short terminal pane of one shows the invite, and no empty For you', async ($, on) => {
+  on('ui.copy', () => ({ value: { isCopied: true } }))
   await house($, on, 'terminal', true, { ...ONE, moves: { yours: [], waiting: [], closed: [], github: 'on' } } as unknown as Status, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
   const ui = await $.ui.mount(sized(74, 7, 'inline') as never)
+  // Invite a teammate is the first thing, and the code once it is copied.
+  await ui.press({ key: 'alone-copy' })
   const t = await texts(ui)
   expect(t.indexOf('K7QM-4XPA-9RTW-HD3F')).toBeGreaterThan(-1)
   expect(t).not.toContain('For you')

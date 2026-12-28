@@ -8,7 +8,7 @@ import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffere
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
-import { noteWindow } from './pane-rows'
+import { noteViewport } from './pane-rows'
 import { handedOverIn } from './room-scene'
 import { hasDesktop } from './surface'
 import type { LinkTurn, Links, VisitCheck } from './links'
@@ -1761,8 +1761,9 @@ export const headlineHooks: Hooks = on => {
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     // The window's height, for the room pane to size itself by before it
     // first draws (pane-rows.ts); only a pane above a terminal's prompt
-    // asks for rows by it.
-    noteWindow(e.viewport?.rows)
+    // asks for rows by it. Its width and layout too, which say whether the
+    // pane may open by itself in a terminal (beside the chat).
+    noteViewport(e.viewport)
     const headline = roomActions.visit ? connectedLine(roomActions.visit.host) : shown.current
     // A newer engine gives each plugin a row of its own and names whose this
     // is; 2.1.309 has one band and names nobody, so an unnamed row is ours.

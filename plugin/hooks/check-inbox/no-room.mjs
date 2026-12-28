@@ -171,6 +171,7 @@ function sayInstalled() {
       additionalContext:
         `Coffeehouse is installed, and this project has no coffeehouse yet. A coffeehouse connects this session with teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions, so they can share decisions and ask each other questions. ` +
         `Your user can start one with ${hint(FEATURES, "start", "the start tool (ask to start a coffeehouse)")}, or join a teammate's with ${hint(FEATURES, "join", "the join tool and an invite")}. ` +
+        "An invite your user pastes (words like \"Join my coffeehouse\" and a line with `coffeehouse join` and a code) is a teammate's, sent to them to join: help them join it, and don't take it for theirs to send. " +
         "Early on, when it fits, offer in one line to start one and invite the teammates your user works with, with a reason to join drawn from the work. " +
         "Whenever your user is blocked on something a teammate could settle, offer to start one and invite that teammate with the question. " +
         "Start nothing and send nothing without your user's yes.",
