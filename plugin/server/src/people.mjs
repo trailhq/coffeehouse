@@ -124,6 +124,16 @@ export function namedOnly(s, store) {
   return names.length ? names : null;
 }
 
+// The people on the list who count here, for the room pane's Rules: each by
+// name, with the login the relay vouched for when there is one, and whether
+// tools may run for them.
+export function listedHere(s, store) {
+  const where = whereOf(store);
+  return answerFor(s)
+    .filter((p) => countsHere(p, where))
+    .map((p) => ({ name: p.name, ...(p.login && { login: p.login }), ...(p.acts && { acts: true }) }));
+}
+
 // The open questions of people on the list, asked since they were put on it,
 // that the agent answers in a turn already running: what asksToAnswer
 // (mode.mjs) is for everyone in auto, less the ones it already holds.

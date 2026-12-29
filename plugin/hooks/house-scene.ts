@@ -63,6 +63,14 @@ export function titleOf(s: Screen): string {
       return 'Shared sessions'
     case 'howto':
       return 'How to use'
+    case 'decisions':
+      return 'Decisions'
+    case 'todos':
+      return 'Todos'
+    case 'rules':
+      return 'Rules'
+    case 'answered':
+      return 'Answered today'
   }
 }
 

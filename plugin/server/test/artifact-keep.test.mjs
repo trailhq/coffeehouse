@@ -59,9 +59,11 @@ test("a published page is kept, with its files' types and sizes", () => {
 test("files deleted right after the publish are still there, when they were caught", () => {
   const s = setup();
   const html = s.write("p.html", "<p>caught</p>");
-  assert.equal(catchFiles(s.home, "s1", page(html), Date.now()), true);
+  const t = Date.now();
+  assert.equal(catchFiles(s.home, "s1", page(html), t), true);
   fs.rmSync(html);
-  s.publish("a1", { files: page(html) });
+  // Asked for before it was caught, however slow the disk is in between.
+  s.publish("a1", { files: page(html) }, { askedAt: t - 5 });
   const state = s.keep();
   assert.equal(item(state).state, "ok");
   assert.equal(shownText(s, state), "<p>caught</p>");

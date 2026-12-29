@@ -47,6 +47,7 @@ Which file draws what, in `plugin/hooks/`:
 | `house-app.tsx` | How the app (the desktop app, VS Code) draws Activity, Rooms, a room and an opened message: cards, pictures, hover bars |
 | `house-terminal.tsx` | How a terminal draws the same four screens: rows of words |
 | `house-model.ts` | What is on those screens and which actions they have, once for both |
+| `house-decisions.ts` | What Decisions, Todos, Rules and Answered today show and do, once for both, and what Decisions' keys (1–4, j, k, u) do in a terminal |
 | `house-kit.tsx` | The pieces both are made of, and the sections that are the same on both, such as Sent for you |
 | `house-screens.tsx` | The frame around them, and the screens not split in two yet (Who's here, a person, Settings, the guide and others). There `graphic` is the app's look, and the other side the terminal's |
 | `surface.ts` | The only place that turns a surface's name into what it can do |

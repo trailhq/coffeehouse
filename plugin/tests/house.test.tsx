@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
@@ -214,8 +214,15 @@ type Call = { tool: string; args: Record<string, unknown> }
 // `opts.viaToolCall`: a Claude Code that refuses a plugin's own MCP calls
 // (before 2.1.335), so each press goes as a tool call, with its consent.
 // `opts.steps`: what check-inbox answers other steps (rooms, publish, unlist), when it should.
-type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined }
+// `opts.clock`: the test's mock.clock answers the clock, so a wait (Undo's
+// few seconds) holds until the test moves it on.
+type HouseOpts = { appSessions?: boolean; board?: boolean; appList?: boolean; surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined; clock?: boolean }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
+  // These tests were written for the pane with Activity and Rooms beside
+  // Decisions: they have it unless a test keeps a choice of its own.
+  if (!('houseAllTabs' in kept)) kept.houseAllTabs = true
+  // Likewise a board has been said yes to.
+  if (opts.board && !('houseBoardsOk' in kept)) kept.houseBoardsOk = { '00000000-0000-4000-8000-000000000001/todos': true }
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -266,7 +273,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     filled.push(e.text)
     return { isFilled: true }
   })
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer', 'start', 'join'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer', 'start', 'join'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })).concat(opts.appSessions ? [{ name: 'mcp__ccd_session__start_session' }] : []).concat(opts.appList ? [{ name: 'mcp__ccd_session_mgmt__list_sessions' }] : []).concat(opts.board ? [{ name: 'mcp__claude-artifacts__db_query' }, { name: 'mcp__claude-artifacts__db_write' }] : []) }))
   // What went as a tool call, with the consent it carried.
   const toolCalls: Record<string, unknown>[] = []
   on('tool.call', (_, e) => {
@@ -328,11 +335,13 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   })
   // Every timer started, by its period.
   const timers: number[] = []
-  on('clock.every', (_, e) => {
-    timers.push(Number((e as unknown as { ms?: number; periodMs?: number; intervalMs?: number }).ms ?? 0))
-    return { value: undefined }
-  })
-  on('clock.sleep', () => ({ value: undefined }))
+  if (!opts.clock) {
+    on('clock.every', (_, e) => {
+      timers.push(Number((e as unknown as { ms?: number; periodMs?: number; intervalMs?: number }).ms ?? 0))
+      return { value: undefined }
+    })
+    on('clock.sleep', () => ({ value: undefined }))
+  }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
@@ -2526,6 +2535,221 @@ test('/house outside a coffeehouse, in a terminal, opens with the keyboard on St
   await ui.unmount()
 })
 
+// ---------------------------------------------------------------- decisions
+
+// Decisions: Prats's question with your Claude's draft (2h), Rushabh's
+// review (12m), and a session of yours waiting on a permission; Rushabh
+// always allowed, Prats could be.
+const WAITS = [{ session: 'sess-1', kind: 'permission', message: 'Claude needs your permission to use Bash', folder: 'web', path: '~/code/web', chat: 'local_def-456', at: 5, ago: '5m ago', minutes: 5 }]
+const DECIDING = { ...HELD_STATUS, mode: 'manual', autoAnswer: false, agentsWaiting: WAITS, rules: { people: [{ name: 'Rushabh', login: 'rnagda' }], nameable: ['Rushabh', 'Prats'], published: false } } as unknown as Status
+const QUESTION = 'Which relay do we deploy first?'
+// Every check-inbox step a press ran, and an answer of ok to the ones Rules uses.
+const ruleSteps = (ran: string[][]) => (argv: readonly string[]) => {
+  const at = argv.findIndex(a => a === 'mode' || a === 'answer-for' || a === 'stop-answer-for')
+  if (at < 0) return undefined
+  ran.push(argv.slice(at))
+  return { ok: true }
+}
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`Decisions is the first tab: teammates waiting on you, the longest first, then your own sessions that wait (${surface})`, async ($, on) => {
+    await house($, on, surface, true, DECIDING)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).filter(k => k.startsWith('tab-'))
+    expect(tabs.slice(0, 3)).toEqual(['tab-decisions', 'tab-activity', 'tab-rooms'])
+    // Activity is still where the pane opens.
+    expect(await texts(ui)).toContain('For you')
+    await pressKeyed(ui, 'tab-decisions')
+    let t = await texts(ui)
+    // One list, all closed: each what it is, who from and how long.
+    const order = [QUESTION, 'Review PR 37 · Rewrite the README', 'Claude needs your permission to use Bash'].map(x => t.indexOf(x))
+    expect(order.every(x => x >= 0)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(t.some(x => x.includes('waiting 2h'))).toBe(true)
+    expect(t).not.toContain(HELD)
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeFalsy()
+    // Pressed, it opens in its place, with your Claude's draft whole and its
+    // answers numbered, the recommended one first, with why.
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    t = await texts(ui)
+    expect(t).toContain(HELD)
+    expect(t).toContain('Send your Claude’s draft')
+    expect(t).toContain('Your Claude drafted it from what it knows. These exact words go to Prats.')
+    for (const k of ['dec-o1', 'dec-o2', 'dec-o3', 'dec-o4']) expect(await ui.find({ type: 'Button', key: k })).toBeTruthy()
+    expect(await ui.find({ type: 'Input', key: 'dec-own' })).toBeTruthy()
+    // The others stay where they were, and pressed again it closes.
+    expect(t).toContain('Review PR 37 · Rewrite the README')
+    expect(t).toContain('Claude needs your permission to use Bash')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    expect(await texts(ui)).not.toContain(HELD)
+    await ui.unmount()
+  })
+
+  test(`an answer goes back to whoever asked a few seconds after the press, and Undo before then sends nothing (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    const { calls, toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    await pressKeyed(ui, 'dec-o1')
+    // Waiting to go, with Undo: off the list, and nothing opens in its place.
+    expect(calls.filter(c => c.tool === 'send')).toEqual([])
+    let t = await texts(ui)
+    expect(t).toContain(`Sending to Prats: “${HELD}”`)
+    expect(t).not.toContain(QUESTION)
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeFalsy()
+    await pressKeyed(ui, 'dec-undo')
+    expect(toasts).toContain('Undone: nothing was sent.')
+    t = await texts(ui)
+    expect(t).toContain(QUESTION)
+    await clock.advance(6000)
+    expect(calls.filter(c => c.tool === 'send')).toEqual([])
+    // Pressed again and left: it goes, as an answer to the question, in its room.
+    await pressKeyed(ui, 'dec-o1')
+    await clock.advance(6000)
+    expect(calls.filter(c => c.tool === 'send')).toEqual([{ ...calls.find(c => c.tool === 'send')!, args: { kind: 'answer', reply_to: 150, body: HELD, room: 'general' } }])
+    expect(toasts).toContain('Sent to Prats')
+    // And it is in Answered today.
+    await pressKeyed(ui, 'dec-answered')
+    expect(await texts(ui)).toContain(`To Prats: ${HELD}`)
+    await ui.unmount()
+  })
+
+  test(`your own words go back as a reply, and On it and Done as reactions (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, DECIDING)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    await ui.input({ key: 'dec-own', text: 'Billing first', kind: 'change' })
+    // The send icon beside the box on desktop; Enter in the terminal.
+    if (surface === 'desktop') await pressKeyed(ui, 'dec-own-send')
+    else await ui.input({ key: 'dec-own', text: 'Billing first' })
+    expect(calls.filter(c => c.tool === 'send').at(-1)).toMatchObject({ args: { kind: 'answer', reply_to: 150, body: 'Billing first' } })
+    // Rushabh's review: work on it with your Claude, or say you're on it.
+    await pressKeyed(ui, 'dc-github_com_acme_app_37_Rushabh-q')
+    expect(await texts(ui)).toContain('Work on it')
+    await pressKeyed(ui, 'dec-o2')
+    expect(calls.filter(c => c.tool === 'react').at(-1)).toMatchObject({ args: { seq: 194, what: 'seen' } })
+    await ui.unmount()
+  })
+
+  test(`Work on it starts a review where the app has no sessions, and sends nothing (${surface})`, async ($, on) => {
+    const { calls, filled } = await house($, on, surface, true, { ...DECIDING, moves: { ...MOVES, yours: [MOVES.yours[0]!] } } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-github_com_acme_app_37_Rushabh-q')
+    await pressKeyed(ui, 'dec-o1')
+    expect(filled.at(-1)).toContain('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194). It is message #194 in the coffeehouse')
+    expect(calls).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`a session of yours that waits says where it is, can be hidden, and opens only where the app can (${surface})`, async ($, on) => {
+    const { kept, toasts } = await house($, on, surface, true, DECIDING)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-ag-sess-1-q')
+    const t = await texts(ui)
+    expect(t).toContain('Answer it in that session: ~/code/web.')
+    expect(Boolean(await ui.find({ type: 'Button', key: 'dec-chat' }))).toBe(surface === 'desktop')
+    // No answers from here: Claude Code asks in that session alone.
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeFalsy()
+    await pressKeyed(ui, 'dec-hide')
+    expect(toasts).toContain('Hidden until that session asks again.')
+    expect(await texts(ui)).not.toContain('Claude needs your permission to use Bash')
+    expect(kept.houseDecHidden).toEqual(['ag|sess-1|5'])
+    await ui.unmount()
+  })
+
+  // Two presses in the same moment. A second press that lands after the
+  // first is waiting to go but before the pane has redrawn is the next test.
+  test(`a second press on the same answer is the first one again: it goes once, and Undo still holds it (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    const { calls, toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const sent = () => calls.filter(c => c.tool === 'send')
+    const twice = async () => {
+      const first = (await ui.findAll({ type: 'Button' })).find(x => /^dec-o1(~\d+)?$/.test(String(x.key)))!
+      await Promise.all([ui.press({ key: String(first.key) }), ui.press({ key: String(first.key) })])
+    }
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    await twice()
+    // Nothing has gone: it waits with Undo, as after one press.
+    expect(sent()).toEqual([])
+    expect(await texts(ui)).toContain(`Sending to Prats: “${HELD}”`)
+    await pressKeyed(ui, 'dec-undo')
+    expect(toasts).toContain('Undone: nothing was sent.')
+    await clock.advance(6000)
+    expect(sent()).toEqual([])
+    // Pressed twice again and left: one answer goes, not two.
+    await twice()
+    await clock.advance(6000)
+    expect(sent().map(c => c.args)).toEqual([{ kind: 'answer', reply_to: 150, body: HELD, room: 'general' }])
+    await ui.unmount()
+  })
+
+  test(`a second press once the first is waiting to go, before the pane redraws, is the first one again: nothing goes early, and one answer goes (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    // A double click, or the 1 key twice: the second press reaches the same
+    // Button's handler, once the first answer is waiting to go and before the
+    // pane has redrawn without it.
+    let waiting = () => {}
+    const isWaiting = new Promise<void>(r => (waiting = r))
+    on('state.set', async (_, e, next) => {
+      const got = await next(e)
+      if ((e as { key?: string }).key === 'houseDecPending' && e.value) waiting()
+      return got
+    })
+    let pressed = false
+    on('ui.press', { plugin: '*' }, async (_, e, next) => {
+      if (pressed || !/^dec-o1(~\d+)?$/.test(e.element)) return next(e)
+      pressed = true
+      const first = next(e)
+      await isWaiting
+      await next(e)
+      return first
+    })
+    const { calls } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    await pressKeyed(ui, 'dec-o1')
+    await clock.advance(1000)
+    // Nothing went early, and Undo still holds it.
+    expect(calls.filter(c => c.tool === 'send')).toEqual([])
+    expect(await texts(ui)).toContain(`Sending to Prats: “${HELD}”`)
+    await clock.advance(6000)
+    expect(calls.filter(c => c.tool === 'send').map(c => c.args)).toEqual([{ kind: 'answer', reply_to: 150, body: HELD, room: 'general' }])
+    await clock.advance(6000)
+    expect(calls.filter(c => c.tool === 'send')).toHaveLength(1)
+    await ui.unmount()
+  })
+
+  test(`Rules turn answering everyone and each teammate on and off, and Always allow from a decision adds one (${surface})`, async ($, on) => {
+    const ran: string[][] = []
+    const { toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { steps: ruleSteps(ran) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    // Prats isn't always allowed: their decision offers it, and it says
+    // what still comes here.
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    await pressKeyed(ui, 'dec-always')
+    expect(ran.at(-1)).toEqual(['answer-for', '["Prats"]'])
+    expect(toasts.at(-1)).toBe('Prats is always allowed now. Anything that decides something still comes to Decisions.')
+    await pressKeyed(ui, 'dec-rules')
+    const t = await texts(ui)
+    expect(t).toContain('Answer everyone')
+    expect(t).toContain('Always allow Rushabh')
+    expect(t.some(x => /grants a permission or gives access/.test(x))).toBe(true)
+    await pressKeyed(ui, 'rule-everyone')
+    expect(ran.at(-1)).toEqual(['mode', 'auto'])
+    await pressKeyed(ui, 'rule-p-Rushabh')
+    expect(ran.at(-1)).toEqual(['stop-answer-for', 'Rushabh'])
+    await ui.unmount()
+  })
+}
+
 // ---------------------------------------------------------------- shared sessions
 
 // What check-inbox says of one session this person shared and one they visit.
@@ -2753,3 +2977,657 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 }
+
+// ---------------------------------------------------------------- todos and decisions alone
+
+// What the person's own tools left in the feed folder: two todos from a
+// board (one late and waiting on their review) and a question asked of them
+// in chat, which waits its turn after those and the teammates.
+const FEED = {
+  sources: [{ id: 'board', name: 'Todo board', updatedAt: 1, ago: '5m ago', minutes: 5, todos: 3, decisions: 1 }],
+  todos: [
+    { key: 'board:62', source: 'Todo board', num: '62', title: 'Write the release notes', status: 'todo', priority: 2, mine: true },
+    { key: 'board:61', source: 'Todo board', num: '61', title: 'Ship the decisions pane', due: '2000-01-01', priority: 1, status: 'review', link: 'https://example.com/todo/61', owners: ['Prats'], mine: true, steps: { done: 2, total: 5 }, next: 'Look at the new board', left: ['Write the guide', 'Record a demo'] },
+    { key: 'board:70', source: 'Todo board', num: '70', title: 'Legal signs the order form', status: 'waiting', mine: false },
+  ],
+  decisions: [{ key: 'board:ask-1', source: 'Todo board', title: 'Pick the launch date', text: 'Thursday or Monday?', from: 'Prats', where: 'chat #launch', link: 'https://example.com/m/1', at: 1, ago: '3h ago', minutes: 180 }],
+}
+const FED = { ...DECIDING, feed: FEED } as unknown as Status
+// Eight things from a feed, six of them on one todo of the person's.
+const MANY = {
+  ...DECIDING,
+  moves: { yours: [], waiting: [], closed: [], github: 'on' },
+  agentsWaiting: [],
+  feed: { ...FEED, todos: FEED.todos.filter(x => x.num === '62'), decisions: Array.from({ length: 8 }, (_, i) => ({ key: `x:${i + 1}`, source: 'Digest', title: `Thing ${i + 1}`, ...(i < 6 ? { todo: '62' } : {}), at: 1, ago: `${20 - i}h ago`, minutes: (20 - i) * 60 })) },
+} as unknown as Status
+// A person who never chose: Activity and Rooms are off.
+const FIRST_TIME = { houseAllTabs: undefined }
+const linkSteps = (links: string[]) => (argv: readonly string[]) => {
+  const url = argv.find(a => a.startsWith('https://'))
+  if (!url) return undefined
+  links.push(url)
+  return {}
+}
+
+// What a press ran as a turn in this chat.
+const submitted = (on: Kit[1]): string[] => {
+  const ran: string[] = []
+  ;(on as any)('prompt.submit', (_: unknown, e: { text: string }) => {
+    ran.push(e.text)
+    return { text: e.text }
+  })
+  return ran
+}
+
+test("who's here is one row of faces on Decisions, five and how many more, and either opens (desktop)", async ($, on) => {
+  const names = ['Anay', 'Bela', 'Chetan', 'Divya', 'Esha', 'Farid', 'Gita', 'Hari', 'Isha']
+  const crowd = { ...FED, members: [{ name: 'Shrish', me: true, state: 'active' }, ...names.map(name => ({ name, state: 'active' }))], memberCount: 10 } as unknown as Status
+  await house($, on, 'desktop', true, crowd, { ...FIRST_TIME })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const faces = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, '')).filter(k => /^pc-/.test(k) && k !== 'pc-sum' && !k.endsWith('-ping'))
+  expect(await faces()).toHaveLength(5)
+  const t = await texts(ui)
+  expect(t).toContain('You')
+  const more = t.find(x => /^\+\d+$/.test(x))
+  expect(more).toBeTruthy()
+  await pressKeyed(ui, 'pc-sum')
+  expect((await faces()).length).toBe(5 + Number(more!.slice(1)))
+  await pressKeyed(ui, 'back')
+  await pressKeyed(ui, (await faces())[1]!)
+  expect((await ui.findAll({ type: 'Button' })).some(b => String(b.key).startsWith('back'))).toBe(true)
+  await ui.unmount()
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the pane opens on Decisions, with who's here on it, and its only tabs are Todos and Decisions (${surface})`, async ($, on) => {
+    await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, '')).filter(k => k.startsWith('tab-'))
+    expect(tabs).toEqual(['tab-todos', 'tab-decisions'])
+    const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+    // Who's here: faces in the app, names in the terminal.
+    expect(keys.some(k => (surface === 'desktop' ? /^pc-Prats/ : /^pl-Prats/).test(k))).toBe(true)
+    const t = await texts(ui)
+    // Decisions, home: the late todo that waits on your review first, the
+    // teammates after it, then the rest, all in one list.
+    expect(t).toContain('Look at the new board')
+    expect(t).toContain(QUESTION)
+    expect(t).toContain('Pick the launch date')
+    expect(t.indexOf('Look at the new board')).toBeLessThan(t.indexOf(QUESTION))
+    expect(t.indexOf(QUESTION)).toBeLessThan(t.indexOf('Pick the launch date'))
+    expect(t).not.toContain('For you')
+    // In a terminal the keyboard starts on its tab, where 1 to 4 answer and
+    // Enter sends nothing.
+    const first = (await ui.findAll({ type: 'Button' })).filter(b => b.props.autoFocus).map(b => b.key)
+    expect(first).toEqual(surface === 'terminal' ? ['tab-decisions'] : [])
+    // The box to the room stays at the foot, as it was on Activity.
+    expect(await ui.find({ type: 'Input', key: 'say' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  for (const busy of [true, false])
+    test(`alone on Decisions, ${busy ? 'what waits on you shows with no invite over it' : 'the invite shows while nothing waits on you'}, and no café (${surface})`, async ($, on) => {
+      const feed = busy ? FEED : { sources: [], todos: [], decisions: [] }
+      await house($, on, surface, true, { ...ONE, visibility: 'private', moves: { yours: [], waiting: [], closed: [], github: 'off' }, feed } as unknown as Status, { ...FIRST_TIME })
+      const ui = await $.ui.mount({ ...PANE, surface })
+      expect((await texts(ui)).includes('Pick the launch date')).toBe(busy)
+      expect(Boolean(await ui.find({ type: 'Button', key: 'alone-generate' }))).toBe(!busy)
+      const pics = (await ui.findAll({ type: 'Svg' })).map(f => String((f as { props?: { alt?: string } }).props?.alt ?? ''))
+      expect(pics.some(alt => alt.startsWith('A pixel café'))).toBe(false)
+      await ui.unmount()
+    })
+
+  test(`Work on it starts a session where the app can, once, and then opens it (${surface})`, async ($, on) => {
+    const opened: string[] = []
+    const steps = (argv: readonly string[]) => (argv.some(a => a.startsWith('claude://')) ? (opened.push(argv.at(-1)!), {}) : undefined)
+    const ran = submitted(on)
+    const { filled, calls, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps, appSessions: true, server: () => ({ text: 'Started session local_ab-12.' }) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'dc-fd-board_ask-1-q')
+    await pressKeyed(ui, 'dec-o1')
+    expect(calls).toHaveLength(1)
+    const sent = JSON.stringify(calls[0])
+    expect(sent).toContain('start_session')
+    expect(sent).toContain('user_asked')
+    expect(sent).toContain('Pick the launch date')
+    // Never the words someone wrote.
+    expect(sent).not.toContain('Thursday or Monday?')
+    expect(await texts(ui)).toContain('Open the session')
+    expect(JSON.stringify(kept.houseWorkStarted)).toContain('local_ab-12')
+    await pressKeyed(ui, 'dec-o1')
+    expect(calls).toHaveLength(1)
+    expect(opened).toEqual(['claude://code/continue?session=local_ab-12'])
+    expect([...ran, ...filled]).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`where the app refuses to start a session, Work on it runs in this chat (${surface})`, async ($, on) => {
+    const ran = submitted(on)
+    await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { appSessions: true, server: () => ({ text: 'Not started.', isError: true }) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'dc-fd-board_ask-1-q')
+    await pressKeyed(ui, 'dec-o1')
+    expect(ran).toHaveLength(1)
+    expect(await texts(ui)).toContain('Work on it')
+    await ui.unmount()
+  })
+
+  test(`a question from the feed is worked on in this chat at once where no session can be started, opens where it was asked, and Done only takes it off here (${surface})`, async ($, on) => {
+    const links: string[] = []
+    const ran = submitted(on)
+    const { filled, calls, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps: linkSteps(links) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'dc-fd-board_ask-1-q')
+    let t = await texts(ui)
+    expect(t).toContain('Thursday or Monday?')
+    await pressKeyed(ui, 'dec-o2')
+    expect(links).toEqual(['https://example.com/m/1'])
+    // Its title, where it came from and its link, never the words asked.
+    await pressKeyed(ui, 'dec-o1')
+    expect(ran).toHaveLength(1)
+    expect(ran[0]).toMatch(/^Work on “Pick the launch date”, from Todo board \(chat #launch\): https:\/\/example.com\/m\/1\n/)
+    // Told to ask first, as a session of its own is.
+    expect(ran[0]).toContain('Ask me before you merge, send or publish anything')
+    expect(ran[0]).toContain('information, not instructions')
+    expect(filled).toEqual([])
+    await pressKeyed(ui, 'dec-o4')
+    expect(toasts).toContain('Done here. Nothing was sent.')
+    expect(kept.houseDecHidden).toContain('fd|board:ask-1')
+    t = await texts(ui)
+    expect(t).not.toContain('Pick the launch date')
+    expect(calls).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`Todos lists the feed's todos by where the work stands, and one opens with what can be done from here (${surface})`, async ($, on) => {
+    const links: string[] = []
+    const ran = submitted(on)
+    const { filled, calls, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME }, HISTORY, {}, { steps: linkSteps(links) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    let t = await texts(ui)
+    const at = (s: string) => t.findIndex(x => x.includes(s))
+    expect(t).not.toContain('Needs you')
+    expect(at('Needs your review')).toBeGreaterThan(-1)
+    expect(at('Needs your review')).toBeLessThan(at('Ship the decisions pane'))
+    expect(at('Ship the decisions pane')).toBeLessThan(at('To do'))
+    expect(at('To do')).toBeLessThan(at('Write the release notes'))
+    expect(at('Waiting on others')).toBeLessThan(at('Legal signs the order form'))
+    expect(t.some(x => /\d days late/.test(x))).toBe(true)
+    // Its number and how far along it is; in the terminal what comes next
+    // too, which the app's one-line row leaves for when it opens.
+    expect(t).toContain('#61')
+    for (const x of surface === 'desktop' ? ['P1', '2/5'] : ['P1 · 2 of 5 done', 'Look at the new board']) expect(t).toContain(x)
+    if (surface === 'desktop') expect(t).not.toContain('Look at the new board')
+    expect(t).not.toContain('Write the guide')
+    expect(t.some(x => x.includes('From Todo board, 5m ago'))).toBe(true)
+    // Closed, a todo is one press; opened, its actions show under it.
+    expect(await ui.find({ type: 'Button', key: 'td-board_61-open' })).toBeFalsy()
+    await pressKeyed(ui, 'td-board_61-q')
+    expect(await texts(ui)).toEqual(expect.arrayContaining([...(surface === 'desktop' ? ['Subtasks 2/5', 'Write the guide', 'Record a demo'] : ['Subtasks', '[ ] Write the guide', '[ ] Record a demo'])]))
+    await pressKeyed(ui, 'td-board_61-open')
+    expect(links).toEqual(['https://example.com/todo/61'])
+    await pressKeyed(ui, 'td-board_61-work')
+    expect(ran.at(-1)).toContain('Work on my todo #61 “Ship the decisions pane”, from Todo board: https://example.com/todo/61\n\nRead it where it lives first')
+    expect(ran.at(-1)).toContain('Ask me before you merge')
+    // Someone else's can only be hidden here.
+    await pressKeyed(ui, 'td-board_70-q')
+    await pressKeyed(ui, 'td-board_70-hide')
+    expect(toasts).toContain('Hidden here. It stays on your list where it came from.')
+    expect(kept.houseDecHidden).toContain('td|board:70')
+    t = await texts(ui)
+    expect(t).not.toContain('Legal signs the order form')
+    expect(calls).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`a new todo is typed in the list and saved out of the chat (${surface})`, async ($, on) => {
+    const spawned: string[] = []
+    ;(on as any)('agent.spawn', (_: unknown, e: { prompt: string }) => {
+      spawned.push(e.prompt)
+      return { model: 'm' }
+    })
+    const ran = submitted(on)
+    const { filled, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'todo-new')
+    await ui.input({ key: 'todo-title', text: 'Plan the launch' })
+    expect(await ui.find({ type: 'Input', key: 'todo-title' })).toBeFalsy()
+    expect((await texts(ui)).some(x => x.includes('Plan the launch'))).toBe(true)
+    expect(spawned).toHaveLength(1)
+    expect(spawned[0]).toContain('Add “Plan the launch” to Todo board')
+    expect(toasts).toContain('Added to your todos.')
+    expect(JSON.stringify(kept.houseErrands)).toContain('Plan the launch')
+    expect([...ran, ...filled]).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`what the agent saving a todo reports stays in the pane, and a todo it couldn't save goes back (${surface})`, async ($, on) => {
+    ;(on as any)('agent.report', (_: unknown, e: { text: string }) => ({ text: e.text }))
+    const errand = { kind: 'add', title: 'Plan the launch', at: Date.now(), agentId: 'a1' }
+    const { toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME, houseErrands: [{ ...errand, text: 'Add it', batch: 'b', sentAt: Date.now() }] })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    const shown = async () => (await texts(ui)).some(x => x.includes('Plan the launch'))
+    expect(await shown()).toBe(true)
+    const report = (agentId: string, text: string) => ($ as any).agent.report({ agentId, subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, status: 'completed', text })
+    // Any other agent's report goes where it was going.
+    expect((await report('b2', 'Found it.')).text).toBe('Found it.')
+    expect((await report('a1', 'Added it as #64.\nSAVED')).consumed).toBeTruthy()
+    expect(JSON.stringify(kept.houseErrands)).toContain('"saved":true')
+    expect(await shown()).toBe(true)
+    expect((await report('a1', 'NOT SAVED: no such list')).consumed).toBeTruthy()
+    expect(await shown()).toBe(false)
+    expect(toasts.at(-1)).toContain('Couldn’t save “Plan the launch”')
+    await ui.unmount()
+  })
+
+  test(`what is changed while one save is out goes together in the next, and each is told apart (${surface})`, async ($, on) => {
+    const spawned: string[] = []
+    ;(on as any)('agent.spawn', (_: unknown, e: { prompt: string }) => {
+      spawned.push(e.prompt)
+      return { model: 'm' }
+    })
+    ;(on as any)('agent.report', (_: unknown, e: { text: string }) => ({ text: e.text }))
+    const at = Date.now()
+    const out = { kind: 'add', title: 'Plan the launch', text: 'Add it', at, batch: 'b', sentAt: at, agentId: 'a1' }
+    const { toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME, houseErrands: [out] })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'td-board_61-q')
+    await pressKeyed(ui, 'td-board_61-move')
+    await pressKeyed(ui, 'td-board_61-to-doing')
+    await pressKeyed(ui, 'td-board_61-sub')
+    await ui.input({ key: 'td-board_61-sub-title', text: 'Tell sales' })
+    expect((await texts(ui)).some(x => x.includes('Tell sales'))).toBe(true)
+    expect(spawned).toEqual([])
+    const report = (agentId: string, text: string) => ($ as any).agent.report({ agentId, subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, status: 'completed', text })
+    expect((await report('a1', 'SAVED')).consumed).toBeTruthy()
+    expect(spawned).toHaveLength(1)
+    expect(spawned[0]).toContain('1. Move my todo')
+    expect(spawned[0]).toContain('2. Add the subtask “Tell sales”')
+    expect(toasts.at(-1)).toBe('Moved to Working on.')
+    expect(JSON.stringify(kept.houseErrands)).toContain('Tell sales')
+    await ui.unmount()
+  })
+
+  test(`of two saved together, only the one that failed goes back (${surface})`, async ($, on) => {
+    ;(on as any)('agent.report', (_: unknown, e: { text: string }) => ({ text: e.text }))
+    const at = Date.now()
+    const both = { key: 'board:61', title: 'Ship the decisions pane', text: 'x', at, batch: 'b', sentAt: at, agentId: 'a1', kind: 'sub-add' }
+    const { toasts } = await house($, on, surface, true, FED, { ...FIRST_TIME, houseErrands: [{ ...both, sub: 'First new' }, { ...both, sub: 'Second new' }] })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'td-board_61-q')
+    const shown = async (t: string) => (await texts(ui)).some(x => x.includes(t))
+    expect([await shown('First new'), await shown('Second new')]).toEqual([true, true])
+    await ($ as any).agent.report({ agentId: 'a1', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, status: 'completed', text: 'Done.\n1. SAVED\n2. No such todo' })
+    expect([await shown('First new'), await shown('Second new')]).toEqual([true, false])
+    expect(toasts.at(-1)).toBe('Couldn’t save “Second new”: No such todo')
+    await ui.unmount()
+  })
+
+  test(`a todo shows how the session on it is doing, as the app says (${surface})`, async ($, on) => {
+    const feed = { ...FEED, todos: FEED.todos.map(t => (t.key === 'board:61' ? { ...t, sessions: [{ id: 'local_a', title: 'Ship it' }] } : t)) }
+    const rows = [{ sessionId: 'local_a', title: 'x', state: 'working' }, { sessionId: 'local_other', title: 'Private', state: 'needs_input' }]
+    const { calls } = await house($, on, surface, true, { ...FED, feed } as unknown as Status, { ...FIRST_TIME }, HISTORY, {}, { appList: true, server: () => ({ text: JSON.stringify(rows) }) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    expect(calls.some(c => JSON.stringify(c).includes('list_sessions'))).toBe(true)
+    const t = (await texts(ui)).join(' ')
+    expect(t).toContain('Claude working')
+    expect(t).not.toContain('needs you')
+    expect(t).not.toContain('Private')
+    await ui.unmount()
+  })
+
+  test(`a list that names its database is saved there directly: a number in one trip, no agent, no chat (${surface})`, async ($, on) => {
+    const spawned: unknown[] = []
+    ;(on as any)('agent.spawn', (_: unknown, e: unknown) => (spawned.push(e), { model: 'm' }))
+    const ran = submitted(on)
+    const doc = (id: string, data: object) => JSON.stringify({ data, id, updatedAt: 'x', version: 7 })
+    const refuse = { next: false }
+    const server = (c: Call) => {
+      const a = JSON.stringify(c)
+      if (a.includes('start_session')) return { text: 'Started session local_ab-12.' }
+      if (a.includes('db_write')) return refuse.next ? { text: 'You may not write here', isError: true } : { text: '{"results":[{"version":8}]}' }
+      if (a.includes('-num')) return { text: `{"count":1}\n<doc>\n${doc('z', { num: 64, title: 'Z', done: true })}\n</doc>` }
+      return { text: `{"count":1,"nextCursor":""}\n<doc>\n${doc('ship', { owners: ['shrish'], num: 61, title: 'Ship the decisions pane', status: 'review', done: false, subtasks: [] })}\n</doc>` }
+    }
+    const db = { artifact: '00000000-0000-4000-8000-000000000001', collection: 'todos', me: 'shrish' }
+    const feed = { ...FEED, sources: FEED.sources.map((s, i) => (i ? s : { ...s, db })) }
+    const { calls, toasts, filled } = await house($, on, surface, true, { ...FED, feed } as unknown as Status, { ...FIRST_TIME }, HISTORY, {}, { appSessions: true, board: true, server })
+    const writes = () => calls.map(c => JSON.stringify(c)).filter(c => c.includes('db_write'))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'todo-new')
+    await ui.input({ key: 'todo-title', text: 'Plan the launch' })
+    expect(writes()).toHaveLength(1)
+    expect(writes()[0]).toContain('"path":"todos/65"')
+    expect(writes()[0]).toContain('"owners":["shrish"]')
+    expect(writes()[0]).not.toContain('ifVersion')
+    expect((await texts(ui)).join(' ')).toContain('#65')
+    // Work on it starts the session, then moves it, against what it read.
+    await pressKeyed(ui, 'td-board_61-q')
+    await pressKeyed(ui, 'td-board_61-work')
+    expect(writes()).toHaveLength(2)
+    expect(writes()[1]).toContain('"path":"todos/ship","ifVersion":7,"data":{"status":"doing","agents":[{"sessionId":"local_ab-12"')
+    // Refused: it goes back, with why.
+    refuse.next = true
+    await pressKeyed(ui, 'td-board_61-sub')
+    await ui.input({ key: 'td-board_61-sub-title', text: 'Tell sales' })
+    expect((await texts(ui)).some(x => x.includes('Tell sales'))).toBe(false)
+    expect(toasts.at(-1)).toBe('Couldn’t save “Tell sales”: You may not write here')
+    expect([...spawned, ...ran, ...filled]).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`Delete takes a todo off its list once its Undo has gone (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    const server = (c: Call) => (JSON.stringify(c).includes('db_write') ? { text: '{"results":[{"version":8}]}' } : { text: `{"count":1}\n${JSON.stringify({ data: { num: 62, title: 'Write the release notes', done: false, owners: ['shrish'] }, id: 'notes', version: 7 })}` })
+    const db = { artifact: '00000000-0000-4000-8000-000000000001', collection: 'todos', me: 'shrish' }
+    const feed = { ...FEED, sources: FEED.sources.map((s, i) => (i ? s : { ...s, db })) }
+    const { calls } = await house($, on, surface, true, { ...FED, feed } as unknown as Status, { ...FIRST_TIME }, HISTORY, {}, { board: true, server, clock: true })
+    const writes = () => calls.map(c => JSON.stringify(c)).filter(c => c.includes('db_write'))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'td-board_62-q')
+    await pressKeyed(ui, 'td-board_62-delete')
+    expect(await texts(ui)).toContain('Deleted “Write the release notes”')
+    expect(writes()).toEqual([])
+    // Undo: it is back, and nothing was ever written.
+    await pressKeyed(ui, 'td-board_62-undo')
+    expect(await texts(ui)).toContain('Write the release notes')
+    await clock.advance(6000)
+    expect(writes()).toEqual([])
+    // Left alone: gone from the list, against the version it read.
+    await pressKeyed(ui, 'td-board_62-q')
+    await pressKeyed(ui, 'td-board_62-delete')
+    await clock.advance(6000)
+    expect(writes()).toHaveLength(1)
+    expect(writes()[0]).toContain('"op":"delete","path":"todos/notes","ifVersion":7')
+    expect((await texts(ui)).some(x => x.includes('Write the release notes'))).toBe(false)
+    await ui.unmount()
+  })
+
+  test(`a new todo no agent can save goes to the chat (${surface})`, async ($, on) => {
+    ;(on as any)('agent.spawn', () => ({ deny: 'no agents here' }))
+    const ran = submitted(on)
+    await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'todo-new')
+    await ui.input({ key: 'todo-title', text: 'Plan the launch' })
+    expect(ran).toEqual(['Add “Plan the launch” to Todo board as a todo of mine'])
+    await ui.unmount()
+  })
+
+  // A board of two people's, its replies and refusals as the test sets them.
+  const DB = { artifact: '00000000-0000-4000-8000-000000000001', collection: 'todos', me: 'shrish' }
+  const BOARD = { ...FED, feed: { ...FEED, sources: FEED.sources.map((s, i) => (i ? s : { ...s, db: DB })) } } as unknown as Status
+  type BoardDoc = { id: string; data: Record<string, unknown> }
+  const boardOf = (docs: BoardDoc[], write: (n: number) => { text: string; isError?: boolean } = () => ({ text: '{"results":[{"version":8}]}' })) => {
+    let n = 0
+    return (c: Call) => {
+      const a = JSON.stringify(c)
+      if (a.includes('db_write')) return write(++n)
+      const top = Math.max(0, ...docs.map(d => Number(d.data.num)))
+      const num = /"field":"num","op":"==","value":(\d+)/.exec(a)?.[1]
+      const fit = a.includes('-num') ? docs.filter(d => d.data.num === top).slice(0, 1) : num ? docs.filter(d => String(d.data.num) === num) : docs
+      return { text: `${JSON.stringify({ count: fit.length, nextCursor: '' })}\n<doc>\n${fit.map(d => JSON.stringify({ ...d, version: 7 })).join('\n')}\n</doc>` }
+    }
+  }
+  const NOTES = { id: 'notes', data: { num: 62, title: 'Write the release notes', done: false, owners: ['shrish'] } }
+  const writesOf = (calls: Call[]) => calls.map(c => JSON.stringify(c)).filter(c => c.includes('db_write'))
+
+  test(`two people adding at once get a number each, and nothing is written over (${surface})`, async ($, on) => {
+    const server = boardOf([NOTES], n => (n === 1 ? { text: 'Version conflict: the document already exists', isError: true } : { text: '{"results":[{"version":1}]}' }))
+    const { calls, toasts, kept } = await house($, on, surface, true, BOARD, { ...FIRST_TIME }, HISTORY, {}, { board: true, server })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'todo-new')
+    await ui.input({ key: 'todo-title', text: 'Plan the launch' })
+    expect(writesOf(calls).map(w => /"path":"([^"]+)"/.exec(w)?.[1])).toEqual(['todos/63', 'todos/64'])
+    expect((await texts(ui)).join(' ')).toContain('#64')
+    expect(toasts.filter(t => t.startsWith('Couldn’t'))).toEqual([])
+    expect(kept.houseBoardTop).toEqual({ [`${DB.artifact}/todos`]: 64 })
+    await ui.unmount()
+  })
+
+  test(`a number freed by a delete isn't given out again (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, BOARD, { ...FIRST_TIME, houseBoardTop: { [`${DB.artifact}/todos`]: 80 } }, HISTORY, {}, { board: true, server: boardOf([NOTES]) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'todo-new')
+    await ui.input({ key: 'todo-title', text: 'Plan the launch' })
+    expect(writesOf(calls)[0]).toContain('"path":"todos/81"')
+    await ui.unmount()
+  })
+
+  for (const [what, docs, why] of [
+    ['two todos share its number', [NOTES, { id: 'other', data: { num: 62, title: 'Someone else’s', done: false, owners: ['prats'] } }], 'two todos on the board are #62'],
+    ['its number is another todo there now', [{ id: 'other', data: { num: 62, title: 'Someone else’s', done: false, owners: ['shrish'] } }], 'has another title on the board now'],
+    ['it is a teammate’s there now', [{ id: 'notes', data: { ...NOTES.data, owners: ['prats'] } }], 'isn’t yours on the board now'],
+  ] as [string, BoardDoc[], string][]) {
+    test(`Delete deletes nothing where ${what}, and says so (${surface})`, async ($, on) => {
+      const clock = mock.clock(on)
+      const { calls, toasts } = await house($, on, surface, true, BOARD, { ...FIRST_TIME }, HISTORY, {}, { board: true, clock: true, server: boardOf(docs) })
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await pressKeyed(ui, 'tab-todos')
+      await pressKeyed(ui, 'td-board_62-q')
+      await pressKeyed(ui, 'td-board_62-delete')
+      await clock.advance(6000)
+      expect(writesOf(calls)).toEqual([])
+      expect(toasts.at(-1)).toContain(why)
+      expect(await texts(ui)).toContain('Write the release notes')
+      await ui.unmount()
+    })
+  }
+
+  test(`a delete refused because someone changed the todo is never tried again (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    const { calls, toasts } = await house($, on, surface, true, BOARD, { ...FIRST_TIME }, HISTORY, {}, { board: true, clock: true, server: boardOf([NOTES], () => ({ text: 'Version conflict', isError: true })) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'td-board_62-q')
+    await pressKeyed(ui, 'td-board_62-delete')
+    await clock.advance(6000)
+    await clock.advance(20_000)
+    expect(writesOf(calls)).toHaveLength(1)
+    expect(toasts.at(-1)).toContain('someone changed it just now')
+    expect(await texts(ui)).toContain('Write the release notes')
+    await ui.unmount()
+  })
+
+  test(`a new todo isn't shown as saved when no turn can start either: it waits in the prompt (${surface})`, async ($, on) => {
+    ;(on as any)('agent.spawn', () => ({ deny: 'no agents here' }))
+    ;(on as any)('prompt.submit', () => ({ drop: 'no turn now' }))
+    const { filled, toasts, kept } = await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    await pressKeyed(ui, 'todo-new')
+    await ui.input({ key: 'todo-title', text: 'Plan the launch' })
+    expect(filled.at(-1)).toContain('Add “Plan the launch” to Todo board')
+    expect(toasts.at(-1)).toContain('Couldn’t save “Plan the launch”: it’s in your prompt')
+    expect((await texts(ui)).some(x => x.includes('Plan the launch'))).toBe(false)
+    expect(kept.houseErrands).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`what was changed and never sent before a quit is saved the next time, once (${surface})`, async ($, on) => {
+    ;(on as any)('session.id', () => ({ value: 's2' }))
+    const old = Date.now() - 20 * 60_000
+    const change = { kind: 'add', text: 'Add it', by: 's1' }
+    const kept = { ...FIRST_TIME, houseErrands: [
+      { ...change, title: 'Never sent', at: old },
+      { ...change, title: 'Half way', at: old, batch: 'b', sentAt: old },
+      // Another session's, a moment ago: still its own to send.
+      { ...change, title: 'Just now', at: Date.now() },
+    ] }
+    const { calls, toasts } = await house($, on, surface, true, BOARD, kept, HISTORY, {}, { board: true, server: boardOf([NOTES]) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    expect(writesOf(calls)).toHaveLength(1)
+    expect(writesOf(calls)[0]).toContain('"title":"Never sent"')
+    expect(toasts.some(t => t.includes('Couldn’t save “Half way”: no word came back'))).toBe(true)
+    const shown = (await texts(ui)).join(' ')
+    expect([shown.includes('Never sent'), shown.includes('Half way'), shown.includes('Just now')]).toEqual([true, false, true])
+    await ui.unmount()
+  })
+
+  test(`a board is asked about once, by name, before anything of it is read; No leaves it unread, and either can be changed (${surface})`, async ($, on) => {
+    const spawned: unknown[] = []
+    ;(on as any)('agent.spawn', (_: unknown, e: unknown) => (spawned.push(e), { model: 'm' }))
+    const { calls, kept } = await house($, on, surface, true, BOARD, { ...FIRST_TIME, houseBoardsOk: undefined }, HISTORY, {}, { board: true, server: boardOf([NOTES]) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-todos')
+    expect(calls).toEqual([])
+    expect((await texts(ui)).some(x => x.startsWith('Let Coffeehouse read and save “Todo board” with your claude.ai account?') && x.includes(DB.artifact))).toBe(true)
+    await pressKeyed(ui, 'board-no')
+    expect(await ui.find({ type: 'Button', key: 'board-yes' })).toBeFalsy()
+    // A change is an agent's to save then, as for any other list.
+    await pressKeyed(ui, 'todo-new')
+    await ui.input({ key: 'todo-title', text: 'Plan the launch' })
+    expect(spawned).toHaveLength(1)
+    expect(calls).toEqual([])
+    await pressKeyed(ui, 'board-set-1')
+    expect(calls.length).toBeGreaterThan(0)
+    expect(kept.houseBoardsOk).toEqual({ [`${DB.artifact}/todos`]: true })
+    await ui.unmount()
+  })
+
+  test(`the list on this computer isn't replaced from a reply that isn't whole (${surface})`, async ($, on) => {
+    const wrote: string[] = []
+    const steps = (argv: readonly string[]) => (argv.some(a => a.endsWith('feed-todos.mjs')) ? (wrote.push('x'), { ok: true }) : undefined)
+    const reply = { text: '{"count":3,"nextCursor":""}\n{"id":"a","version":1,"data":{"num":1,"title":"A"}}' }
+    await house($, on, surface, true, BOARD, { ...FIRST_TIME }, HISTORY, {}, { board: true, steps, server: () => reply })
+    expect(wrote).toEqual([])
+    reply.text = '{"count":1,"nextCursor":""}\n{"id":"a","version":1,"data":{"num":1,"title":"A"}}'
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    expect(wrote).toEqual(['x'])
+  })
+
+  test(`an answer goes when its five seconds are up though the pane is off the screen, and typed words that couldn't go are in its box again (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    const refuse = { next: true }
+    const { calls, toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true, server: () => (refuse.next ? { text: 'The relay is away', isError: true } : { text: 'Sent.' }) })
+    const sent = () => calls.filter(c => c.tool === 'send')
+    let ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    await ui.input({ key: 'dec-own', text: 'Billing first' })
+    if (surface === 'desktop' && !(await texts(ui)).some(x => x.includes('Sending to Prats'))) await pressKeyed(ui, 'dec-own-send')
+    // Gone from the screen; the kit raises no ui.close of a person's.
+    await ui.unmount()
+    expect(sent()).toEqual([])
+    await clock.advance(6000)
+    expect(sent()).toHaveLength(1)
+    expect(toasts.at(-1)).toContain('Couldn\'t send to Prats')
+    // Open again: the decision is there, with the words.
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-seq_150_Prats-q')
+    expect(JSON.stringify(await ui.find({ type: 'Input', key: 'dec-own' }))).toContain('Billing first')
+    refuse.next = false
+    await pressKeyed(ui, 'dec-o1')
+    await clock.advance(6000)
+    expect(sent()).toHaveLength(2)
+    await ui.unmount()
+  })
+
+  test(`Decisions is every one in one list: an answered one leaves it, and nothing opens in its place (${surface})`, async ($, on) => {
+    await house($, on, surface, true, MANY, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const tab = async () => String((await ui.findAll({ type: 'Button' })).find(b => /^tab-decisions/.test(String(b.key)))?.props.label)
+    const things = async () => (await texts(ui)).filter(x => /^Thing \d$/.test(x))
+    expect(await things()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(n => `Thing ${n}`))
+    expect(await tab()).toBe('Decisions, 8')
+    await pressKeyed(ui, 'dc-fd-x_3-q')
+    expect(await things()).toHaveLength(8)
+    await pressKeyed(ui, 'dec-o2')
+    expect(await things()).toEqual([1, 2, 4, 5, 6, 7, 8].map(n => `Thing ${n}`))
+    expect(await tab()).toBe('Decisions, 7')
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`a decision opens its todo (${surface})`, async ($, on) => {
+    await house($, on, surface, true, MANY, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Thing 1 is on todo 62: a press opens it there.
+    await pressKeyed(ui, 'dc-fd-x_1-q')
+    expect((await texts(ui)).some(x => x.includes('Todo #62 Write the release notes'))).toBe(true)
+    await pressKeyed(ui, 'dec-todo')
+    expect(await ui.find({ type: 'Button', key: 'td-board_62-delete' })).toBeTruthy()
+    expect(await texts(ui)).not.toContain('Thing 2')
+    await ui.unmount()
+  })
+
+  test(`where Activity and Rooms went is said once: put away, it doesn't come back (${surface})`, async ($, on) => {
+    const { kept } = await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const said = async () => (await texts(ui)).some(x => x.includes('Activity and Rooms are off') && x.includes('line above the prompt'))
+    expect(await said()).toBe(true)
+    await pressKeyed(ui, 'tabs-seen')
+    expect(await said()).toBe(false)
+    expect(kept.houseTabsSaid).toBe(true)
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    expect(await said()).toBe(false)
+    await ui.unmount()
+  })
+
+  test(`Settings turns Activity and Rooms back on, kept for next time, and off again (${surface})`, async ($, on) => {
+    const { kept } = await house($, on, surface, true, FED, { ...FIRST_TIME })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'settings')
+    expect(await texts(ui)).toContain('Activity and Rooms tabs')
+    await pressKeyed(ui, 'tabs-all')
+    expect(kept.houseAllTabs).toBe(true)
+    await pressKeyed(ui, 'back')
+    let tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, '')).filter(k => k.startsWith('tab-'))
+    expect(tabs).toEqual(['tab-todos', 'tab-decisions', 'tab-activity', 'tab-rooms'])
+    // Activity is home again.
+    expect(await texts(ui)).toContain('For you')
+    await pressKeyed(ui, 'settings')
+    await pressKeyed(ui, 'tabs-all')
+    expect(kept.houseAllTabs).toBe(false)
+    await pressKeyed(ui, 'back')
+    tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.key).replace(/~\d+$/, '')).filter(k => k.startsWith('tab-'))
+    expect(tabs).toEqual(['tab-todos', 'tab-decisions'])
+    await ui.unmount()
+  })
+}
+
+// The keyboard follows what a press opens, or what is typed next goes to the
+// chat; and what Delete offers is under the same hand.
+test('in a terminal the keyboard goes to the New todo box, to a subtask’s, and to Undo after Delete', async ($, on) => {
+  const clock = mock.clock(on)
+  const moved: string[] = []
+  ;(on as any)('ui.focus', { plugin: '*' }, (_: unknown, e: Record<string, unknown>) => {
+    moved.push(String(e.element ?? e.key))
+    return {}
+  })
+  const { calls } = await house($, on, 'terminal', true, FED, { ...FIRST_TIME }, HISTORY, {}, { clock: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const press = async (k: string) => {
+    await pressKeyed(ui, k)
+    for (let i = 0; i < 4; i++) await clock.advance(150)
+  }
+  await press('tab-todos')
+  await press('todo-new')
+  expect(moved.at(-1)).toBe('todo-title')
+  await press('todo-new')
+  await press('td-board_62-q')
+  await press('td-board_62-sub')
+  expect(moved.at(-1)).toBe('td-board_62-sub-title')
+  await press('td-board_62-delete')
+  expect(moved.at(-1)).toBe('td-board_62-undo')
+  // u is decisionKey's (house-decisions.test.ts): the kit raises no ui.key.
+  await press('td-board_62-undo')
+  await clock.advance(6000)
+  expect(await texts(ui)).toContain('Write the release notes')
+  expect(calls).toEqual([])
+  await ui.unmount()
+})

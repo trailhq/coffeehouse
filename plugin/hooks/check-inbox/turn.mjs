@@ -6,6 +6,8 @@ import { noteSessionFresh, nobodyThere } from "../../server/src/attended.mjs";
 import { isShortWake } from "../../server/src/wake.mjs";
 import { keepLauncher } from "../status-line.mjs";
 import { bindAgentSession, homeDir, noteSessionStarted, sessionStarted } from "../../server/src/store.mjs";
+import { WRAP_UP, boxFilled, promptedIn } from "../../server/src/questions.mjs";
+import { clearWaiting, noteWaiting, waitingKind } from "../../server/src/waiting.mjs";
 import { heldAs, inThisTurn, noteWokenAnswer } from "./checks.mjs";
 import { trackAsks } from "./for-you.mjs";
 import { AGENT, claudePid, DECLARED, event, FEATURES, input, MINE, session, store } from "./setup.mjs";
@@ -75,6 +77,48 @@ export function startHookEvent() {
   if (session && event === "tool") {
     touchSession();
     noteWokenAnswer();
+  }
+}
+
+// A Claude Code session that waits on the person (a permission, a question),
+// for the room pane's Decisions in any session on this computer
+// (server/src/waiting.mjs), in or out of a coffeehouse: its notification
+// notes it, and what it does after takes it off: the tool it asked for
+// running, a prompt, the end of its turn. Only Claude Code's: its
+// notifications are the ones read here. Never worth failing a hook for.
+export function noteWaitingSession() {
+  if (AGENT || FEATURES.serverWake) return;
+  const sid = typeof input.session_id === "string" ? input.session_id : null;
+  if (!sid) return;
+  try {
+    if (event === "notify") {
+      const kind = waitingKind(input.notification_type, input.message);
+      if (!kind) return;
+      const chat = /^local_[A-Za-z0-9-]{1,64}$/.test(process.env.CLAUDE_CODE_HOST_SESSION_ID ?? "") ? process.env.CLAUDE_CODE_HOST_SESSION_ID : null;
+      noteWaiting(homeDir(), { session: sid, kind, message: input.message, folder: store.projectDir, chat, pid: claudePid });
+    } else if (event === "tool") {
+      // Only the tool it asked for: another that ran beside the prompt (a
+      // parallel call, a subagent's) leaves it waiting.
+      clearWaiting(homeDir(), sid, { tool: typeof input.tool_name === "string" ? input.tool_name : "" });
+    } else if (["session", "prompt", "stop"].includes(event)) {
+      clearWaiting(homeDir(), sid);
+    }
+  } catch {
+    // The pane lists one fewer, or one too many until its time is up.
+  }
+}
+
+// What this session last asked the person, for the todo it works on
+// (server/src/questions.mjs). Only in the desktop app, whose chats the pane
+// can name.
+export function noteQuestion() {
+  if (AGENT || FEATURES.serverWake || input.agent_id) return;
+  const chat = process.env.CLAUDE_CODE_HOST_SESSION_ID;
+  try {
+    if (event === "prompt") promptedIn(homeDir(), chat, String(input.prompt ?? ""));
+    else if (event === "tool" && input.tool_name === WRAP_UP) boxFilled(homeDir(), chat, input.tool_input);
+  } catch {
+    // The todo says less about its session; the turn goes on.
   }
 }
 
