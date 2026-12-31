@@ -8,6 +8,7 @@ import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PRO
 import { MESSAGE_DENIED, MESSAGE_TOOL, messageInput } from './links'
 import { prTimeHooks } from './pr-time'
 import { shareArtifactHooks } from './share-artifacts'
+import { moveToTrailHooks } from './move-to-trail'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
 import { ACCEPT_REASON, CANCEL_REASON, DECLINE_REASON, HAND_OVER_ANSWER_TOOL, HAND_OVER_DENIED, HAND_OVER_TOOL, OFFER_REASON, SUBAGENT_HAND_OVER, isAccept, isCancel, takeHandOverPress } from './hand-over'
 
@@ -26,6 +27,7 @@ export const register: Register = on => {
   headlineStartHooks(on)
   prTimeHooks(on)
   shareArtifactHooks(on)
+  moveToTrailHooks(on)
   forgetSaid()
 
   // One permission hook, since a module may register tool.check only once
