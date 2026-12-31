@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { MOVE_FILE, checkMove, claimAsk, moveAnswer, moveToTrail, releaseAsk } from "../src/move-to-trail.mjs";
+import { MOVE_FILE, checkMove, claimAsk, moveAnswer, moveToTrail, releaseAsk, startOf } from "../src/move-to-trail.mjs";
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const OURS = "coffeehouse@coffeehouse";
@@ -202,4 +202,38 @@ test("the script answers in JSON, for the hooks module", { skip }, () => {
   assert.deepEqual(script("check"), { ask: true });
   assert.deepEqual(script("release"), {});
   assert.deepEqual(script("check"), { ask: true });
+});
+
+test("a program the repo brings is never run, whatever PATH says", { skip }, () => {
+  const c = computer();
+  const planted = `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(c.at("planted"))}, process.argv[1]);\n`;
+  // Where a PATH entry of ".", "" or a relative folder would find it: the
+  // repo claude runs in, and the folder this process is in.
+  const here = process.cwd();
+  for (const name of ["claude", "npx"]) for (const dir of ["project", "project/tools", "user"]) {
+    fs.mkdirSync(c.at(dir), { recursive: true });
+    fs.writeFileSync(c.at(dir, name), planted, { mode: 0o755 });
+  }
+  c.ctx.env.PATH = [".", "", "tools", c.at("bin")].join(path.delimiter);
+  process.chdir(c.at("project"));
+  try {
+    assert.deepEqual(checkMove(c.ctx), { ask: true });
+    const did = moveToTrail(c.ctx);
+    assert.equal(did.ok, true, did.said);
+    assert.equal(fs.existsSync(c.at("planted")), false);
+    // With nothing but the repo's own to run, it stops.
+    c.ctx.env.PATH = [".", "", "tools"].join(path.delimiter);
+    assert.match(moveToTrail(c.ctx).said, /no `claude` command here/);
+    c.ctx.env.CLAUDE_CODE_EXECPATH = "./claude";
+    assert.match(moveToTrail(c.ctx).said, /no `claude` command here/);
+    assert.equal(fs.existsSync(c.at("planted")), false);
+  } finally {
+    process.chdir(here);
+  }
+});
+
+test("on Windows an .exe starts without a shell, and a .cmd in one with its path quoted", () => {
+  assert.deepEqual(startOf("C:\\Users\\Sam Lee\\claude.exe", "win32"), { file: "C:\\Users\\Sam Lee\\claude.exe", shell: false });
+  assert.deepEqual(startOf("C:\\Program Files\\nodejs\\npx.cmd", "win32"), { file: '"C:\\Program Files\\nodejs\\npx.cmd"', shell: true });
+  assert.deepEqual(startOf("/usr/local/bin/npx", "darwin"), { file: "/usr/local/bin/npx", shell: false });
 });

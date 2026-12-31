@@ -76,25 +76,57 @@ export function releaseAsk(home) {
   });
 }
 
-function onPath(cmd, env) {
+// PATH's folders, without the ones that depend on where a command runs ("."
+// or an empty entry): commands run in the person's repo here, and a program
+// a repo brings must never be taken for theirs.
+const pathFolders = (env) => (env.PATH ?? env.Path ?? "").split(path.delimiter).filter((dir) => path.isAbsolute(dir));
+
+// The full path of a program on PATH, or null.
+function findProgram(cmd, env) {
   const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat"] : [""];
-  return (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean).some((dir) => exts.some((ext) => fs.existsSync(path.join(dir, cmd + ext))));
+  for (const dir of pathFolders(env)) {
+    for (const ext of exts) {
+      const file = path.join(dir, cmd + ext);
+      try {
+        fs.accessSync(file, fs.constants.X_OK);
+        if (fs.statSync(file).isFile()) return file;
+      } catch {
+        // Not here: the next folder.
+      }
+    }
+  }
+  return null;
 }
 
-// The environment Claude Code's and npm's commands run in. Someone who only
-// uses the desktop app has no `claude` on PATH, but their session names its
-// own, and Trail's installer looks for it on PATH too.
+// The environment Claude Code's and npm's commands run in, or null with no
+// `claude` to run. Someone who only uses the desktop app has none on PATH, but
+// their session names its own, and Trail's installer looks for it on PATH too.
 function commandEnv(env) {
-  if (onPath("claude", env)) return env;
-  const own = env.CLAUDE_CODE_EXECPATH?.trim();
-  if (!own || !/^claude(?:\.exe)?$/.test(path.basename(own)) || !fs.existsSync(own)) return null;
-  return { ...env, PATH: [path.dirname(own), env.PATH ?? env.Path ?? ""].join(path.delimiter) };
+  const folders = pathFolders(env);
+  if (!findProgram("claude", env)) {
+    const own = env.CLAUDE_CODE_EXECPATH?.trim();
+    if (!own || !path.isAbsolute(own) || !/^claude(?:\.exe)?$/.test(path.basename(own)) || !fs.existsSync(own)) return null;
+    folders.unshift(path.dirname(own));
+  }
+  const { Path: _, ...rest } = env;
+  // What these commands start in turn is looked up by name. The last one
+  // keeps Windows from looking in the current folder before PATH.
+  return { ...rest, PATH: folders.join(path.delimiter), NoDefaultCurrentDirectoryInExePath: "1" };
 }
 
-// npx is a .cmd on Windows, which only a shell starts. Every argument is
-// fixed here, or a plugin id that OWN has checked.
+// How to start a program by its full path. npx is a .cmd on Windows, which
+// only a shell starts, and the shell needs quotes around a path with a space.
+export function startOf(file, platform = process.platform) {
+  const shell = platform === "win32" && !/\.exe$/i.test(file);
+  return { file: shell ? `"${file}"` : file, shell };
+}
+
+// Every argument is fixed here, or a plugin id that OWN has checked.
 function runCommand(cmd, args, { env, cwd, timeout }) {
-  const did = spawnSync(cmd, args, { env, cwd, timeout, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32" });
+  const found = findProgram(cmd, env);
+  if (!found) return { ok: false, stdout: "", said: `there is no ${cmd} on PATH` };
+  const { file, shell } = startOf(found);
+  const did = spawnSync(file, args, { env, cwd, timeout, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], shell });
   const said = `${did.stderr ?? ""}\n${did.stdout ?? ""}`;
   return { ok: !did.error && did.status === 0, stdout: did.stdout ?? "", said: did.error?.code === "ETIMEDOUT" ? "it didn't finish in time" : did.error?.message ?? said };
 }
@@ -157,7 +189,7 @@ function blocked({ env, pluginRoot, nodeVersion }, claudeCode, list) {
   if (!mine || ours(list).some((p) => p.scope === "managed")) return "This Coffeehouse was given to you by your organization or for this session only, so it can't be turned off from here. Ask whoever manages it to switch to Trail.";
   if (!trailOn(list)) {
     if (!runsTrail(nodeVersion)) return `Trail needs Node ${TRAIL_NODE}, and this is Node ${nodeVersion}. Update Node, then run /move-to-trail again.`;
-    if (!onPath("npx", claudeCode.cmdEnv)) return "Trail is installed with npm, and there is no `npx` here. Install Node with npm, then run /move-to-trail again.";
+    if (!findProgram("npx", claudeCode.cmdEnv)) return "Trail is installed with npm, and there is no `npx` here. Install Node with npm, then run /move-to-trail again.";
   }
   return null;
 }
