@@ -203,6 +203,8 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       shown.marks.push(e.argv.slice(-2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ started: 1 }), stderr: '' } }
     }
+    // Whether to ask about moving to Trail (move-to-trail.test.ts): not here.
+    if (e.argv.some(a => a.endsWith('/hooks/move-to-trail.mjs'))) return { value: { exitCode: 0, stdout: '{}', stderr: '' } }
     expect(e.argv.at(-1)).toBe('status')
     const given: any = outputs[Math.min(poll++, outputs.length - 1)]
     // Most tests describe a pair, where every message is for me; a test of

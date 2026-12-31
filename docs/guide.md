@@ -255,6 +255,24 @@ By default a name is whatever you typed at join, owned by a secret your install 
 
 Who may sign in is the relay's setting, in the `vars` of `relay/wrangler.jsonc` (README, "Run your own relay"), through `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS` and `GITHUB_ALLOWED_REPOS`. The last one also needs the secret `GITHUB_CHECK_TOKEN`. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
 
+## Moving to Trail
+
+Coffeehouse is now part of [Trail](https://github.com/trailhq/Trail-Code). Trail's plugin for Claude Code has the same rooms, on the same relay, and adds todos, decisions and session sharing. Teammates don't have to move on the same day: people on either plugin are in the same rooms.
+
+**You're asked once.** In Claude Code, after the first message you type in a session is answered, a question offers the move. It is asked once per computer, and never in a session nobody is typing in. Pick `Stay on Coffeehouse`, or close it, and nothing changes. `/move-to-trail` does it whenever you like, without asking again.
+
+**What a yes does,** in this order:
+
+1. It installs Trail with `npx @trailhq/trail-code@latest use latest`, which puts the `trail` command on your computer and Trail's plugin in Claude Code, for all your projects. It writes nothing in your repos. If Trail's plugin is already there, this is skipped.
+2. Once Claude Code lists Trail's plugin as on, it turns coffeehouse off for you with `claude plugin disable`. If anything before that fails, coffeehouse stays on and you're told why.
+3. If the repo you're in turns coffeehouse on in its shared settings (`.claude/settings.json`), it is turned off there for you alone, in `.claude/settings.local.json`. The shared file isn't touched. Any other repo like that is done the first time you use a session there, and a line in the transcript says so.
+
+Then type `/reload-plugins`, or open a new session in the desktop app. Trail copies your rooms, names and settings from `~/.coffeehouse` when it first runs, and leaves that folder as it is.
+
+**To go back,** run `claude plugin enable coffeehouse@coffeehouse` and reload. In a repo where it was turned off for you alone (step 3), run the same there with `-s local`. Trail's rooms stay off wherever coffeehouse is on, so nothing is said twice.
+
+**Who isn't asked.** Someone whose organization gives them coffeehouse (whoever manages it decides), a session in the cloud, a computer without npm or with a Node older than Trail needs (20.16, or 22.3), and anyone in Codex or Grok Build. In Claude Code, `/move-to-trail` says which it is.
+
 ## Coming from unpair
 
 Coffeehouse was called unpair until version 0.1.37, and it is the same plugin under a new name. To move over, uninstall the `unpair` plugin and install `coffeehouse`, without keeping both, since each would announce every message. Then use `/coffeehouse:…` where you typed `/unpair:…`.
